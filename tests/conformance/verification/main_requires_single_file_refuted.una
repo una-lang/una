@@ -1,0 +1,15 @@
+-- test: the `main` of a single file is called by the host, so its `requires` clause is proven
+-- spec: spec/04 §2, §8
+-- expect: error U5001 at 12:12
+module conformance.verification.main_requires_single_file_refuted
+
+pub kind Small = Int in 0..5
+
+need(n: Small) -> Int = n
+
+pub main() -> Unit
+  -- The body holds only under the clause.
+  requires 1 > 2
+  uses @console: Console[print]
+=
+  @console.print("{need(900)}")

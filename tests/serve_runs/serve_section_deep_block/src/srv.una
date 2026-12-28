@@ -1,0 +1,22 @@
+module srv
+
+import std.host (Reply, Request)
+
+--- Calls itself `i` times when `n` is 5 or more, and never otherwise.
+deep(n: internal Int, i: Int) -> internal Int
+=
+  if i <= 0 or n < 5
+    0
+  else
+    1 + deep(n, i: i - 1)
+
+--- Answers a request with a short body. The recursion of a longer one runs too deep in a task
+--- of a block, which `internal` data decide, so the request's task ends alone with no `aborted`
+--- event (`spec/27 §7` rule 4), and the host answers `500`.
+pub handle(request: internal Request) -> internal Reply
+=
+  const n = request.body.len
+  together
+    const a = deep(n, i: 200000)
+    const b = deep(n, i: 3)
+  Reply(status: 200, headers: [], body: "answered")

@@ -1,0 +1,8 @@
+ita one_name_branch_on_secret
+  version 0.1.0
+  edition 0.5
+
+run
+  entry branches
+  grants
+    console

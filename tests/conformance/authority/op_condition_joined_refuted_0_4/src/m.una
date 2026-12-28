@@ -1,0 +1,35 @@
+-- test: a condition joined by `and` is held to each part: a body that keeps only one of them is refused at the operation, and a caller whose own condition the two do not give is refused at the call
+-- spec: spec/05 §9
+-- expect: error U5001 at src/m.una:15:5
+-- expect: error U5001 at src/m.una:22:5
+-- expect: error U5001 at src/m.una:35:3
+module m
+
+pub capability Log
+  op write(n: Int) -> Unit
+
+pub first_only(n: Int) -> Unit
+  uses @log: Log[write where n > 10 and n > 0]
+=
+  if n > 0
+    @log.write(n)
+  unit
+
+pub second_only(n: Int) -> Unit
+  uses @log: Log[write where n > 0 and n < 100]
+=
+  if n > 10
+    @log.write(n)
+  unit
+
+pub joined(n: Int) -> Unit
+  uses @log: Log[write where n > 10 and n > 0]
+=
+  if n > 10
+    @log.write(n)
+  unit
+
+pub calls(n: Int) -> Unit
+  uses @log: Log[write where n > 20]
+=
+  joined(n)

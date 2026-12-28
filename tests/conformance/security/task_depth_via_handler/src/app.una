@@ -1,0 +1,33 @@
+-- test: the policy call stands in an operation of a handler that the started task uses: it is judged as one in the task
+-- spec: spec/27 §8
+-- expect: error U4002 at src/app.una:13:16
+module app
+
+import release (shown)
+import std.host (Console)
+
+capability Notes
+  op note(k: Int) -> Int
+
+handler kept() for Notes
+  op note(k) = shown(k)
+
+job() -> Unit
+  uses @console: Console[print]
+  uses @notes: Notes[note]
+=
+  const t = @notes.note(1)
+  @console.print("after")
+
+run_all() -> Unit
+  uses @console: Console[print]
+  uses @notes: Notes[note]
+=
+  tasks
+    start job()
+
+pub main() -> Unit
+  uses @console: Console[print]
+=
+  run_all() with @notes = kept()
+  @console.print("end")

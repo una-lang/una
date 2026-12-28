@@ -1,0 +1,25 @@
+trusted module release
+
+pub policy shown
+  from Int
+  to Int
+  via written
+  purpose "a test"
+  owner tests
+
+handler canned(status: Int) for Http
+  op get(url, headers, key_name) = Response(status: status, headers: [], body: "")
+  op post(url, headers, body, key_name) = Response(status: status, headers: [], body: "")
+  op put(url, headers, body, key_name) = Response(status: status, headers: [], body: "")
+  op delete(url, headers, key_name) = Response(status: status, headers: [], body: "")
+
+ask(url: Text) -> Int
+  uses @http: Http[get]
+=
+  const r = attempt @http.get(url, headers: [], key_name: None)
+  1
+
+written(k: Int) -> Int
+=
+  const n = ask("https://api.example.com/k") with @http = canned(200)
+  k mod 2

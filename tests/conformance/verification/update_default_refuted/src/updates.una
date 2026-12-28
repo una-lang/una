@@ -1,0 +1,150 @@
+-- test: the value of a removal after `if none use` is the item or the default, so a refinement of the items is not known of it, with a deadline too
+-- spec: spec/12 §3
+-- expect: error U5001 at src/updates.una:32:3
+-- expect: error U5001 at src/updates.una:37:18
+-- expect: error U5001 at src/updates.una:44:18
+-- expect: error U5001 at src/updates.una:54:3
+-- expect: error U5001 at src/updates.una:59:18
+-- expect: error U5001 at src/updates.una:66:18
+-- expect: error U5001 at src/updates.una:76:3
+-- expect: error U5001 at src/updates.una:81:18
+-- expect: error U5001 at src/updates.una:88:18
+-- expect: error U5001 at src/updates.una:96:18
+-- expect: error U5001 at src/updates.una:107:3
+-- expect: error U5001 at src/updates.una:113:3
+-- expect: error U5001 at src/updates.una:119:17
+-- expect: error U5001 at src/updates.una:126:3
+-- expect: error U5001 at src/updates.una:132:17
+-- expect: error U5001 at src/updates.una:139:3
+-- expect: error U5001 at src/updates.una:145:17
+module updates
+
+import std.collections (PriorityQueue, Queue, Stack, empty_stack)
+import std.time (millisecond)
+
+pub kind Pos = Int where it > 0
+
+pub stack_divided(s: Stack[Pos]) -> Int
+=
+  var c: Stack[Pos] = s
+  const r = edit c.pop()
+    if none use 0
+  100 / r
+
+pub stack_written(s: Stack[Pos]) -> Pos
+=
+  var c: Stack[Pos] = s
+  const r: Pos = edit c.pop()
+    if none use 0
+  r
+
+pub stack_within(s: Stack[Pos]) -> Pos
+=
+  var c: Stack[Pos] = s
+  const r: Pos = edit c.pop() within 5000 * millisecond
+    if error use None
+    if none use 0
+  r
+
+pub queue_divided(s: Queue[Pos]) -> Int
+=
+  var c: Queue[Pos] = s
+  const r = edit c.pop()
+    if none use 0
+  100 / r
+
+pub queue_written(s: Queue[Pos]) -> Pos
+=
+  var c: Queue[Pos] = s
+  const r: Pos = edit c.pop()
+    if none use 0
+  r
+
+pub queue_within(s: Queue[Pos]) -> Pos
+=
+  var c: Queue[Pos] = s
+  const r: Pos = edit c.pop() within 5000 * millisecond
+    if error use None
+    if none use 0
+  r
+
+pub ranked_divided(s: PriorityQueue[Pos, Int]) -> Int
+=
+  var c: PriorityQueue[Pos, Int] = s
+  const r = edit c.pop()
+    if none use 0
+  100 / r
+
+pub ranked_written(s: PriorityQueue[Pos, Int]) -> Pos
+=
+  var c: PriorityQueue[Pos, Int] = s
+  const r: Pos = edit c.pop()
+    if none use 0
+  r
+
+pub ranked_within(s: PriorityQueue[Pos, Int]) -> Pos
+=
+  var c: PriorityQueue[Pos, Int] = s
+  const r: Pos = edit c.pop() within 5000 * millisecond
+    if error use None
+    if none use 0
+  r
+
+pub empty_written() -> Pos
+=
+  var c: Stack[Pos] = empty_stack()
+  const r: Pos = edit c.pop() within 5000 * millisecond
+    if error use None
+    if none use 0
+  r
+
+pub empty_divided() -> Int
+=
+  var c: Stack[Pos] = empty_stack()
+  const r = edit c.pop() within 5000 * millisecond
+    if error use None
+    if none use 0
+  100 / r
+
+pub stack_items(edit s: Stack[List[Pos]], ys: List[Int]) -> List[Pos]
+=
+  const r = edit s.pop()
+    if none use ys
+  r
+
+pub stack_items_within(edit s: Stack[List[Pos]], ys: List[Int]) -> List[Pos]
+=
+  const r: List[Pos] = edit s.pop() within 5000 * millisecond
+    if error use None
+    if none use ys
+  r
+
+pub queue_items(edit s: Queue[List[Pos]], ys: List[Int]) -> List[Pos]
+=
+  const r = edit s.pop()
+    if none use ys
+  r
+
+pub queue_items_within(edit s: Queue[List[Pos]], ys: List[Int]) -> List[Pos]
+=
+  const r: List[Pos] = edit s.pop() within 5000 * millisecond
+    if error use None
+    if none use ys
+  r
+
+pub ranked_items(edit s: PriorityQueue[List[Pos], Int], ys: List[Int]) -> List[Pos]
+=
+  const r = edit s.pop()
+    if none use ys
+  r
+
+pub ranked_items_within(edit s: PriorityQueue[List[Pos], Int], ys: List[Int]) -> List[Pos]
+=
+  const r: List[Pos] = edit s.pop() within 5000 * millisecond
+    if error use None
+    if none use ys
+  r
+
+-- Also refused before the default joined the item: each `*_divided` and `*_written` of a `Stack`,
+-- a `Queue` and a `PriorityQueue`, `ranked_within`, `stack_items_within` and
+-- `queue_items_within`. They are controls. The other eight are the ones that show the rule.

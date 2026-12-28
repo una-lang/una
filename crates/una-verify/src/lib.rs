@@ -6,8 +6,10 @@
 mod cache;
 mod frame;
 mod generate;
+mod kept;
 mod report;
 mod run;
+mod scopes;
 mod smt;
 mod solver;
 mod written;

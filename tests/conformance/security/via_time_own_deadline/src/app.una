@@ -1,0 +1,20 @@
+-- test: a policy `from internal Int` called in a part of `together`, whose `via` has a deadline: the part that holds the call counts in the label of the work beside that deadline, so it is `internal`, above the `public` that the outcome in a `via` needs (also spec/07 §5 rule 7)
+-- spec: spec/27 §11
+-- expect: error U4001 at src/release.una:21:13
+module app
+
+import release (shown)
+
+plain(n: Int) -> Int
+=
+  var t = 0
+  for i in 0..<n
+    t = if t > 1000 then 0 else t + 1
+  t
+
+pub both(n: Int) -> Int
+=
+  together
+    const a = plain(10)
+    const b = shown(n)
+  a + b

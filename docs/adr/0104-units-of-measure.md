@@ -175,3 +175,9 @@ F1 imports Core through `una.core/1`, which keeps magnitudes only: the `unit` fi
 Note (2026-10-15): the Core export carries the erased program E, with no `unit` field; units never reach Core or the verifier.
 
 Note (2026-10-16): in edition `0.3`, `F64` takes `of` as the integer types do, with the rules of ADR 0114 rule 12; its erasure is stated against edition `0.3` without units.
+
+## Amendment (2026-12-25)
+
+- Status: Accepted by the Owner on 2026-12-25 (decision 212).
+
+In a clause, a literal in a unit and the result of unary `-` and of `convert()` on a fixed-width magnitude are `Int` of that unit, as the results of the other operators are.

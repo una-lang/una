@@ -454,6 +454,9 @@ struct Outcome {
     installs: BTreeMap<String, usize>,
     failed_write: Option<io::Error>,
     abort: Option<(Code, Location, String)>,
+    /// Whether it ran too deep under a raised program counter, so that the started task that
+    /// runs the block ends with no event and no line (`spec/27 §7` rule 4).
+    raised: bool,
     /// The failed debug checks of the blocks the task ran, in tests: the block's thread adds
     /// them to its own count, so a test sees every check of the blocks under it.
     #[cfg(test)]
@@ -472,6 +475,7 @@ fn not_started() -> Outcome {
         installs: BTreeMap::new(),
         failed_write: None,
         abort: None,
+        raised: false,
         #[cfg(test)]
         checks: 0,
         #[cfg(test)]
@@ -487,6 +491,7 @@ fn aborted(template: &TaskTemplate, code: Code, message: String) -> Outcome {
         installs: BTreeMap::new(),
         failed_write: None,
         abort: Some((code, template.location.clone(), message)),
+        raised: false,
         #[cfg(test)]
         checks: 0,
         #[cfg(test)]
@@ -1080,6 +1085,7 @@ impl Block<'_> {
         };
         let before = thread_allocated();
         let mut abort = None;
+        let mut raised = false;
         // The adoption runs inside `guarded`: a panic there is U8001 at the block (ADR 0113,
         // I11), after every thread of the batch is joined.
         let adopted = runtime::guarded(runtime::ADOPTION, || {
@@ -1114,6 +1120,7 @@ impl Block<'_> {
                         Ended::Stopped => {
                             if decided == Some((offset, Decision::Abort)) {
                                 abort = outcome.abort;
+                                raised = outcome.raised;
                             } else if outcome.abort.is_none() {
                                 state.cancelled_event(path);
                             }
@@ -1169,6 +1176,9 @@ impl Block<'_> {
                     // A deciding U8001 keeps its own message, which names the step that panicked.
                     Some((code, location, message)) if !panicked || code == Code::U8001 => {
                         values::release(block);
+                        if raised {
+                            runtime::raised_in_block();
+                        }
                         return Some((runtime::abort_from_task(code, location, message), 2));
                     }
                     Some(_) => Ending::Stopped(true),
@@ -1603,7 +1613,8 @@ fn report(
     (count, race): (&AtomicUsize, Option<&AtomicUsize>),
     ended: Ended,
 ) -> Outcome {
-    let (events, installs, failed_write, abort) = runtime::take_report().unwrap_or_default();
+    let (events, installs, failed_write, abort, raised) =
+        runtime::take_report().unwrap_or_default();
     if matches!(&abort, Some((Code::U8001, _, _))) {
         count.fetch_min(0, Ordering::SeqCst);
         crate::interrupt::lowered(count);
@@ -1625,6 +1636,7 @@ fn report(
         installs,
         failed_write,
         abort,
+        raised,
         #[cfg(test)]
         checks: CHECKS_HERE.with(|checks| checks.replace(0)),
         #[cfg(test)]
@@ -1809,6 +1821,7 @@ mod tests {
                     String::new(),
                 )
             }),
+            raised: false,
             checks: 0,
             most_start: 0,
         }
@@ -2260,6 +2273,78 @@ mod tests {
         .join()
         .unwrap();
         assert_eq!((value, status, stopped), (0, 2, None));
+    }
+
+    /// The join of a batch whose tasks ended as `outcomes`, a race that no branch won when `race`,
+    /// on a thread of its own: the code and message of the block's stop, and whether the task that
+    /// runs the block takes the note that it ran too deep under a raised program counter.
+    fn noted_join(outcomes: Vec<Outcome>, race: bool) -> (Option<(Code, String)>, bool) {
+        std::thread::spawn(move || {
+            runtime::install_test_state_as("1".to_owned(), false, String::new());
+            let template = with_state(|state| state.for_tasks(0)).unwrap();
+            let count = Arc::new(AtomicUsize::new(outcomes.len() + 1));
+            let winner = Arc::new(AtomicUsize::new(NO_WINNER));
+            let counters = Counters::new();
+            let block_ctx = Block {
+                tasks: Tasks::Closures(0),
+                template: &template,
+                count: &count,
+                winner: race.then_some(&winner),
+                sequential: false,
+                counters: &counters,
+                site: 0,
+                invoke: texts,
+            };
+            let ended = outcomes.into_iter().map(Some).collect();
+            let (_, status) = block_ctx
+                .join(0, ended, Vec::new(), values::list(), None)
+                .unwrap();
+            assert_eq!(status, 2);
+            let stopped = runtime::test_stopped();
+            (stopped, runtime::leave_task().unwrap().raised_stop)
+        })
+        .join()
+        .unwrap()
+    }
+
+    #[test]
+    fn the_task_that_decides_a_block_decides_its_note() {
+        // `spec/27 §7` rule 4, ADR 0117 amendment of 2026-12-11 (D): the block ends as the task
+        // that decides it, the lowest one that ran too deep (`spec/19 §6` rule 3), so the task
+        // that runs the block takes the note of that one alone, wherever the note stands, in a
+        // `together` and in a race. A defect decides whatever its index, and has no note.
+        let stop = |code: Code, message: &str, raised: bool| {
+            let mut outcome = ended(Ended::Stopped, Some(code));
+            if let Some(abort) = &mut outcome.abort {
+                message.clone_into(&mut abort.2);
+            }
+            outcome.raised = raised;
+            outcome
+        };
+        for race in [false, true] {
+            for first in [false, true] {
+                for second in [false, true] {
+                    let outcomes = vec![
+                        stop(Code::U6003, "first", first),
+                        stop(Code::U6003, "second", second),
+                    ];
+                    assert_eq!(
+                        noted_join(outcomes, race),
+                        (Some((Code::U6003, "first".to_owned())), first),
+                        "race: {race}, notes: {first}, {second}"
+                    );
+                }
+            }
+            let outcomes = vec![
+                stop(Code::U6003, "first", true),
+                stop(Code::U8001, "defect", false),
+            ];
+            assert_eq!(
+                noted_join(outcomes, race),
+                (Some((Code::U8001, "defect".to_owned())), false),
+                "race: {race}"
+            );
+        }
     }
 
     /// The join of one batch whose single task ended as `outcome`, with `refused` set when its

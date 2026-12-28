@@ -1,0 +1,33 @@
+-- test: `via` names a function outside a call, so one with an `edit` or a `take` parameter is U2021 there, whatever its result type
+-- spec: spec/17 §3
+-- expect: error U2021 at src/app/keys.una:11:7
+-- expect: error U2021 at src/app/keys.una:18:7
+-- expect: error U2021 at src/app/keys.una:25:7
+trusted module app.keys
+
+pub policy ratio
+  from secret Int
+  to F64
+  via ratio_of
+  purpose "a test"
+  owner ops
+
+pub policy narrow
+  from secret Int
+  to I32
+  via narrow_of
+  purpose "a test"
+  owner ops
+
+pub policy done
+  from secret Int
+  to Unit
+  via done_of
+  purpose "a test"
+  owner ops
+
+ratio_of(edit n: secret Int) -> F64 = 7.5
+
+narrow_of(edit n: secret Int) -> I32 = 7
+
+done_of(edit n: secret Int) -> Unit = unit

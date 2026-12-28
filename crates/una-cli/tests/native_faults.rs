@@ -3,7 +3,7 @@
 //! by zero on `Int` and on a fixed-width type, a `Decimal` divided by zero, a fixed-width shift
 //! outside the width, and `rescale_exact` dropping a nonzero digit; and (#2482) a result of
 //! `+`, `-`, `*`, `div`, `mod` or unary `-` outside its fixed-width type, `I64` minimum
-//! divided by `-1` among them.
+//! divided by `-1` among them; and a negative length of a dense constructor or of `reshape`.
 //!
 //! A verified program never reaches one, so each canary is built only for this test: `una run`
 //! and `una build` of the test build of `una` take a stand-in solver child (the test hooks,
@@ -383,6 +383,32 @@ fn rescale_exact_dropping_a_nonzero_digit_faults_in_both_engines() {
         "1.2\n",
         Some("`rescale_exact` dropped a nonzero digit, which its precondition excludes"),
     );
+}
+
+const LENGTHS: &str = "array_of(n: Int) -> Int = array_filled(length: n, value: 1).len\n\nmatrix_of(n: Int) -> Int = matrix_filled(rows: 2, columns: n, value: 1.0).columns\n\ntensor_of(n: Int) -> Int = tensor_filled(shape: [2, n], value: 1.0).dim(axis: 1)\n\nreshaped(n: Int) -> Int = tensor_filled(shape: [2], value: 1.0).reshape(shape: [n]).dim(axis: 0)\n";
+
+#[test]
+fn a_negative_length_of_a_dense_value_faults_in_both_engines() {
+    let fault = "a dense value of a negative length, which its precondition excludes";
+    for (function, inside, printed) in [
+        ("array_of", "0", "0\n"),
+        ("matrix_of", "3", "3\n"),
+        ("tensor_of", "3", "3\n"),
+        ("reshaped", "2", "2\n"),
+    ] {
+        agree(
+            &format!("length-{}", function.replace('_', "-")),
+            &module(
+                LENGTHS,
+                &[
+                    &format!("\"{{{function}({inside})}}\""),
+                    &format!("\"{{{function}(-3)}}\""),
+                ],
+            ),
+            printed,
+            Some(fault),
+        );
+    }
 }
 
 const OVERFLOW: &str = "quotient64(x: I64, y: I64) -> I64 = x / y\n\nleft64(x: I64, y: I64) -> I64 = x mod y\n\nquotient8(x: I8, y: I8) -> I8 = x / y\n\nleft8(x: I8, y: I8) -> I8 = x mod y\n\nquotient32(x: I32, y: I32) -> I32 = x / y\n\nsum8(x: U8, y: U8) -> U8 = x + y\n\ndifference8(x: U8, y: U8) -> U8 = x - y\n\nproduct8(x: I8, y: I8) -> I8 = x * y\n\nnegated8(x: I8) -> I8 = -x\n\nproduct_u32(x: U32, y: U32) -> U32 = x * y\n\nproduct_i32(x: I32, y: I32) -> I32 = x * y\n\nsum64(x: U64, y: U64) -> U64 = x + y\n\nnegated64(x: I64) -> I64 = -x\n\nsum_i64(x: I64, y: I64) -> I64 = x + y\n\nnegated_u8(x: U8) -> U8 = -x\n\nsum16(x: I16, y: I16) -> I16 = x + y\n\nproduct_u16(x: U16, y: U16) -> U16 = x * y\n\nproduct64(x: I64, y: I64) -> I64 = x * y\n\nproduct_u64(x: U64, y: U64) -> U64 = x * y\n\ndifference64(x: I64, y: I64) -> I64 = x - y\n\nwrapped(x: U32, y: U32) -> U32 = x.wrapping_mul(by: y)\n\nclamped(x: U8, y: U8) -> U8 = x.saturating_add(by: y)\n";

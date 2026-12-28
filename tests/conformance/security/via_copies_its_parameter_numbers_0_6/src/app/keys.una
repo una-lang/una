@@ -1,0 +1,44 @@
+trusted module app.keys
+
+pub policy ratio
+  from secret Int
+  to F64
+  via ratio_of
+  purpose "a test"
+  owner ops
+
+pub policy narrow
+  from secret Int
+  to I32
+  via narrow_of
+  purpose "a test"
+  owner ops
+
+pub policy done
+  from secret Int
+  to Unit
+  via done_of
+  purpose "a test"
+  owner ops
+
+grow(edit n: secret Int) -> Unit
+=
+  n = n + 1
+
+ratio_of(n: secret Int) -> F64
+=
+  var copy = n
+  grow(edit copy)
+  7.5
+
+narrow_of(n: secret Int) -> I32
+=
+  var copy = n
+  grow(edit copy)
+  7
+
+done_of(n: secret Int) -> Unit
+=
+  var copy = n
+  grow(edit copy)
+  unit

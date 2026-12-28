@@ -1,0 +1,17 @@
+module app.main
+
+import app.keys (count, flag, items, maybe, name, names, shown, taken)
+
+pub main() -> Unit
+  uses @console: Console[print]
+=
+  let hidden: secret Int = 123456
+  let record = shown(hidden)
+  @console.print("{count(hidden)}")
+  @console.print("{flag(hidden)}")
+  @console.print("{name(hidden)}")
+  @console.print("{items(hidden)}")
+  @console.print("{names(hidden)}")
+  @console.print("{maybe(hidden)}")
+  @console.print("{taken(hidden)}")
+  @console.print("{record.count} {record.name}")

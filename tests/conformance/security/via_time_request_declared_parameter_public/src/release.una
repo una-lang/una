@@ -1,0 +1,14 @@
+trusted module release
+
+pub policy shown
+  from Int
+  to Int
+  via written
+  purpose "a test"
+  owner tests
+
+written(k: Int) -> Int
+  uses @http: Http[get]
+=
+  const reply = attempt @http.get(url: "https://api.example.com/k", headers: [], key_name: None)
+  1

@@ -1,0 +1,17 @@
+-- test: a release among the arguments of a call into a boundary, in a lambda given to another, is U3024 at the outer call in the body of an opaque predicate too, one that a kind's `where` names included (ADR 0093 rule 8)
+-- spec: spec/07 §6
+-- expect: error U3024 at src/app/main.una:13:42
+-- expect: error U3024 at src/app/main.una:15:61
+module app.main
+
+import app.release (reveal)
+import vendor.inner (inner_id)
+import vendor.outer (outer_at)
+
+local_id(n: Int) -> Int = n
+
+predicate opaque shown(n: Int) -> Bool = outer_at(n, f: fn(m) -> inner_id(reveal(m))) > 0
+
+predicate opaque shown_in_where(n: Int) -> Bool = n > 0 and outer_at(n, f: fn(m) -> inner_id(reveal(m))) > 0
+
+pub kind Shown = Int where shown_in_where(it)

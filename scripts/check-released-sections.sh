@@ -2,7 +2,7 @@
 # Checks that every released section of CHANGELOG.md is the one published with its tag (#645).
 # For each tag vX of this repository, v0.3.0 and later, the `## vX` section of CHANGELOG.md
 # (from its heading to the next `## ` heading) must be byte-identical to the `## vX` section of
-# CHANGELOG.md at tag vX. scripts/local-release.sh publishes that section as the release notes,
+# CHANGELOG.md at tag vX. The release page holds that section (scripts/release-publish.sh),
 # so an entry that a rebase carries under a released heading, instead of `## Unreleased`, fails
 # here before it merges. Each differing version is named.
 #

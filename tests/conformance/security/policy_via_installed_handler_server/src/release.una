@@ -1,0 +1,34 @@
+-- test: a handler that the `via` installs itself performs `close`: the inferred `uses` of the `via` permits it, U4005 at the installation (rule 10)
+-- spec: spec/07 §5
+-- expect: error U4005 at src/release.una:26:41
+trusted module release
+
+import std.host (HttpServer)
+
+pub capability Desk
+  op tell(n: Int) -> Unit
+
+handler closer() for Desk
+  uses @server: HttpServer[close]
+  op tell(n) = @server.close()
+
+pub policy look
+  from Int
+  to Int
+  via work
+  purpose "a test"
+  owner privacy
+
+key(n: Int) -> secret Int = n
+
+work(n: Int) -> Int
+=
+  const got = shut(key(3)) with @desk = closer()
+  got
+
+shut(n: Int) -> Int
+  uses @desk: Desk[tell]
+=
+  if n > 2
+    @desk.tell(n)
+  0

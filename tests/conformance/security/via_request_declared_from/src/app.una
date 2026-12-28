@@ -1,0 +1,12 @@
+-- test: a program gives `public` data to a policy `from secret Int`, whose `via` makes one request, on a grant with limits: the policy can hold `secret` data by its declaration, which counts whatever a call gives, so the request is refused
+-- spec: spec/27 §9
+-- expect: error U4001 at src/release.una:13:25
+module app
+
+import release (shown)
+
+pub both(n: Int) -> Int
+  uses @http: Http[get]
+=
+  const b = shown(n)
+  b

@@ -53,18 +53,17 @@ pub enum Type {
 
 impl Type {
     /// The join of the labels at every position of the type that holds data: its own label,
-    /// and its type arguments' deeply, the elements of a list or a map included. A function
+    /// and its type arguments' deeply, the elements of a list or a map included, and those of
+    /// a tuple's components. A function
     /// type holds no data but itself. The interpreter and the native backend redact the values
     /// of a trace, and the fields of a kind, by it (`spec/11 §5`); one definition keeps their
     /// traces alike (#415).
     pub fn deep_label(&self) -> Label {
         match self {
-            Type::Base { base, label, .. } => match base {
-                Base::Named { args, .. } => args
-                    .iter()
-                    .fold(label.clone(), |acc, arg| acc.join(&arg.deep_label())),
-                _ => label.clone(),
-            },
+            Type::Base { base, label, .. } => base
+                .types()
+                .iter()
+                .fold(label.clone(), |acc, inner| acc.join(&inner.deep_label())),
             Type::Fn { label, .. } => label.clone(),
         }
     }
@@ -74,11 +73,10 @@ impl Type {
     /// field of such a type (`spec/04 §8`).
     pub fn has_param(&self) -> bool {
         match self {
-            Type::Base { base, .. } => match base {
-                Base::Param(_) | Base::Unknown => true,
-                Base::Named { args, .. } => args.iter().any(Type::has_param),
-                _ => false,
-            },
+            Type::Base { base, .. } => {
+                matches!(base, Base::Param(_) | Base::Unknown)
+                    || base.types().iter().any(Type::has_param)
+            }
             Type::Fn { .. } => false,
         }
     }
@@ -223,6 +221,77 @@ pub enum Base {
     Unknown,
 }
 
+impl Base {
+    /// The types written inside the base type, in order: a kind's type arguments, a tuple's
+    /// components, none for any other. Every walk over the positions of a [`Type`] takes them
+    /// from here, with no catch-all, so a new form of base type does not compile until it says
+    /// which types it holds. O(1).
+    pub fn types(&self) -> &[Type] {
+        match self {
+            Base::Named { args, .. } => args,
+            Base::Tuple(types) => types,
+            Base::Int
+            | Base::Fixed(_)
+            | Base::F64
+            | Base::Decimal(_)
+            | Base::F32
+            | Base::Bool
+            | Base::Text
+            | Base::Unit
+            | Base::Hashed
+            | Base::ReplyRight
+            | Base::Param(_)
+            | Base::Unknown => &[],
+        }
+    }
+
+    /// The base type with each type of [`Base::types`] replaced by `f` of it. Total over the
+    /// forms, as `types` is. O(number of types inside), and the calls of `f`.
+    #[must_use]
+    pub fn map_types(&self, f: &mut dyn FnMut(&Type) -> Type) -> Base {
+        match self {
+            Base::Named { module, name, args } => Base::Named {
+                module: module.clone(),
+                name: name.clone(),
+                args: args.iter().map(f).collect(),
+            },
+            Base::Tuple(types) => Base::Tuple(types.iter().map(f).collect()),
+            Base::Int
+            | Base::Fixed(_)
+            | Base::F64
+            | Base::Decimal(_)
+            | Base::F32
+            | Base::Bool
+            | Base::Text
+            | Base::Unit
+            | Base::Hashed
+            | Base::ReplyRight
+            | Base::Param(_)
+            | Base::Unknown => self.clone(),
+        }
+    }
+
+    /// The types inside `self` and `other`, position by position, when both are the same form:
+    /// the same kind with as many arguments, tuples of as many components, or the same base
+    /// type with no type inside. `None` for two different forms, which a caller that compares
+    /// them must not read as nothing to compare. O(length of the names).
+    pub fn pairs<'t>(&'t self, other: &'t Base) -> Option<(&'t [Type], &'t [Type])> {
+        let same = match (self, other) {
+            (
+                Base::Named { module, name, args },
+                Base::Named {
+                    module: to_module,
+                    name: to_name,
+                    args: to,
+                },
+            ) => module == to_module && name == to_name && args.len() == to.len(),
+            (Base::Tuple(from), Base::Tuple(to)) => from.len() == to.len(),
+            _ => self == other,
+        };
+        same.then(|| (self.types(), other.types()))
+    }
+}
+
 /// One entry of a capability context, `c ↦ K[O]`.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Use {
@@ -264,6 +333,9 @@ pub struct Lock {
     /// replacement, when conditions (a), (b) and (d) hold (ADR 0092, amendment of 2026-10-15).
     /// The verifier keeps it under (c), and the report gives it under (e).
     pub edit: Option<(Span, String)>,
+    /// Whether the header lists the operation once in its binding: where it does not, there is
+    /// no edit, and the repair says to list it once (`spec/05 §9` rule 8).
+    pub once: bool,
 }
 
 /// A term of the refinement language (`spec/03 §3`): a tree over binders, `it` and
@@ -2425,6 +2497,23 @@ pub struct Fun {
     pub public: bool,
 }
 
+impl Fun {
+    /// Whether the function has the shape of a program's entry point, `pub main() -> Unit`
+    /// (`spec/04 §8`), but for its name: the host calls no other.
+    pub fn is_host_main(&self) -> bool {
+        self.public
+            && self.params.is_empty()
+            && self.type_params.is_empty()
+            && matches!(
+                self.result,
+                Type::Base {
+                    base: Base::Unit,
+                    ..
+                }
+            )
+    }
+}
+
 /// The contract of a function of the standard library, whose body is native: its `ensures`
 /// are hypotheses for callers (`spec/14 §1`).
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -2567,6 +2656,12 @@ pub struct Example {
     pub name: String,
     /// The `do` line inside the `given` lines.
     pub body: Expr,
+    /// The type of the `do` line, that of `result` in each `expect` line (`spec/08 §2` rule 4),
+    /// without the refinements of its top. The verifier proves that each path of the `do` line
+    /// has it, as it does for the declared result of a function. `una core --json` leaves it
+    /// out, so a reader of the export cannot see that the type exists: only the verifier uses
+    /// it, and the values that have it are in the body.
+    pub result: Type,
     /// The expectations, in order.
     pub expectations: Vec<Expectation>,
     /// The `N` of its `stop after N` line, in edition 0.4: a host stop arrives once `N`
@@ -2592,6 +2687,10 @@ pub struct Module {
     /// word that names a test in the declaration of its obligations (`spec/13 §2`). Not
     /// exported: the Core node of a test is the same in every edition (ADR 0105 rule 7).
     pub test_keyword: crate::TestKeyword,
+    /// Whether its package's edition is `0.1` or `0.2`, where a join flows into its expected
+    /// type as a whole, at its own type, beside the flow of each branch (ADR 0103 rule 6,
+    /// amendment of 2026-12-08). Not exported: only the verifier reads it.
+    pub whole_joins: bool,
     /// The profile of the dependency it is a module of, which the verifier generates its
     /// obligations under (ADR 0122 rule 50, ADR 0109 amendment of 2026-10-19); `None` for a
     /// module of the root package and a standard one, which have [`Program::profile`]. Not
@@ -2691,12 +2790,38 @@ pub struct Program {
     /// `--task-depth` with one on its stack, or at one, writes no `aborted` event and no line on
     /// standard error. Not exported.
     pub raised_calls: std::collections::BTreeSet<Span>,
+    /// The `start`s, by their spans, whose task runs a call whose depth data above `public` may
+    /// decide, and the name of `handle` when a request's task does (ADR 0117 amendment of
+    /// 2026-12-24, D): the engines write no event of such a task, nor of the tasks it runs or
+    /// starts, and count none of its installations. Not exported.
+    pub silent_starts: std::collections::BTreeSet<Span>,
     /// The joins, by their spans, whose expected type is given, in a module of edition `0.3` or
     /// later (ADR 0103 rule 6, amendments of 2026-12-08 and 2026-12-20, items 1 and 2): the
     /// temporary or binder they are bound to has the expected type's refinements at its nested
     /// positions, and the verifier puts the function-type flows of their values at each
     /// completing branch, as their other nested flows. Not exported.
     pub branch_joins: std::collections::BTreeSet<Span>,
+    /// The module whose `main` the host calls (`spec/04 §8`): the package's run entry, or the
+    /// module of a single file; `None` for a package without one. Set by the type check. The
+    /// verifier proves the preconditions of that `main`, since the host's call has no caller
+    /// that would ([`Program::host_main`]). Not exported.
+    pub entry: Option<String>,
+}
+
+impl Program {
+    /// The `main` that `una run` and the executable call, with its module: the one of
+    /// [`Program::entry`], when it has the shape the host calls ([`Fun::is_host_main`]). O(d)
+    /// in the declarations of the program.
+    pub fn host_main(&self) -> Option<(&Module, &Fun)> {
+        let entry = self.entry.as_deref()?;
+        let module = self.modules.iter().find(|module| module.path == entry)?;
+        module.decls.iter().find_map(|decl| match decl {
+            Decl::Fun(fun) if fun.name == "main" && fun.is_host_main() => {
+                Some((module, fun.as_ref()))
+            }
+            _ => None,
+        })
+    }
 }
 
 /// The condition that a call or a `with` asks of its callee or handler, written on the callee's

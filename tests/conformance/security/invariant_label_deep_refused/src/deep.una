@@ -1,0 +1,27 @@
+-- test: a label under forty kinds that take their argument in a function is compared at its own position, both ways: a type with `Int` there and one with `secret Int` are two types, whichever of the two is given (ADR 0046 rule 1)
+-- spec: spec/07 §2
+-- expect: error U4001 at src/deep.una:15:276
+-- expect: error U4001 at src/deep.una:17:277
+-- expect: error U4001 at src/deep.una:19:1164
+-- expect: error U4001 at src/deep.una:21:1165
+-- expect: error U4001 at src/deep.una:23:47
+-- expect: error U4001 at src/deep.una:25:54
+-- expect: error U4001 at src/deep.una:27:55
+module deep
+
+pub kind C[T]
+  run: fn(T) -> Int
+
+pub raised(c: C[C[C[C[C[C[C[C[C[C[C[C[C[C[C[C[C[C[C[C[C[C[C[C[C[C[C[C[C[C[C[C[C[C[C[C[C[C[C[C[Int]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]) -> C[C[C[C[C[C[C[C[C[C[C[C[C[C[C[C[C[C[C[C[C[C[C[C[C[C[C[C[C[C[C[C[C[C[C[C[C[C[C[C[secret Int]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]] = c
+
+pub lowered(c: C[C[C[C[C[C[C[C[C[C[C[C[C[C[C[C[C[C[C[C[C[C[C[C[C[C[C[C[C[C[C[C[C[C[C[C[C[C[C[C[secret Int]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]) -> C[C[C[C[C[C[C[C[C[C[C[C[C[C[C[C[C[C[C[C[C[C[C[C[C[C[C[C[C[C[C[C[C[C[C[C[C[C[C[C[Int]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]] = c
+
+pub raised_through(c: C[fn(C[fn(C[fn(C[fn(C[fn(C[fn(C[fn(C[fn(C[fn(C[fn(C[fn(C[fn(C[fn(C[fn(C[fn(C[fn(C[fn(C[fn(C[fn(C[fn(C[fn(C[fn(C[fn(C[fn(C[fn(C[fn(C[fn(C[fn(C[fn(C[fn(C[fn(C[fn(C[fn(C[fn(C[fn(C[fn(C[fn(C[fn(C[fn(C[fn(Int) -> Int]) -> Int]) -> Int]) -> Int]) -> Int]) -> Int]) -> Int]) -> Int]) -> Int]) -> Int]) -> Int]) -> Int]) -> Int]) -> Int]) -> Int]) -> Int]) -> Int]) -> Int]) -> Int]) -> Int]) -> Int]) -> Int]) -> Int]) -> Int]) -> Int]) -> Int]) -> Int]) -> Int]) -> Int]) -> Int]) -> Int]) -> Int]) -> Int]) -> Int]) -> Int]) -> Int]) -> Int]) -> Int]) -> Int]) -> Int]) -> C[fn(C[fn(C[fn(C[fn(C[fn(C[fn(C[fn(C[fn(C[fn(C[fn(C[fn(C[fn(C[fn(C[fn(C[fn(C[fn(C[fn(C[fn(C[fn(C[fn(C[fn(C[fn(C[fn(C[fn(C[fn(C[fn(C[fn(C[fn(C[fn(C[fn(C[fn(C[fn(C[fn(C[fn(C[fn(C[fn(C[fn(C[fn(C[fn(C[fn(secret Int) -> Int]) -> Int]) -> Int]) -> Int]) -> Int]) -> Int]) -> Int]) -> Int]) -> Int]) -> Int]) -> Int]) -> Int]) -> Int]) -> Int]) -> Int]) -> Int]) -> Int]) -> Int]) -> Int]) -> Int]) -> Int]) -> Int]) -> Int]) -> Int]) -> Int]) -> Int]) -> Int]) -> Int]) -> Int]) -> Int]) -> Int]) -> Int]) -> Int]) -> Int]) -> Int]) -> Int]) -> Int]) -> Int]) -> Int]) -> Int] = c
+
+pub lowered_through(c: C[fn(C[fn(C[fn(C[fn(C[fn(C[fn(C[fn(C[fn(C[fn(C[fn(C[fn(C[fn(C[fn(C[fn(C[fn(C[fn(C[fn(C[fn(C[fn(C[fn(C[fn(C[fn(C[fn(C[fn(C[fn(C[fn(C[fn(C[fn(C[fn(C[fn(C[fn(C[fn(C[fn(C[fn(C[fn(C[fn(C[fn(C[fn(C[fn(C[fn(secret Int) -> Int]) -> Int]) -> Int]) -> Int]) -> Int]) -> Int]) -> Int]) -> Int]) -> Int]) -> Int]) -> Int]) -> Int]) -> Int]) -> Int]) -> Int]) -> Int]) -> Int]) -> Int]) -> Int]) -> Int]) -> Int]) -> Int]) -> Int]) -> Int]) -> Int]) -> Int]) -> Int]) -> Int]) -> Int]) -> Int]) -> Int]) -> Int]) -> Int]) -> Int]) -> Int]) -> Int]) -> Int]) -> Int]) -> Int]) -> Int]) -> C[fn(C[fn(C[fn(C[fn(C[fn(C[fn(C[fn(C[fn(C[fn(C[fn(C[fn(C[fn(C[fn(C[fn(C[fn(C[fn(C[fn(C[fn(C[fn(C[fn(C[fn(C[fn(C[fn(C[fn(C[fn(C[fn(C[fn(C[fn(C[fn(C[fn(C[fn(C[fn(C[fn(C[fn(C[fn(C[fn(C[fn(C[fn(C[fn(C[fn(Int) -> Int]) -> Int]) -> Int]) -> Int]) -> Int]) -> Int]) -> Int]) -> Int]) -> Int]) -> Int]) -> Int]) -> Int]) -> Int]) -> Int]) -> Int]) -> Int]) -> Int]) -> Int]) -> Int]) -> Int]) -> Int]) -> Int]) -> Int]) -> Int]) -> Int]) -> Int]) -> Int]) -> Int]) -> Int]) -> Int]) -> Int]) -> Int]) -> Int]) -> Int]) -> Int]) -> Int]) -> Int]) -> Int]) -> Int]) -> Int] = c
+
+pub raised_once(c: C[Int]) -> C[secret Int] = c
+
+pub raised_twice(c: C[C[Int]]) -> C[C[secret Int]] = c
+
+pub lowered_twice(c: C[C[secret Int]]) -> C[C[Int]] = c

@@ -104,6 +104,8 @@ pub(crate) struct Vars {
     reads: RefCell<BTreeMap<usize, FirstRead>>,
     /// Whether a resolution with labels is a read now.
     mode: Cell<ReadMode>,
+    /// Whether the declaration is typed and its final labels are being read ([`Vars::seal`]).
+    sealed: bool,
 }
 
 impl Vars {
@@ -121,6 +123,7 @@ impl Vars {
             watching: false,
             reads: RefCell::new(BTreeMap::new()),
             mode: Cell::new(ReadMode::Read),
+            sealed: false,
         }
     }
 
@@ -444,7 +447,7 @@ impl Vars {
     /// over a `List[Pos]`, resolves to its base: the checks that match on a type's shape see
     /// `Int`, and the recorded types, resolved with their labels, keep the refinements (ADR
     /// 0103 rule 5). Nested positions keep theirs.
-    pub(crate) fn resolve(&self, ty: &Ty) -> Ty {
+    pub(crate) fn resolve_unlabeled(&self, ty: &Ty) -> Ty {
         // Without labels: no read (#3101).
         let saved = self.set_mode(ReadMode::Off);
         let shape = self.resolve_shape(ty);
@@ -555,6 +558,45 @@ impl Vars {
     /// is not generalized: every call of it solves the same variable, whose labels join.
     pub(crate) fn resolve_bound(&self, ty: &Ty) -> Ty {
         self.settle(&self.resolve_shape(ty), &[], true)
+    }
+
+    /// Ends the inference of the declaration: from here on, no variable is solved or takes a
+    /// label, so what [`Vars::settled`] gives is final. A debug build stops at one that does.
+    pub(crate) fn seal(&mut self) {
+        self.sealed = true;
+    }
+
+    /// [`Vars::resolve_labeled`] once the variables are sealed, or `None` when a variable that
+    /// inference left unsolved is still in the type or behind a label that it names: such a
+    /// variable has no label, where [`Vars::resolve_labeled`] reads it as `public`. O(S) for the
+    /// nodes of `ty` and of the values that its labels name, each value walked once.
+    pub(crate) fn settled(&self, ty: &Ty) -> Option<Ty> {
+        debug_assert!(self.sealed, "a final label is read before inference ended");
+        let mut seen = std::collections::HashSet::new();
+        let mut work = vec![self.resolve_shape(ty)];
+        while let Some(ty) = work.pop() {
+            let flags = ty.flags();
+            if flags.var {
+                return None;
+            }
+            if !flags.var_label {
+                continue;
+            }
+            let named = RefCell::new(Vec::new());
+            let _ = ty.map_labels(&|label| {
+                let vars = label.symbols.iter().filter_map(|s| s.strip_prefix('?'));
+                named
+                    .borrow_mut()
+                    .extend(vars.filter_map(|n| n.parse::<usize>().ok()));
+                label.clone()
+            });
+            for var in named.into_inner() {
+                if seen.insert(var) {
+                    work.push(self.resolve_shape(&Ty::Var(var)));
+                }
+            }
+        }
+        Some(self.resolve_labeled(ty))
     }
 
     /// The symbolic label that stands for `ℓ*(σ)` of the variables among `tys`, the join of every
@@ -742,6 +784,10 @@ impl Vars {
     }
 
     fn bind(&mut self, var: usize, ty: Ty) {
+        debug_assert!(
+            !self.sealed,
+            "a variable is solved after the declaration's final labels were read"
+        );
         if ty.is_unknown() {
             self.saw_unknown = true;
         }
@@ -1191,7 +1237,7 @@ mod tests {
             &Ty::List(Shared::new(a.clone())),
             &Ty::List(Shared::new(Ty::Int))
         ));
-        assert_eq!(vars.resolve(&a), Ty::Int);
+        assert_eq!(vars.resolve_unlabeled(&a), Ty::Int);
         assert!(!vars.unify(&a, &Ty::Text));
         assert!(vars.unsolved().is_empty());
     }
@@ -1248,10 +1294,48 @@ mod tests {
         ));
         assert!(vars.unify(&t, &Ty::Int.with_label(&secret)));
         assert_eq!(vars.resolve_labeled(&t), Ty::Int.with_label(&secret));
-        assert_eq!(vars.resolve(&t), Ty::Int);
+        assert_eq!(vars.resolve_unlabeled(&t), Ty::Int);
         // Labels never make types unequal.
         assert!(vars.unify(&Ty::Text.with_label(&secret), &Ty::Text));
         assert!(!vars.unify(&Ty::Text.with_label(&secret), &Ty::Int));
+    }
+
+    #[test]
+    fn a_variable_left_unsolved_has_no_final_label() {
+        let mut vars = Vars::default();
+        let known = vars.fresh(Origin::Element, span());
+        let unknown = vars.fresh(Origin::Element, span());
+        assert!(vars.unify(&known, &Ty::Int));
+        let through = vars.fresh(Origin::Element, span());
+        assert!(vars.unify(&through, &Ty::List(Shared::new(unknown.clone()))));
+        vars.seal();
+        assert_eq!(vars.settled(&known), Some(Ty::Int));
+        assert_eq!(vars.settled(&unknown), None);
+        assert_eq!(vars.settled(&through), None);
+        // Behind a label that names it, directly or in the value of the named variable.
+        for named in [unknown, through] {
+            let label = Vars::label_of(std::slice::from_ref(&named));
+            assert_eq!(vars.settled(&Ty::Bool.with_label(&label)), None);
+        }
+        let label = Vars::label_of(&[known]);
+        assert_eq!(vars.settled(&Ty::Bool.with_label(&label)), Some(Ty::Bool));
+    }
+
+    #[test]
+    #[cfg(debug_assertions)]
+    #[should_panic(expected = "after the declaration's final labels were read")]
+    fn a_sealed_variable_is_not_solved() {
+        let mut vars = Vars::default();
+        let t = vars.fresh(Origin::Element, span());
+        vars.seal();
+        let _ = vars.unify(&t, &Ty::Int);
+    }
+
+    #[test]
+    #[cfg(debug_assertions)]
+    #[should_panic(expected = "before inference ended")]
+    fn a_final_label_is_not_read_before_inference_ends() {
+        let _ = Vars::default().settled(&Ty::Int);
     }
 
     #[test]

@@ -451,10 +451,10 @@ pub fn handler_instance(name: i64) -> i64 {
 
 /// A new instance of the handler `name`, with the next id `with:<name>#<n>` of the task, or of
 /// the run in a streaming task. Quiet code counts none of its installations: their ids read
-/// `with:<name>#q` (S-41, `spec/26 §6` rule 4).
+/// `with:<name>#q` (S-41, `spec/26 §6` rule 4), as those of a task that writes no events.
 fn instance_named(name: &str) -> i64 {
     let id = with_state(|state| {
-        if state.quiet > 0 {
+        if state.quiet > 0 || state.silent {
             return una_interp::concurrency::quiet_install_id(name);
         }
         let name = name.to_owned();

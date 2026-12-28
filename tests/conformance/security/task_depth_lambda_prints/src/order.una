@@ -1,0 +1,49 @@
+-- test: a `map`, a `filter` and a `fold` whose lambdas print, in a started task that holds `internal` data and calls bounded code on them only, are accepted: no recursion raises a depth floor (ADR 0117 amendment of 2026-12-24)
+-- spec: spec/27 §8
+-- grant: console
+-- expect: run-output "1"
+-- expect: run-output "2"
+-- expect: run-output "3"
+-- expect: run-output "item 1"
+-- expect: run-output "item 2"
+-- expect: run-output "item 3"
+-- expect: run-output "sum 0"
+module order
+
+say(k: Int) -> Int
+  uses @console: Console[print]
+=
+  @console.print("{k}")
+  k
+
+twice(n: internal Int) -> internal Int = n * 2
+
+added(sum: Int, k: Int) -> Int
+  uses @console: Console[print]
+=
+  @console.print("sum {sum}")
+  sum + k
+
+picked(k: Int) -> Bool
+  uses @console: Console[print]
+=
+  @console.print("item {k}")
+  k > 2
+
+worker(key: internal Int) -> Unit
+  uses @console: Console[print]
+=
+  const rows: List[Int] = [1, 2, 3]
+  const d = twice(key)
+  const shown = rows.map(each: fn(k) -> say(k))
+  const some = shown.filter(keep: fn(k) -> picked(k))
+  const sum = some.fold(initial: 0, step: fn(acc, k) -> added(acc, k: k))
+  const more = twice(d)
+  unit
+
+pub main() -> Unit
+  uses @console: Console[print]
+=
+  const key: internal Int = 1
+  tasks
+    start worker(key)

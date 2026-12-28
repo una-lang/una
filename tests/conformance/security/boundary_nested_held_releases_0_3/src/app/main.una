@@ -1,0 +1,59 @@
+-- test: a release in a handler whose operation a nested lambda runs, or in a function that it calls or names as a value, and a captured value whose code is not known, are U3024 at the call into a boundary around both lambdas (ADR 0093 rule 8)
+-- spec: spec/07 §6
+-- expect: error U3024 at src/app/main.una:46:3
+-- expect: error U3024 at src/app/main.una:48:44
+-- expect: error U3024 at src/app/main.una:50:45
+-- expect: error U3024 at src/app/main.una:52:56
+-- expect: error U3024 at src/app/main.una:54:66
+-- expect: error U3024 at src/app/main.una:59:29
+-- expect: error U3021 at src/app/main.una:59:29
+module app.main
+
+import app.log (Log)
+import app.release (reveal)
+import vendor.inner (inner_loud, inner_of)
+import vendor.outer (outer_at, outer_of)
+
+local_of(n: Int, f: fn(Int) -> Int) -> Int
+  uses of f
+=
+  f(n)
+
+local_loud(n: Int, f: fn(Int) -> Int uses @console: Console[print]) -> Int
+=
+  f(n) with @console = local_mute()
+
+handler local_mute() for Console
+  op print(line) = unit
+
+say(n: Int) -> Int
+  uses @console: Console[print]
+=
+  @console.print("{n}")
+  n
+
+local_at(n: secret Int, f: fn(secret Int) -> Int) -> Int = f(n)
+
+key(n: Int) -> secret Int = n
+
+opened(n: secret Int) -> Int = reveal(n)
+
+handler held() for Log
+  op write(n) = reveal(key(n))
+
+pub handler_code(n: Int) -> Int
+=
+  outer_of(n, f: fn(m) -> local_of(m, f: fn(k) -> @log.write(k))) with @log = held()
+
+pub function_value(n: secret Int) -> Int = outer_at(n, f: fn(m) -> local_of(1, f: fn(k) -> local_at(m, f: opened)))
+
+pub function_called(n: secret Int) -> Int = outer_at(n, f: fn(m) -> local_of(1, f: fn(k) -> opened(m)))
+
+pub captured_value(n: Int, p: fn(Int) -> Int) -> Int = outer_of(n, f: fn(m) -> local_of(m, f: fn(k) -> p(k)))
+
+pub captured_value_passed_on(n: Int, p: fn(Int) -> Int) -> Int = outer_of(n, f: fn(m) -> local_of(m, f: fn(k) -> local_of(k, f: p)))
+
+pub binding_of_a_lambda(n: Int) -> Int
+  uses @console: Console[print]
+=
+  inner_loud(n, f: fn(m) -> inner_of(m, f: fn(k) -> local_loud(k, f: say)))

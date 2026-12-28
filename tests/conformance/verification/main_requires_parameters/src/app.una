@@ -1,0 +1,11 @@
+-- test: a function `main` with parameters is not the entry point: its callers prove its clauses
+-- spec: spec/04 §2, §8
+-- expect: ok
+module app
+
+pub main(n: Int) -> Unit
+  requires n > 0
+=
+  unit
+
+pub start() -> Unit = main(3)

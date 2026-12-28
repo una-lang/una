@@ -1,0 +1,22 @@
+-- test: a header may list an operation twice without a condition, and each entry is compared with the lock: U3023 at both where the lock has a condition
+-- spec: spec/05 §9
+-- expect: error U3023 at src/m.una:11:18
+-- expect: error U3023 at src/m.una:11:25
+module m
+
+pub capability Log
+  op write(n: Int) -> Unit
+
+pub twice(n: Int) -> Unit
+  uses @log: Log[write, write]
+=
+  if n > 10
+    @log.write(n)
+  unit
+
+pub plain(n: Int) -> Unit
+  uses @log: Log[write, write]
+=
+  if n > 0
+    @log.write(n)
+  unit

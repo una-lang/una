@@ -1,0 +1,15 @@
+-- test: only the entry's `main` is called by the host; the callers of another `main` prove its clauses
+-- spec: spec/04 §2, §8
+-- grant: console
+-- expect: ok
+-- expect: run-output "ready"
+module app
+
+import tool (start)
+
+pub main() -> Unit
+  requires 1 < 2
+  uses @console: Console[print]
+=
+  start(3)
+  @console.print("ready")

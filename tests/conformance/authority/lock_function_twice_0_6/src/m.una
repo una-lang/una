@@ -1,0 +1,14 @@
+-- test: a function that `contracts` names twice is U7008 at the second name: neither entry takes the place of the other
+-- spec: spec/05 §9
+-- expect: error U7008 at ita.una:8:3
+module m
+
+pub capability Log
+  op write(n: Int) -> Unit
+
+pub low(n: Int) -> Unit
+  uses @log: Log[write where n > 0]
+=
+  if n > 0
+    @log.write(n)
+  unit

@@ -170,6 +170,7 @@ A test of the language form calls the function that answers an exchange with a h
 
 - `HttpServer` among the host capabilities, and `server: una-http/serve`, the server code of the host, in the `tcb` lines;
 - a `servers:` section with one line per grant of `run grants` and its limits, the defaults applied, such as `http://127.0.0.1:8080: 256/once, rate none, waiting 1024, connections 1024, peer 64, ...`;
+- a line `no trace events: the task of handle` when the depth of the calls of `handle` can depend on data above `public`, such as a recursion over the request's body: the task of each request then writes no events to the trace, and the server answers as ever (`spec/27 §7` rule 4);
 - three entries at the end of `out of model`: what a server's peers send in reaction to its timing, and which requests its full queues refuse; what a peer receives when the host's deadlines cut an exchange; and which request a call of `next` receives when several serve threads hold requests;
 - a `warning:` line for each grant that is plain `http` on an address that is not loopback, a wildcard included, and for `hosts=*`, `peer=none`, `peer_buffers=none` and `tls12`.
 

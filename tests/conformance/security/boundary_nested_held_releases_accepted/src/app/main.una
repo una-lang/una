@@ -1,0 +1,58 @@
+-- test: a handler whose operation a nested lambda runs, and a function that it calls or names as a value, are accepted in a call into a boundary when they release nothing (ADR 0093 rule 8)
+-- spec: spec/07 §6
+-- expect: ok
+module app.main
+
+import app.log (Log)
+import vendor.inner (inner_of)
+import vendor.outer (outer_at, outer_of)
+
+local_of(n: Int, f: fn(Int) -> Int) -> Int
+  uses of f
+=
+  f(n)
+
+local_loud(n: Int, f: fn(Int) -> Int uses @console: Console[print]) -> Int
+=
+  f(n) with @console = local_mute()
+
+handler local_mute() for Console
+  op print(line) = unit
+
+say(n: Int) -> Int
+  uses @console: Console[print]
+=
+  @console.print("{n}")
+  n
+
+local_at(n: secret Int, f: fn(secret Int) -> Int) -> Int = f(n)
+
+double(n: secret Int) -> Int = 2
+
+next(n: Int) -> Int = n + 1
+
+handler held() for Log
+  op write(n) = n + 1
+
+pub handler_code(n: Int) -> Int
+=
+  outer_of(n, f: fn(m) -> local_of(m, f: fn(k) -> @log.write(k))) with @log = held()
+
+pub function_value(n: secret Int) -> Int = outer_at(n,
+  f: fn(m) -> local_of(1, f: fn(k) -> local_at(m, f: double))
+)
+
+pub function_called(n: secret Int) -> Int = outer_at(n,
+  f: fn(m) -> local_of(1, f: fn(k) -> double(m))
+)
+
+pub captured_value(n: Int) -> Int = outer_of(n, f: fn(m) -> local_of(m, f: fn(k) -> next(k)))
+
+pub captured_value_passed_on(n: Int) -> Int = outer_of(n,
+  f: fn(m) -> local_of(m, f: fn(k) -> local_of(k, f: next))
+)
+
+pub binding_of_the_function(n: Int) -> Int
+  uses @console: Console[print]
+=
+  inner_of(n, f: fn(m) -> inner_of(m, f: fn(k) -> local_loud(k, f: say)))

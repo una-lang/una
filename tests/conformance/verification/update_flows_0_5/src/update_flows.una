@@ -1,0 +1,75 @@
+-- test: an in-place update proves the refinement of its place, and `update` takes `initial` and the result of `change` at the map's value type, whatever `change` takes and whether the map holds the key: each _bad function is refuted and each _ok twin accepted
+-- spec: spec/17 §5
+-- expect: error U5001 at src/update_flows.una:29:8
+-- expect: error U5001 at src/update_flows.una:41:8
+-- expect: error U5001 at src/update_flows.una:41:36
+-- expect: error U5001 at src/update_flows.una:47:8
+-- expect: error U5001 at src/update_flows.una:47:36
+-- expect: error U5001 at src/update_flows.una:54:8
+-- expect: error U5001 at src/update_flows.una:54:36
+-- expect: error U5001 at src/update_flows.una:60:8
+-- expect: error U5001 at src/update_flows.una:60:39
+-- expect: error U5001 at src/update_flows.una:66:13
+module update_flows
+
+import std.collections (Stack)
+import std.time (millisecond)
+
+pub kind Pos = Int where it > 0
+
+pub kind Small = Map[Text, Int] where it.len <= 1
+
+pub kind Full = Stack[Int] where it.len > 0
+
+pub kind Some3 = Stack[Int] where it.len >= 0
+
+pub map_bad(m: Small) -> Small
+=
+  var q: Small = m
+  edit q.update(key: "b", initial: 1, change: fn(v) -> v + 1)
+  q
+
+pub map_ok(m: Small) -> Map[Text, Int]
+=
+  var q: Map[Text, Int] = m
+  edit q.update(key: "b", initial: 1, change: fn(v) -> v + 1)
+  q
+
+pub initial_bad(m: Map[Text, Pos], change: fn(Pos) -> Pos) -> Map[Text, Pos]
+=
+  var q: Map[Text, Pos] = m
+  edit q.update(key: "b", initial: -1, change)
+  q
+
+pub initial_wide_bad(m: Map[Text, Pos], change: fn(Int) -> Pos) -> Map[Text, Pos]
+=
+  var q: Map[Text, Pos] = m
+  edit q.update(key: "b", initial: -1, change)
+  q
+
+pub initial_present_bad(m: Map[Text, Pos], change: fn(Pos) -> Pos) -> Map[Text, Pos]
+=
+  var q: Map[Text, Pos] = m
+  edit q.set(key: "b", value: 1)
+  edit q.update(key: "b", initial: -1, change)
+  q
+
+pub change_bad(m: Map[Text, Pos], change: fn(Int) -> Int) -> Map[Text, Pos]
+=
+  var q: Map[Text, Pos] = m
+  edit q.update(key: "b", initial: 1, change)
+  q
+
+pub within_bad(s: Full) -> Full
+=
+  var q: Full = s
+  const x = edit q.pop() within 100 * millisecond
+    if error use None
+  q
+
+pub within_ok(s: Some3) -> Some3
+=
+  var q: Some3 = s
+  const x = edit q.pop() within 100 * millisecond
+    if error use None
+  q

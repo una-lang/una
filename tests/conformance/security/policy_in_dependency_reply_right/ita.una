@@ -1,0 +1,10 @@
+ita policy_in_dependency_reply_right
+  version 0.1.0
+  edition 0.5
+
+needs
+  lib from path "deps/lib"
+    accept name
+
+trust
+  lib modules release

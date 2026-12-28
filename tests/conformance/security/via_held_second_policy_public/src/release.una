@@ -1,0 +1,53 @@
+-- test: a `via` function gives a generic function what it gives to a second policy, whose `via` gives it to that function, all of it `public`: nothing the `via` can hold is above `public`, so the deadline beside that work is accepted (twin of via_held_second_policy)
+-- spec: spec/27 §11
+-- expect: ok
+trusted module release
+
+import std.time (millisecond)
+
+count(n: Int) -> Int
+=
+  var t = 0
+  for i in 0..<n
+    t = if t > 1000 then 0 else t + 1
+  t
+
+met[T](n: T) -> Bool
+=
+  const r = attempt count(3000) within 15 * millisecond
+  r.is_ok()
+
+matched[T: Eq](x: T, y: T) -> Bool
+=
+  const n = if x == y then count(20000) else count(1)
+  n >= 0
+
+check[T: Eq](x: T, y: T) -> Bool
+=
+  together
+    const a = met(1)
+    const b = matched(x, y: y)
+  a
+
+g(x: Int) -> List[Bool] = [check(x, y: 40)]
+
+pub policy low
+  from Int
+  to List[Bool]
+  via inner
+  purpose "a test of the timing rules"
+  owner privacy
+
+inner(k: Int) -> List[Bool] = g(k)
+
+pub policy verdict
+  from Int
+  to List[Bool]
+  via decide
+  purpose "a test of the timing rules"
+  owner privacy
+
+decide(k: Int) -> List[Bool]
+=
+  const j: Int = k * 3 + 1
+  low(j)

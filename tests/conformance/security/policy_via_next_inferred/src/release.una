@@ -1,0 +1,34 @@
+-- test: a `via` without a `uses` clause, whose inferred one permits `next` through a function it calls, is U4005 at that call (rule 10)
+-- spec: spec/07 §5
+-- expect: error U4005 at src/release.una:19:23
+trusted module release
+
+import std.host (Exchange, HttpServer)
+
+pub policy look
+  from Int
+  to Int
+  via work
+  purpose "a test"
+  owner privacy
+
+key(n: Int) -> secret Int = n
+
+drop_it(e: internal Exchange) -> Unit = unit
+
+work(n: Int) -> Int = taken(key(3))
+
+taken(n: Int) -> Int
+  uses @server: HttpServer[next]
+=
+  const got = attempt @server.next()
+  when got
+    is Ok(e) -> moved(n, e: e)
+    is Err(failure) -> 0
+
+moved(n: Int, e: internal Exchange) -> Int
+=
+  if n > 2
+    tasks
+      start drop_it(e)
+  0

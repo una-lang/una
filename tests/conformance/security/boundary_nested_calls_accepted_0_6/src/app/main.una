@@ -1,0 +1,31 @@
+-- test: calls into boundaries nest when each ceiling allows what its arguments run; a result bound before the call grants nothing (ADR 0093 rules 3 and 5)
+-- spec: spec/05 §4
+-- expect: ok
+module app.main
+
+import vendor.inner (inner_of)
+import vendor.outer (outer_id, outer_of)
+
+say(n: Int) -> Int
+  uses @console: Console[print]
+=
+  @console.print("{n}")
+  n
+
+pub inner_alone(n: Int) -> Int
+  uses @console: Console[print]
+=
+  inner_of(n, f: say)
+
+pub both_allow(n: Int) -> Int
+  uses @console: Console[print]
+=
+  inner_of(n, f: fn(m) -> inner_of(m, f: say))
+
+pub before_the_call(n: Int) -> Int
+  uses @console: Console[print]
+=
+  const m = inner_of(n, f: say)
+  outer_id(m)
+
+pub pure(n: Int) -> Int = outer_of(n, f: fn(m) -> inner_of(m, f: fn(k) -> k + m))

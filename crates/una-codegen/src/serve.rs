@@ -91,7 +91,8 @@ pub(crate) fn compile_serve_for(
         threads: emitter.threads,
         frame_bound: emitter.frames.bytes(),
     });
-    emitter.serve_entry(answer, on_stop, next, site, &meta)?;
+    let silent = program.silent_starts.contains(&handle.span);
+    emitter.serve_entry(answer, on_stop, next, (site, silent), &meta)?;
     emitter
         .module
         .finish()
@@ -235,6 +236,7 @@ impl Emitter<'_> {
 
     /// The C `main` of a package with a `serve` section, whose `una_main` runs the driver: the
     /// requests until a host stop drains them, then `on_stop` when the module declares it.
+    /// With `silent`, a request's task writes no events (ADR 0117 amendment of 2026-12-24, D).
     /// At the hard stop the driver stops, as the run's main task does, and `on_stop` does not
     /// run.
     fn serve_entry(
@@ -242,7 +244,7 @@ impl Emitter<'_> {
         answer: FuncId,
         on_stop: Option<(&Fun, Entry)>,
         next: i64,
-        site: i64,
+        (site, silent): (i64, bool),
         meta: &str,
     ) -> Result<(), CodegenError> {
         let config = self.module.target_config();
@@ -259,8 +261,12 @@ impl Emitter<'_> {
             let template = self.runtime_call(&mut builder, "una_rt_closure", &[address, arity])?;
             let next = builder.ins().iconst(types::I64, next);
             let site = builder.ins().iconst(types::I64, site);
-            let status =
-                self.runtime_call(&mut builder, "una_rt_serve_drive", &[template, next, site])?;
+            let silent = builder.ins().iconst(types::I64, i64::from(silent));
+            let status = self.runtime_call(
+                &mut builder,
+                "una_rt_serve_drive",
+                &[template, next, site, silent],
+            )?;
             self.runtime_call(&mut builder, "una_rt_release", &[template])?;
             let drained = builder.create_block();
             let stopped = stopped_word(&mut builder);

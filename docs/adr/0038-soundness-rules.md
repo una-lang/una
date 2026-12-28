@@ -4,7 +4,7 @@
 - Date: 2026-09-30
 - Deciders: Owner
 - Resolves: review findings R-001 to R-011 (Critical); escalation D-093
-- Amended by: 0045 (D1: the consistency check runs in every build, not only in debug builds); 0046 (D3.1: labels through user generic kinds follow the variance of each parameter); 0047 (D5: a `via` function requires nothing beyond `from`); 0048 (D9: hard links are out of model); 0051 (D3.4: the structural prelude functions label each position of their result with what it holds); amendment of 2026-12-09 (D5: a policy never releases a function value)
+- Amended by: 0045 (D1: the consistency check runs in every build, not only in debug builds); 0046 (D3.1: labels through user generic kinds follow the variance of each parameter); 0047 (D5: a `via` function requires nothing beyond `from`); 0048 (D9: hard links are out of model); 0051 (D3.4: the structural prelude functions label each position of their result with what it holds); amendment of 2026-12-09 (D5: a policy never releases a function value); amendment of 2026-12-26 (D5: a policy takes no part in answering a peer)
 
 ## Context
 
@@ -147,3 +147,15 @@ Sorts and predicates follow the same scheme. The two namespaces cannot collide b
 **Consequences.** Every release is a policy call, listed in the report, with its premises checked. Programs that a `via` wrote with a function-typed `to`, or with a lambda that decides on labeled data, are refused, in every edition. The cost is one pass over the types of each policy, linear in their size with the per-kind table, and no new pass for D5.2.
 
 **Alternatives considered.** Label-monotone function types in `to` (keeps more programs, needs a new definition, leaves lambda bodies trusted); a function-typed `to` refused alone (leaves the failure and operation routes); no lambdas in `via` bodies (refuses ordinary trusted code and adds no security over D5.2).
+
+## Amendment (2026-12-26): a policy takes no part in answering a peer (D5)
+
+- Status: Accepted by the Owner on 2026-12-26 (decision 216, una#3528).
+
+**Context.** The labels of a `via` body are not checked, except in the lambdas written in it and at its timing sites (`spec/07 §5` rule 3), and what a policy releases passes through its `to`. A reply, the host's answer for a reply right that a task leaves unanswered, and the closing of a server are effects that a peer observes, and ADR 0123 checks each where it is written (`spec/31 §1`). This amendment keeps them in code whose labels are checked.
+
+**Rule D5.3.** A policy's `from` is not, and does not hold at any depth, a `ReplyRight`. The `uses` of its `via` function, declared or inferred, permit no operation of `HttpServer`, and no operation whose result type or error kind is, or holds at any depth, a `ReplyRight`. "Holds" is read as in D5.1. The violation is U4005, at `from` or at the operation in the `uses`; for an inferred `uses`, where the requirement first arises.
+
+**Consequences.** A `via` function holds no reply right and closes no server: it returns its decision through `to`, and the reply stands in the code that calls the policy, under the label rules there. A policy that took an `Exchange` takes its `Request`, or the fields it needs; a `via` that called `next` receives the request from its caller; one that called `reply` or `close` returns the decision, and its caller performs the operation. `HttpServer` exists from edition `0.4`, so the rule concerns the editions from `0.4`. The cost is one walk of each policy's types with the table of the kinds that hold a reply right, linear in their size.
+
+**Alternatives considered.** A check of `from` alone (leaves `next`, whose result holds a right); a rule on reply rights alone (leaves `close`, which accepts `public` only); label checks for these operations inside a `via` body (the body has no program counter to check them under).

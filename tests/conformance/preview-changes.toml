@@ -7,8 +7,8 @@
 # entry in its changelog fragment: one line that cites the issue, names the edition's preview
 # (such as "a change of the edition `0.4` preview") and says `kind:` with the kind's word
 # (`soundness` or `security` for fix, `stricter`, `U7007`, `unsettled`, `reformat`,
-# `conformance fix` for conformance-fix, whose line also names its spec rule, `addition`, or
-# `moved error` for moved-error). A conformance fix that makes a refused case accepted also says
+# `conformance fix` for conformance-fix, whose line also names its spec rule, `addition`,
+# `moved error` for moved-error, or `looser`, whose line also names its spec rule). A conformance fix that makes a refused case accepted also says
 # `looser` in that `kind:` clause, and it may not make a case gain a grant, a ceiling or a trusted module (#3478):
 #
 #   [[change]]
@@ -17,18 +17,26 @@
 #   kind = "stricter"                # u7007, unsettled, fix, stricter, reformat or
 #                                    # conformance-fix (ADR 0121 amendment of 2026-12-22),
 #                                    # addition (amendment of 2026-12-23),
-#                                    # moved-error (amendment of 2026-12-23)
-#                                    # (edition 0.3: stricter, fix, reformat, moved-error, or
-#                                    # addition with `permits`)
+#                                    # moved-error (amendment of 2026-12-23),
+#                                    # looser (amendment of 2026-12-26)
+#                                    # (edition 0.3: stricter, fix, reformat, moved-error,
+#                                    # addition or looser with `permits`, or
+#                                    # conformance-fix where no result changes)
 #   ref = "-"                        # u7007: a ledger construct; unsettled: an unsettled point;
 #                                    # conformance-fix: the spec rule it restores, `spec/11 §7`
 #                                    # addition: the candidate's rule that defines the construct
 #                                    # moved-error: the candidate's rule that gives the place
+#                                    # looser: the candidate's rule that makes it valid
 #   issue = 1234                     # the issue that the changelog entry cites
 #   quotes = ["..."]                 # addition: the tag's sentences that say "not yet", whole
-#   permits = "..."                  # addition in edition 0.3: the sentence of spec/13 §7
+#   permits = "..."                  # addition or looser in edition 0.3: the sentence of spec/13 §7
 #   moves = ["U5001 src/m.una 3:5 -> 3:9"]  # moved-error: each pair whose place differs
 #   added = ["U5001 src/m.una 9:1"]  # moved-error: each error of the candidate in no pair
+#   previous-internal-error = "U8001 src/m.una 3:5 MESSAGE"  # fix or conformance-fix, for a new
+#                                    # case that the previous release alone ends on so, with:
+#   obligations = "2 proven, 1 refuted"  # the statuses of the candidate's obligations, or "none"
+#   written = "security/other_case"  # the same program, written so that the previous release
+#                                    # answers it, where it can be
 #
 # The gate reads only the entries added since the previous release's tag, so entries are never
 # edited or removed; a release leaves them in place as history. The same entry justifies a
@@ -545,6 +553,617 @@ kind = "conformance-fix"
 ref = "spec/11 §7"
 issue = 3199
 
+# #3528: in a clause, a literal in a unit and the result of unary `-` and of `convert()` are an `Int`
+# of the unit. `v0.5.7` accepts the cases of arguments and items, which are now U2001, and refuses
+# their accepted twins.
+
+[[change]]
+case = "types/units_clause_argument_0_3"
+edition = "0.3"
+kind = "fix"
+ref = "-"
+issue = 3528
+
+[[change]]
+case = "types/units_clause_argument_0_4"
+edition = "0.4"
+kind = "fix"
+ref = "-"
+issue = 3528
+
+[[change]]
+case = "types/units_clause_argument_0_5"
+edition = "0.5"
+kind = "fix"
+ref = "-"
+issue = 3528
+
+[[change]]
+case = "types/units_clause_item_0_5"
+edition = "0.5"
+kind = "fix"
+ref = "-"
+issue = 3528
+
+[[change]]
+case = "types/units_clause_argument_accepted_0_3"
+edition = "0.3"
+kind = "looser"
+ref = "spec/18 §2"
+issue = 3528
+permits = "A later `0.3.x` release MAY also accept, in a clause of a package of edition `0.3`, the result of unary `-` and of `convert()` on a magnitude of a fixed-width type where an `Int` of the result's unit is declared (`spec/18 §2`)."
+
+[[change]]
+case = "types/units_clause_argument_accepted_0_4"
+edition = "0.4"
+kind = "conformance-fix"
+ref = "spec/18 §2"
+issue = 3528
+
+[[change]]
+case = "types/units_clause_argument_accepted_0_5"
+edition = "0.5"
+kind = "conformance-fix"
+ref = "spec/18 §2"
+issue = 3528
+
+# #3528: the refinement of a field holds where the field has a value. `v0.5.7` accepts each of
+# these cases, which are now U5001.
+
+[[change]]
+case = "verification/field_refinement_condition_refuted"
+edition = "0.5"
+kind = "fix"
+ref = "-"
+issue = 3528
+
+[[change]]
+case = "verification/field_refinement_elements_refuted"
+edition = "0.5"
+kind = "fix"
+ref = "-"
+issue = 3528
+
+[[change]]
+case = "verification/field_refinement_paths_refuted"
+edition = "0.5"
+kind = "fix"
+ref = "-"
+issue = 3528
+
+[[change]]
+case = "verification/field_refinement_policy_refuted"
+edition = "0.5"
+kind = "fix"
+ref = "-"
+issue = 3528
+
+# #3528: the effects of a call are checked after its arguments. The started call in this case has
+# an argument that a `secret` key decides, which recurses, and an effect that accepts `internal`
+# data, so it gets U4002 too, beside the two errors it had.
+
+[[change]]
+case = "security/server_start_depth_in_handler_secret"
+edition = "0.4"
+kind = "fix"
+ref = "-"
+issue = 3528
+
+# The rest of the depth floor of #3528. The reply after a recursion on data of a type parameter
+# is U4002 in the generic function, so the refused case has one more error and its accepted twin
+# writes that function for the type. A `Keys` handler that performs an operation of `Keys` is a
+# cycle of the call graph, so two refused cases have more errors.
+
+[[change]]
+case = "security/server_start_depth_generic_start"
+edition = "0.4"
+kind = "fix"
+ref = "-"
+issue = 3528
+
+[[change]]
+case = "security/server_start_depth_generic_start_internal"
+edition = "0.4"
+kind = "fix"
+ref = "-"
+issue = 3528
+
+[[change]]
+case = "security/keys_handler_task_switch_branch"
+edition = "0.4"
+kind = "fix"
+ref = "-"
+issue = 3528
+
+[[change]]
+case = "security/keys_handler_task_switch_generic"
+edition = "0.4"
+kind = "fix"
+ref = "-"
+issue = 3528
+
+# New cases of #3528: `v0.5.7` accepts each, and the candidate reports U4002 on it.
+
+[[change]]
+case = "security/function_result_parameter_labels"
+edition = "0.5"
+kind = "fix"
+ref = "-"
+issue = 3528
+
+[[change]]
+case = "security/hash_shape_type_parameter"
+edition = "0.5"
+kind = "fix"
+ref = "-"
+issue = 3528
+
+[[change]]
+case = "security/hash_size_to_function"
+edition = "0.5"
+kind = "fix"
+ref = "-"
+issue = 3528
+
+[[change]]
+case = "security/hash_size_to_function_public"
+edition = "0.5"
+kind = "conformance-fix"
+ref = "spec/07 §7"
+issue = 3528
+
+[[change]]
+case = "security/list_function_labels"
+edition = "0.5"
+kind = "fix"
+ref = "-"
+issue = 3528
+
+[[change]]
+case = "security/list_lambda_labels"
+edition = "0.5"
+kind = "fix"
+ref = "-"
+issue = 3528
+
+[[change]]
+case = "security/task_depth_argument"
+edition = "0.5"
+kind = "fix"
+ref = "-"
+issue = 3528
+
+[[change]]
+case = "security/task_depth_argument_function"
+edition = "0.5"
+kind = "fix"
+ref = "-"
+issue = 3528
+
+[[change]]
+case = "security/task_depth_argument_lambda"
+edition = "0.5"
+kind = "fix"
+ref = "-"
+issue = 3528
+
+[[change]]
+case = "security/task_depth_argument_lambda_bounds"
+edition = "0.5"
+kind = "fix"
+ref = "-"
+issue = 3528
+
+[[change]]
+case = "security/task_depth_argument_lambda_chosen"
+edition = "0.5"
+kind = "fix"
+ref = "-"
+issue = 3528
+
+[[change]]
+case = "security/task_depth_argument_parameter"
+edition = "0.5"
+kind = "fix"
+ref = "-"
+issue = 3528
+
+[[change]]
+case = "security/task_depth_generic"
+edition = "0.5"
+kind = "fix"
+ref = "-"
+issue = 3528
+
+[[change]]
+case = "security/task_depth_generic_left"
+edition = "0.5"
+kind = "fix"
+ref = "-"
+issue = 3528
+
+[[change]]
+case = "security/task_depth_lambda_after"
+edition = "0.5"
+kind = "fix"
+ref = "-"
+issue = 3528
+
+[[change]]
+case = "security/task_depth_lambda_after_0_4"
+edition = "0.4"
+kind = "fix"
+ref = "-"
+issue = 3528
+
+[[change]]
+case = "security/task_depth_lambda_in_parentheses"
+edition = "0.5"
+kind = "fix"
+ref = "-"
+issue = 3528
+
+[[change]]
+case = "security/task_depth_lambda_nested"
+edition = "0.5"
+kind = "fix"
+ref = "-"
+issue = 3528
+
+[[change]]
+case = "security/task_depth_lambda_passed_on"
+edition = "0.5"
+kind = "fix"
+ref = "-"
+issue = 3528
+
+[[change]]
+case = "security/task_depth_lambda_repeats"
+edition = "0.5"
+kind = "fix"
+ref = "-"
+issue = 3528
+
+[[change]]
+case = "security/task_depth_lambda_update_loop"
+edition = "0.5"
+kind = "fix"
+ref = "-"
+issue = 3528
+
+[[change]]
+case = "security/task_depth_lambda_uses_of"
+edition = "0.5"
+kind = "fix"
+ref = "-"
+issue = 3528
+
+[[change]]
+case = "security/task_depth_made"
+edition = "0.5"
+kind = "fix"
+ref = "-"
+issue = 3528
+
+[[change]]
+case = "security/task_depth_name_dependency"
+edition = "0.5"
+kind = "fix"
+ref = "-"
+issue = 3528
+
+[[change]]
+case = "security/task_switch_made"
+edition = "0.5"
+kind = "fix"
+ref = "-"
+issue = 3528
+
+[[change]]
+case = "security/task_switch_name"
+edition = "0.5"
+kind = "fix"
+ref = "-"
+issue = 3528
+
+[[change]]
+case = "security/task_switch_name_dependency"
+edition = "0.5"
+kind = "fix"
+ref = "-"
+issue = 3528
+
+[[change]]
+case = "security/task_switch_name_in_list"
+edition = "0.5"
+kind = "fix"
+ref = "-"
+issue = 3528
+
+[[change]]
+case = "security/task_switch_name_to_dependency"
+edition = "0.5"
+kind = "fix"
+ref = "-"
+issue = 3528
+
+[[change]]
+case = "security/tconc_handler_carried_name"
+edition = "0.5"
+kind = "fix"
+ref = "-"
+issue = 3528
+
+[[change]]
+case = "security/tconc_residue_type_parameter"
+edition = "0.5"
+kind = "fix"
+ref = "-"
+issue = 3528
+
+[[change]]
+case = "security/tconc_type_parameter"
+edition = "0.5"
+kind = "fix"
+ref = "-"
+issue = 3528
+
+[[change]]
+case = "security/tconc_type_parameter_0_4"
+edition = "0.4"
+kind = "fix"
+ref = "-"
+issue = 3528
+
+[[change]]
+case = "security/tconc_type_parameter_branch"
+edition = "0.5"
+kind = "fix"
+ref = "-"
+issue = 3528
+
+[[change]]
+case = "security/tconc_type_parameter_exchanged"
+edition = "0.5"
+kind = "fix"
+ref = "-"
+issue = 3528
+
+[[change]]
+case = "security/tconc_type_parameter_recursion"
+edition = "0.5"
+kind = "fix"
+ref = "-"
+issue = 3528
+
+[[change]]
+case = "security/tconc_type_parameter_recursion_out"
+edition = "0.5"
+kind = "fix"
+ref = "-"
+issue = 3528
+
+[[change]]
+case = "security/tconc_type_parameter_switch"
+edition = "0.5"
+kind = "fix"
+ref = "-"
+issue = 3528
+
+[[change]]
+case = "security/tconc_type_parameter_switch_no_caller"
+edition = "0.5"
+kind = "fix"
+ref = "-"
+issue = 3528
+
+# The other direction of #3528: `v0.5.7` refuses these accepted twins (U4001), whose lambda in a
+# returned list gives a value that it captured; the candidate accepts them, with the labels of the
+# type argument on what the function gives.
+[[change]]
+case = "security/list_lambda_captured_public"
+edition = "0.5"
+kind = "conformance-fix"
+ref = "spec/07 §7"
+issue = 3528
+
+[[change]]
+case = "security/list_lambda_captured_public_0_3"
+edition = "0.3"
+kind = "looser"
+ref = "spec/07 §7"
+issue = 3528
+permits = "As an exception for the editions `0.2` and `0.3`, release 0.6.0 MAY accept these programs that earlier releases refused: (a) a call with an `edit` argument whose value is a function or contains functions, when every use of the value is proven against its type, and that type is, in edition `0.2`, after `if error use` and then `if none use`, the narrowest one that the call's value and the first default fit, which the second default fits too; and in edition `0.3`, where no type is written, one that the call's value and each default fit; (b) a generic function that returns functions written directly in its returned value, inside a list literal, a constructor's argument or a `together for`, when each of them is accepted as the value that the function returns alone (`spec/07 §7` rule 8); (c) a use of the field of a `ParseError` as the `Int` it is (`spec/22 §4`), when every obligation is proven; (d) a package with a private function whose `uses` or `fails` is inferred, when the same package with that header written is accepted; and (e) a call with an argument that is a lambda in parentheses, or a one-line `if` with a lambda in a branch: such an argument is checked after the arguments that hold no lambda, and is still evaluated where it is written (`spec/07 §7`, \"Any argument order\")."
+
+[[change]]
+case = "security/list_lambda_captured_public_0_4"
+edition = "0.4"
+kind = "conformance-fix"
+ref = "spec/07 §7"
+issue = 3528
+
+[[change]]
+case = "security/task_switch_call_in_list"
+edition = "0.5"
+kind = "fix"
+ref = "-"
+issue = 3528
+
+[[change]]
+case = "security/task_depth_argument_lambda_typed"
+edition = "0.5"
+kind = "fix"
+ref = "-"
+issue = 3528
+
+[[change]]
+case = "security/limits_between_type_parameter_outcome"
+edition = "0.5"
+kind = "fix"
+ref = "-"
+issue = 3528
+
+[[change]]
+case = "security/limits_between_type_parameter_within"
+edition = "0.5"
+kind = "fix"
+ref = "-"
+issue = 3528
+
+[[change]]
+case = "security/serve_residue_type_parameter_given_public_other_name"
+edition = "0.5"
+kind = "looser"
+ref = "spec/27 §11"
+issue = 3528
+
+[[change]]
+case = "security/serve_residue_type_parameter_given_public_plain"
+edition = "0.5"
+kind = "looser"
+ref = "spec/27 §11"
+issue = 3528
+
+[[change]]
+case = "security/tconc_type_parameter_branch_no_caller"
+edition = "0.5"
+kind = "fix"
+ref = "-"
+issue = 3528
+
+[[change]]
+case = "security/tconc_type_parameter_branch_public_other_name"
+edition = "0.5"
+kind = "looser"
+ref = "spec/27 §11"
+issue = 3528
+
+[[change]]
+case = "security/tconc_type_parameter_expect_secret"
+edition = "0.5"
+kind = "fix"
+ref = "-"
+issue = 3528
+
+[[change]]
+case = "security/tconc_type_parameter_switch_no_caller_cycle"
+edition = "0.5"
+kind = "fix"
+ref = "-"
+issue = 3528
+
+[[change]]
+case = "security/timing_result_generic"
+edition = "0.5"
+kind = "fix"
+ref = "-"
+issue = 3528
+
+[[change]]
+case = "security/timing_result_generic_nested"
+edition = "0.5"
+kind = "fix"
+ref = "-"
+issue = 3528
+
+[[change]]
+case = "security/timing_result_generic_recursive"
+edition = "0.5"
+kind = "fix"
+ref = "-"
+issue = 3528
+
+[[change]]
+case = "verification/main_requires_called_refuted"
+edition = "0.5"
+kind = "fix"
+ref = "-"
+issue = 3528
+
+[[change]]
+case = "verification/main_requires_refuted"
+edition = "0.5"
+kind = "fix"
+ref = "-"
+issue = 3528
+
+[[change]]
+case = "verification/main_requires_refuted_0_3"
+edition = "0.3"
+kind = "fix"
+ref = "-"
+issue = 3528
+
+[[change]]
+case = "verification/main_requires_refuted_0_4"
+edition = "0.4"
+kind = "fix"
+ref = "-"
+issue = 3528
+
+[[change]]
+case = "verification/generic_call_function_refuted"
+edition = "0.5"
+kind = "fix"
+ref = "-"
+issue = 3528
+
+[[change]]
+case = "verification/generic_call_function_refuted_0_3"
+edition = "0.3"
+kind = "fix"
+ref = "-"
+issue = 3528
+
+[[change]]
+case = "verification/generic_call_function_refuted_0_4"
+edition = "0.4"
+kind = "fix"
+ref = "-"
+issue = 3528
+
+[[change]]
+case = "verification/do_line_paths_0_3"
+edition = "0.3"
+kind = "fix"
+ref = "-"
+issue = 3528
+
+[[change]]
+case = "verification/do_line_paths_0_4"
+edition = "0.4"
+kind = "fix"
+ref = "-"
+issue = 3528
+
+[[change]]
+case = "verification/do_line_paths_0_5"
+edition = "0.5"
+kind = "fix"
+ref = "-"
+issue = 3528
+
+[[change]]
+case = "security/via_lambda_generic_capture"
+edition = "0.5"
+kind = "fix"
+ref = "-"
+issue = 3528
+
+[[change]]
+case = "security/via_lambda_generic_deadline"
+edition = "0.5"
+kind = "fix"
+ref = "-"
+issue = 3528
+
+[[change]]
+case = "security/via_lambda_generic_parameter"
+edition = "0.5"
+kind = "fix"
+ref = "-"
+issue = 3528
+
 # ADR 0121, amendment of 2026-12-23, item 1: additions. New cases that `v0.5.7` refuses because it
 # does not implement the construct. `quotes` are the sentences of its specification that say so, and
 # `permits`, in edition 0.3, the one of `spec/13 §7` that lets a later release accept it.
@@ -793,3 +1412,3116 @@ edition = "0.5"
 kind = "stricter"
 ref = "-"
 issue = 3369
+
+[[change]]
+case = "security/via_generic_shared"
+edition = "0.5"
+kind = "fix"
+ref = "-"
+issue = 3528
+
+[[change]]
+case = "security/via_held_field_function"
+edition = "0.5"
+kind = "fix"
+ref = "-"
+issue = 3528
+
+[[change]]
+case = "security/via_held_fold"
+edition = "0.5"
+kind = "fix"
+ref = "-"
+issue = 3528
+
+[[change]]
+case = "security/via_held_fold_public"
+edition = "0.5"
+kind = "looser"
+ref = "spec/27 §11"
+issue = 3528
+
+[[change]]
+case = "security/via_held_handler"
+edition = "0.5"
+kind = "fix"
+ref = "-"
+issue = 3528
+
+[[change]]
+case = "security/via_held_handler_public"
+edition = "0.5"
+kind = "looser"
+ref = "spec/27 §11"
+issue = 3528
+
+[[change]]
+case = "security/via_held_lambda_captured"
+edition = "0.5"
+kind = "fix"
+ref = "-"
+issue = 3528
+
+[[change]]
+case = "security/via_held_lambda_captured_public"
+edition = "0.5"
+kind = "looser"
+ref = "spec/27 §11"
+issue = 3528
+
+[[change]]
+case = "security/via_held_named_function"
+edition = "0.5"
+kind = "fix"
+ref = "-"
+issue = 3528
+
+[[change]]
+case = "security/via_held_nested_label"
+edition = "0.5"
+kind = "fix"
+ref = "-"
+issue = 3528
+
+[[change]]
+case = "security/via_held_nested_label_public"
+edition = "0.5"
+kind = "looser"
+ref = "spec/27 §11"
+issue = 3528
+
+[[change]]
+case = "security/via_held_operator"
+edition = "0.5"
+kind = "fix"
+ref = "-"
+issue = 3528
+
+[[change]]
+case = "security/via_held_operator_public"
+edition = "0.5"
+kind = "looser"
+ref = "spec/27 §11"
+issue = 3528
+
+[[change]]
+case = "security/via_held_parameter_type"
+edition = "0.5"
+kind = "fix"
+ref = "-"
+issue = 3528
+
+[[change]]
+case = "security/via_held_parameter_type_public"
+edition = "0.5"
+kind = "looser"
+ref = "spec/27 §11"
+issue = 3528
+
+[[change]]
+case = "security/via_held_reached_lambda"
+edition = "0.5"
+kind = "fix"
+ref = "-"
+issue = 3528
+
+[[change]]
+case = "security/via_held_reached_lambda_public"
+edition = "0.5"
+kind = "looser"
+ref = "spec/27 §11"
+issue = 3528
+
+[[change]]
+case = "security/via_held_second_policy"
+edition = "0.5"
+kind = "fix"
+ref = "-"
+issue = 3528
+
+[[change]]
+case = "security/via_held_second_policy_public"
+edition = "0.5"
+kind = "looser"
+ref = "spec/27 §11"
+issue = 3528
+
+[[change]]
+case = "security/via_held_two_policies"
+edition = "0.5"
+kind = "fix"
+ref = "-"
+issue = 3528
+
+[[change]]
+case = "security/via_held_two_policies_public"
+edition = "0.5"
+kind = "looser"
+ref = "spec/27 §11"
+issue = 3528
+
+[[change]]
+case = "security/via_held_two_vias"
+edition = "0.5"
+kind = "fix"
+ref = "-"
+issue = 3528
+
+[[change]]
+case = "security/via_held_two_vias_public"
+edition = "0.5"
+kind = "looser"
+ref = "spec/27 §11"
+issue = 3528
+
+# The place of `initial` moved from the call to its value (#3528).
+[[change]]
+case = "verification/fn_store_nested_arguments"
+edition = "0.5"
+kind = "fix"
+ref = "-"
+issue = 3528
+
+# The place of an `edit` argument fixes the type parameter of the call (#3528, ADR 0103 rule 5).
+[[change]]
+case = "verification/generic_edit_place_function_refuted"
+edition = "0.5"
+kind = "fix"
+ref = "-"
+issue = 3528
+
+[[change]]
+case = "verification/generic_edit_place_function_refuted_0_3"
+edition = "0.3"
+kind = "fix"
+ref = "-"
+issue = 3528
+
+# A policy called in a part of a task construct counts what its `via` computes (#3528).
+[[change]]
+case = "security/via_time_direct"
+edition = "0.5"
+kind = "fix"
+ref = "-"
+issue = 3528
+
+[[change]]
+case = "security/via_time_start_tasks_block"
+edition = "0.5"
+kind = "fix"
+ref = "-"
+issue = 3528
+
+[[change]]
+case = "security/via_time_start_together"
+edition = "0.5"
+kind = "fix"
+ref = "-"
+issue = 3528
+
+[[change]]
+case = "security/via_time_tasks_block_request"
+edition = "0.5"
+kind = "fix"
+ref = "-"
+issue = 3528
+
+[[change]]
+case = "security/via_time_declared_parameter"
+edition = "0.5"
+kind = "fix"
+ref = "-"
+issue = 3528
+
+[[change]]
+case = "security/via_time_declared_parameter_own_secret"
+edition = "0.5"
+kind = "fix"
+ref = "-"
+issue = 3528
+
+[[change]]
+case = "security/via_time_helper_parameter"
+edition = "0.5"
+kind = "fix"
+ref = "-"
+issue = 3528
+
+[[change]]
+case = "security/via_time_own_deadline"
+edition = "0.5"
+kind = "fix"
+ref = "-"
+issue = 3528
+
+[[change]]
+case = "security/via_time_request"
+edition = "0.5"
+kind = "fix"
+ref = "-"
+issue = 3528
+
+# #3528: `sum(axis:)` checks the size of its result before it is allocated. `v0.5.7` ends this run
+# with exit code 0 in the interpreter; its native code already stopped it. The case has no grant; the
+# one that prints is `tensor_axis_sum_budget_0_6`.
+
+[[change]]
+case = "runtime/tensor_axis_sum_budget"
+edition = "0.5"
+kind = "conformance-fix"
+ref = "spec/29 §17"
+issue = 3528
+
+# #3528: a dense type is no value, as any other type. `v0.5.7` reports one of the seven errors.
+
+[[change]]
+case = "types/dense_type_as_a_value_0_5"
+edition = "0.5"
+kind = "stricter"
+ref = "-"
+issue = 3528
+
+# #3528: the value of a `when` on a value of a type parameter `T` has the label `T*` from edition
+# 0.4 (`spec/07 §7` rule 8). A computation that starts from it is accepted, and with `secret` data
+# keeps the errors at the calls; what it decides carries every label of the type argument.
+
+[[change]]
+case = "security/when_type_parameter_computed_0_4"
+edition = "0.4"
+kind = "conformance-fix"
+ref = "spec/07 §7"
+issue = 3528
+
+[[change]]
+case = "security/when_type_parameter_computed"
+edition = "0.5"
+kind = "conformance-fix"
+ref = "spec/07 §7"
+issue = 3528
+
+[[change]]
+case = "security/when_type_parameter_computed_secret_0_4"
+edition = "0.4"
+kind = "conformance-fix"
+ref = "spec/07 §7"
+issue = 3528
+
+[[change]]
+case = "security/when_type_parameter_computed_secret"
+edition = "0.5"
+kind = "conformance-fix"
+ref = "spec/07 §7"
+issue = 3528
+
+[[change]]
+case = "security/when_type_parameter_choice_0_4"
+edition = "0.4"
+kind = "stricter"
+ref = "-"
+issue = 3528
+
+[[change]]
+case = "security/when_type_parameter_choice"
+edition = "0.5"
+kind = "stricter"
+ref = "-"
+issue = 3528
+
+# New cases of #3528: `v0.5.7` accepts each, and the candidate reports U4001 on it, since the label
+# of a module constant counts in the code between two requests.
+
+[[change]]
+case = "security/limits_between_constant_argument"
+edition = "0.5"
+kind = "fix"
+ref = "-"
+issue = 3528
+
+[[change]]
+case = "security/limits_between_constant_if"
+edition = "0.5"
+kind = "fix"
+ref = "-"
+issue = 3528
+
+[[change]]
+case = "security/limits_between_constant_items"
+edition = "0.5"
+kind = "fix"
+ref = "-"
+issue = 3528
+
+[[change]]
+case = "security/limits_between_constant_loop"
+edition = "0.5"
+kind = "fix"
+ref = "-"
+issue = 3528
+
+[[change]]
+case = "security/limits_between_constant_module"
+edition = "0.5"
+kind = "fix"
+ref = "-"
+issue = 3528
+
+[[change]]
+case = "security/limits_between_constant_when"
+edition = "0.5"
+kind = "fix"
+ref = "-"
+issue = 3528
+
+[[change]]
+case = "security/limits_between_constant_dependency"
+edition = "0.5"
+kind = "fix"
+ref = "-"
+issue = 3528
+
+[[change]]
+case = "security/limits_between_constant_drive_init"
+edition = "0.5"
+kind = "fix"
+ref = "-"
+issue = 3528
+
+[[change]]
+case = "security/limits_between_constant_drive_on_stop"
+edition = "0.5"
+kind = "fix"
+ref = "-"
+issue = 3528
+
+[[change]]
+case = "security/limits_between_constant_handler_argument"
+edition = "0.5"
+kind = "fix"
+ref = "-"
+issue = 3528
+
+[[change]]
+case = "security/limits_between_constant_policy"
+edition = "0.5"
+kind = "fix"
+ref = "-"
+issue = 3528
+
+# A policy takes no part in answering a peer (#3528): new cases that `v0.5.7` accepts and the
+# candidate refuses with U4005.
+
+[[change]]
+case = "security/policy_calls_policy_reply_right"
+edition = "0.5"
+kind = "fix"
+ref = "-"
+issue = 3528
+
+[[change]]
+case = "security/policy_from_edited_record_reply_right"
+edition = "0.5"
+kind = "fix"
+ref = "-"
+issue = 3528
+
+[[change]]
+case = "security/policy_from_exchange"
+edition = "0.5"
+kind = "fix"
+ref = "-"
+issue = 3528
+
+[[change]]
+case = "security/policy_from_exchange_0_4"
+edition = "0.4"
+kind = "fix"
+ref = "-"
+issue = 3528
+
+[[change]]
+case = "security/policy_from_field_reply_right"
+edition = "0.5"
+kind = "fix"
+ref = "-"
+issue = 3528
+
+[[change]]
+case = "security/policy_from_generic_argument_reply_right"
+edition = "0.5"
+kind = "fix"
+ref = "-"
+issue = 3528
+
+[[change]]
+case = "security/policy_from_list_of_records_reply_right"
+edition = "0.5"
+kind = "fix"
+ref = "-"
+issue = 3528
+
+[[change]]
+case = "security/policy_from_list_reply_right"
+edition = "0.5"
+kind = "fix"
+ref = "-"
+issue = 3528
+
+[[change]]
+case = "security/policy_from_option_reply_right"
+edition = "0.5"
+kind = "fix"
+ref = "-"
+issue = 3528
+
+[[change]]
+case = "security/policy_from_reply_right"
+edition = "0.5"
+kind = "fix"
+ref = "-"
+issue = 3528
+
+[[change]]
+case = "security/policy_from_variant_reply_right"
+edition = "0.5"
+kind = "fix"
+ref = "-"
+issue = 3528
+
+[[change]]
+case = "security/policy_helper_moves_reply_right"
+edition = "0.5"
+kind = "fix"
+ref = "-"
+issue = 3528
+
+[[change]]
+case = "security/policy_in_dependency_reply_right"
+edition = "0.5"
+kind = "fix"
+ref = "-"
+issue = 3528
+
+[[change]]
+case = "security/policy_start_in_open_tasks_reply_right"
+edition = "0.5"
+kind = "fix"
+ref = "-"
+issue = 3528
+
+[[change]]
+case = "security/policy_to_internal_reply_right"
+edition = "0.5"
+kind = "fix"
+ref = "-"
+issue = 3528
+
+[[change]]
+case = "security/policy_to_secret_reply_right"
+edition = "0.5"
+kind = "fix"
+ref = "-"
+issue = 3528
+
+[[change]]
+case = "security/policy_via_close"
+edition = "0.5"
+kind = "fix"
+ref = "-"
+issue = 3528
+
+[[change]]
+case = "security/policy_via_next_0_4"
+edition = "0.4"
+kind = "fix"
+ref = "-"
+issue = 3528
+
+[[change]]
+case = "security/policy_via_next_inferred"
+edition = "0.5"
+kind = "fix"
+ref = "-"
+issue = 3528
+
+[[change]]
+case = "security/policy_via_next_kept"
+edition = "0.5"
+kind = "fix"
+ref = "-"
+issue = 3528
+
+[[change]]
+case = "security/policy_via_next_request_only"
+edition = "0.5"
+kind = "fix"
+ref = "-"
+issue = 3528
+
+[[change]]
+case = "security/policy_via_next_returned"
+edition = "0.5"
+kind = "fix"
+ref = "-"
+issue = 3528
+
+[[change]]
+case = "security/policy_via_operation_fails_reply_right"
+edition = "0.5"
+kind = "fix"
+ref = "-"
+issue = 3528
+
+[[change]]
+case = "security/policy_via_operation_gives_reply_right"
+edition = "0.5"
+kind = "fix"
+ref = "-"
+issue = 3528
+
+[[change]]
+case = "security/policy_via_replies"
+edition = "0.5"
+kind = "fix"
+ref = "-"
+issue = 3528
+
+[[change]]
+case = "security/policy_via_installed_handler_server"
+edition = "0.5"
+kind = "fix"
+ref = "-"
+issue = 3528
+
+[[change]]
+case = "security/policy_via_nested_policy_server"
+edition = "0.5"
+kind = "fix"
+ref = "-"
+issue = 3528
+
+[[change]]
+case = "security/policy_via_second_server_binding"
+edition = "0.5"
+kind = "fix"
+ref = "-"
+issue = 3528
+
+[[change]]
+case = "security/policy_via_server_without_list"
+edition = "0.5"
+kind = "fix"
+ref = "-"
+issue = 3528
+
+# #3528: a value is proven at every position of each type that it enters. `v0.5.7` left out the
+# obligations of these programs, or stated them elsewhere. In the Core export, `update` on a map
+# binds its initial value with a `let` of its own, and the names of temporaries after a default can
+# have other numbers.
+
+[[change]]
+case = "authority/condition_after_join"
+edition = "0.5"
+kind = "fix"
+ref = "-"
+issue = 3528
+
+[[change]]
+case = "authority/contract_lock_arguments"
+edition = "0.5"
+kind = "fix"
+ref = "-"
+issue = 3528
+
+[[change]]
+case = "docs/std/examples/builtin/update"
+edition = "0.5"
+kind = "fix"
+ref = "-"
+issue = 3528
+
+[[change]]
+case = "hunt/V3-0.5-26466a718a7a75c6-lambda-result"
+edition = "0.5"
+kind = "fix"
+ref = "-"
+issue = 3528
+
+[[change]]
+case = "hunt/V3-0.5-26466a718a7a75c6-lambda-result-twin"
+edition = "0.5"
+kind = "fix"
+ref = "-"
+issue = 3528
+
+[[change]]
+case = "hunt/V3-0.5-3140f8e230f78167-guarded-read"
+edition = "0.5"
+kind = "fix"
+ref = "-"
+issue = 3528
+
+[[change]]
+case = "hunt/V3-0.5-3140f8e230f78167-guarded-read-twin"
+edition = "0.5"
+kind = "fix"
+ref = "-"
+issue = 3528
+
+[[change]]
+case = "hunt/V3-0.5-c0f72b0bdb868817-other-key"
+edition = "0.5"
+kind = "fix"
+ref = "-"
+issue = 3528
+
+[[change]]
+case = "hunt/V3-0.5-c0f72b0bdb868817-other-key-twin"
+edition = "0.5"
+kind = "fix"
+ref = "-"
+issue = 3528
+
+[[change]]
+case = "runtime/edit_results"
+edition = "0.5"
+kind = "fix"
+ref = "-"
+issue = 3528
+
+[[change]]
+case = "runtime/hash_map_run"
+edition = "0.5"
+kind = "fix"
+ref = "-"
+issue = 3528
+
+[[change]]
+case = "runtime/hash_tasks"
+edition = "0.5"
+kind = "fix"
+ref = "-"
+issue = 3528
+
+[[change]]
+case = "runtime/join_values"
+edition = "0.5"
+kind = "fix"
+ref = "-"
+issue = 3528
+
+[[change]]
+case = "runtime/loop_state_after"
+edition = "0.5"
+kind = "fix"
+ref = "-"
+issue = 3528
+
+[[change]]
+case = "runtime/loop_state_nested"
+edition = "0.5"
+kind = "fix"
+ref = "-"
+issue = 3528
+
+[[change]]
+case = "runtime/map_update_initial_empty"
+edition = "0.5"
+kind = "fix"
+ref = "-"
+issue = 3528
+
+[[change]]
+case = "runtime/map_update_run"
+edition = "0.5"
+kind = "fix"
+ref = "-"
+issue = 3528
+
+[[change]]
+case = "runtime/set_results"
+edition = "0.5"
+kind = "fix"
+ref = "-"
+issue = 3528
+
+[[change]]
+case = "security/hash_channels"
+edition = "0.5"
+kind = "fix"
+ref = "-"
+issue = 3528
+
+[[change]]
+case = "security/policy_input_types"
+edition = "0.5"
+kind = "fix"
+ref = "-"
+issue = 3528
+
+[[change]]
+case = "security/task_depth_lambda_update_once"
+edition = "0.5"
+kind = "fix"
+ref = "-"
+issue = 3528
+
+[[change]]
+case = "security/task_depth_map_update"
+edition = "0.5"
+kind = "fix"
+ref = "-"
+issue = 3528
+
+[[change]]
+case = "verification/binder_flows"
+edition = "0.3"
+kind = "fix"
+ref = "-"
+issue = 3528
+
+[[change]]
+case = "verification/binder_flows_0_5"
+edition = "0.5"
+kind = "fix"
+ref = "-"
+issue = 3528
+
+[[change]]
+case = "verification/call_flows_defaults"
+edition = "0.3"
+kind = "fix"
+ref = "-"
+issue = 3528
+
+[[change]]
+case = "verification/call_flows_defaults_0_5"
+edition = "0.5"
+kind = "fix"
+ref = "-"
+issue = 3528
+
+[[change]]
+case = "verification/call_flows_functions"
+edition = "0.3"
+kind = "fix"
+ref = "-"
+issue = 3528
+
+[[change]]
+case = "verification/call_flows_functions_0_5"
+edition = "0.5"
+kind = "fix"
+ref = "-"
+issue = 3528
+
+[[change]]
+case = "verification/call_flows_nested"
+edition = "0.3"
+kind = "fix"
+ref = "-"
+issue = 3528
+
+[[change]]
+case = "verification/call_flows_nested_0_5"
+edition = "0.5"
+kind = "fix"
+ref = "-"
+issue = 3528
+
+[[change]]
+case = "verification/default_join_types_0_5"
+edition = "0.5"
+kind = "fix"
+ref = "-"
+issue = 3528
+
+[[change]]
+case = "verification/default_paths"
+edition = "0.3"
+kind = "fix"
+ref = "-"
+issue = 3528
+
+[[change]]
+case = "verification/default_paths_0_5"
+edition = "0.5"
+kind = "fix"
+ref = "-"
+issue = 3528
+
+[[change]]
+case = "verification/error_after_a_deadline_0_4"
+edition = "0.4"
+kind = "fix"
+ref = "-"
+issue = 3528
+
+[[change]]
+case = "verification/error_after_a_deadline_0_5"
+edition = "0.5"
+kind = "fix"
+ref = "-"
+issue = 3528
+
+[[change]]
+case = "verification/fn_argument_variance"
+edition = "0.3"
+kind = "fix"
+ref = "-"
+issue = 3528
+
+[[change]]
+case = "verification/fn_argument_variance_0_5"
+edition = "0.5"
+kind = "fix"
+ref = "-"
+issue = 3528
+
+[[change]]
+case = "verification/fn_argument_variance_fails_0_5"
+edition = "0.5"
+kind = "fix"
+ref = "-"
+issue = 3528
+
+[[change]]
+case = "verification/fn_argument_variance_package_0_5"
+edition = "0.5"
+kind = "fix"
+ref = "-"
+issue = 3528
+
+[[change]]
+case = "verification/generic_call_function_proven"
+edition = "0.5"
+kind = "fix"
+ref = "-"
+issue = 3528
+
+[[change]]
+case = "verification/generic_call_function_proven_0_3"
+edition = "0.3"
+kind = "fix"
+ref = "-"
+issue = 3528
+
+[[change]]
+case = "verification/generic_call_function_proven_0_4"
+edition = "0.4"
+kind = "fix"
+ref = "-"
+issue = 3528
+
+[[change]]
+case = "verification/given_join_branches"
+edition = "0.3"
+kind = "fix"
+ref = "-"
+issue = 3528
+
+[[change]]
+case = "verification/given_join_branches_0_5"
+edition = "0.5"
+kind = "fix"
+ref = "-"
+issue = 3528
+
+[[change]]
+case = "verification/hash_map_update_values_0_5"
+edition = "0.5"
+kind = "fix"
+ref = "-"
+issue = 3528
+
+[[change]]
+case = "verification/join_named_0_3"
+edition = "0.3"
+kind = "fix"
+ref = "-"
+issue = 3528
+
+[[change]]
+case = "verification/join_named_0_4"
+edition = "0.4"
+kind = "fix"
+ref = "-"
+issue = 3528
+
+[[change]]
+case = "verification/join_named_0_5"
+edition = "0.5"
+kind = "fix"
+ref = "-"
+issue = 3528
+
+[[change]]
+case = "verification/lambda_parameter_positions"
+edition = "0.3"
+kind = "fix"
+ref = "-"
+issue = 3528
+
+[[change]]
+case = "verification/lambda_parameter_positions_0_5"
+edition = "0.5"
+kind = "fix"
+ref = "-"
+issue = 3528
+
+[[change]]
+case = "verification/map_update_values_0_5"
+edition = "0.5"
+kind = "fix"
+ref = "-"
+issue = 3528
+
+[[change]]
+case = "verification/stored_argument_variance"
+edition = "0.3"
+kind = "fix"
+ref = "-"
+issue = 3528
+
+[[change]]
+case = "verification/stored_argument_variance_0_5"
+edition = "0.5"
+kind = "fix"
+ref = "-"
+issue = 3528
+
+[[change]]
+case = "verification/stored_attempt_values"
+edition = "0.3"
+kind = "fix"
+ref = "-"
+issue = 3528
+
+[[change]]
+case = "verification/stored_attempt_values_0_5"
+edition = "0.5"
+kind = "fix"
+ref = "-"
+issue = 3528
+
+[[change]]
+case = "verification/test_result_type"
+edition = "0.3"
+kind = "fix"
+ref = "-"
+issue = 3528
+
+[[change]]
+case = "verification/test_result_type_0_5"
+edition = "0.5"
+kind = "fix"
+ref = "-"
+issue = 3528
+
+[[change]]
+case = "verification/unproven_function_set_into_a_field_0_3"
+edition = "0.3"
+kind = "fix"
+ref = "-"
+issue = 3528
+
+[[change]]
+case = "verification/unproven_function_set_into_a_field_0_4"
+edition = "0.4"
+kind = "fix"
+ref = "-"
+issue = 3528
+
+[[change]]
+case = "verification/unproven_function_set_into_a_field_0_5"
+edition = "0.5"
+kind = "fix"
+ref = "-"
+issue = 3528
+
+[[change]]
+case = "verification/update_flows_0_5"
+edition = "0.5"
+kind = "fix"
+ref = "-"
+issue = 3528
+
+[[change]]
+case = "verification/update_punned_values_0_5"
+edition = "0.5"
+kind = "fix"
+ref = "-"
+issue = 3528
+
+# #3528: the default of a call with an `edit` argument flows into the type that the call is given
+# to.
+
+[[change]]
+case = "verification/edit_default_refuted"
+edition = "0.5"
+kind = "fix"
+ref = "-"
+issue = 3528
+
+[[change]]
+case = "verification/edit_default_refuted_0_3"
+edition = "0.3"
+kind = "fix"
+ref = "-"
+issue = 3528
+
+[[change]]
+case = "verification/edit_default_same_argument"
+edition = "0.5"
+kind = "fix"
+ref = "-"
+issue = 3528
+
+# #3528: the result of a function with an `edit` parameter is proven as any other result.
+
+[[change]]
+case = "verification/edit_result_refuted"
+edition = "0.5"
+kind = "fix"
+ref = "-"
+issue = 3528
+
+[[change]]
+case = "verification/edit_result_refuted_0_3"
+edition = "0.3"
+kind = "fix"
+ref = "-"
+issue = 3528
+
+[[change]]
+case = "verification/generic_edit_result_sites_refuted"
+edition = "0.5"
+kind = "fix"
+ref = "-"
+issue = 3528
+
+[[change]]
+case = "verification/refinement_through_edit"
+edition = "0.5"
+kind = "fix"
+ref = "-"
+issue = 3528
+
+# #3528: the arguments of `Entry(...)` and its fields have the types that the `Entry` is given.
+
+[[change]]
+case = "verification/entry_constructor"
+edition = "0.3"
+kind = "fix"
+ref = "-"
+issue = 3528
+
+[[change]]
+case = "verification/entry_constructor_0_5"
+edition = "0.5"
+kind = "fix"
+ref = "-"
+issue = 3528
+
+[[change]]
+case = "verification/entry_field_types"
+edition = "0.3"
+kind = "fix"
+ref = "-"
+issue = 3528
+
+[[change]]
+case = "verification/entry_field_types_0_5"
+edition = "0.5"
+kind = "fix"
+ref = "-"
+issue = 3528
+
+[[change]]
+case = "verification/entry_fields_proven"
+edition = "0.5"
+kind = "fix"
+ref = "-"
+issue = 3528
+
+[[change]]
+case = "verification/entry_fields_proven_0_3"
+edition = "0.3"
+kind = "fix"
+ref = "-"
+issue = 3528
+
+[[change]]
+case = "verification/entry_fields_refuted"
+edition = "0.5"
+kind = "fix"
+ref = "-"
+issue = 3528
+
+[[change]]
+case = "verification/entry_fields_refuted_0_3"
+edition = "0.3"
+kind = "fix"
+ref = "-"
+issue = 3528
+
+# #3528: a field read from an `Entry` keeps the refinements of its own type.
+
+[[change]]
+case = "verification/entry_read_invariant"
+edition = "0.5"
+kind = "fix"
+ref = "-"
+issue = 3528
+
+[[change]]
+case = "verification/entry_read_invariant_0_3"
+edition = "0.3"
+kind = "fix"
+ref = "-"
+issue = 3528
+
+# #3528: a function type in an invariant argument of a kind is compared both ways.
+
+[[change]]
+case = "verification/invariant_argument_deep_refuted"
+edition = "0.5"
+kind = "fix"
+ref = "-"
+issue = 3528
+
+[[change]]
+case = "verification/invariant_function_argument_refuted"
+edition = "0.5"
+kind = "fix"
+ref = "-"
+issue = 3528
+
+[[change]]
+case = "verification/invariant_function_argument_refuted_0_3"
+edition = "0.3"
+kind = "fix"
+ref = "-"
+issue = 3528
+
+[[change]]
+case = "verification/invariant_join_proven"
+edition = "0.5"
+kind = "fix"
+ref = "-"
+issue = 3528
+
+[[change]]
+case = "verification/invariant_join_refuted"
+edition = "0.5"
+kind = "fix"
+ref = "-"
+issue = 3528
+
+# #3528: the host's call of `main` proves its `requires` clauses. The report has an obligation more.
+
+[[change]]
+case = "verification/main_requires_other_module"
+edition = "0.5"
+kind = "fix"
+ref = "-"
+issue = 3528
+
+[[change]]
+case = "verification/main_requires_proven"
+edition = "0.5"
+kind = "fix"
+ref = "-"
+issue = 3528
+
+[[change]]
+case = "verification/main_requires_proven_0_3"
+edition = "0.3"
+kind = "fix"
+ref = "-"
+issue = 3528
+
+[[change]]
+case = "verification/main_requires_proven_0_4"
+edition = "0.4"
+kind = "fix"
+ref = "-"
+issue = 3528
+
+# #3528: the clauses of an in-place update apply as those of a call. `v0.5.7` left them out of what
+# runs and of what is proven.
+
+[[change]]
+case = "runtime/clause_after_in_place_removal"
+edition = "0.5"
+kind = "fix"
+ref = "-"
+issue = 3528
+
+[[change]]
+case = "runtime/deadline_of_in_place_update"
+edition = "0.5"
+kind = "fix"
+ref = "-"
+issue = 3528
+
+[[change]]
+case = "runtime/update_handling_clauses"
+edition = "0.5"
+kind = "fix"
+ref = "-"
+issue = 3528
+
+[[change]]
+case = "verification/update_clauses_proven"
+edition = "0.5"
+kind = "fix"
+ref = "-"
+issue = 3528
+
+[[change]]
+case = "verification/update_clauses_proven_0_3"
+edition = "0.3"
+kind = "fix"
+ref = "-"
+issue = 3528
+
+[[change]]
+case = "verification/update_clauses_refuted"
+edition = "0.5"
+kind = "fix"
+ref = "-"
+issue = 3528
+
+[[change]]
+case = "verification/update_clauses_refuted_0_3"
+edition = "0.3"
+kind = "fix"
+ref = "-"
+issue = 3528
+
+[[change]]
+case = "verification/update_default_kinds_proven"
+edition = "0.5"
+kind = "fix"
+ref = "-"
+issue = 3528
+
+[[change]]
+case = "verification/update_default_kinds_refuted"
+edition = "0.5"
+kind = "fix"
+ref = "-"
+issue = 3528
+
+[[change]]
+case = "verification/update_default_proven"
+edition = "0.5"
+kind = "fix"
+ref = "-"
+issue = 3528
+
+[[change]]
+case = "verification/update_default_refuted"
+edition = "0.5"
+kind = "fix"
+ref = "-"
+issue = 3528
+
+# #3528: the value of a block that ends in a statement is compared with the expected type.
+
+[[change]]
+case = "types/block_statement_value"
+edition = "0.5"
+kind = "fix"
+ref = "-"
+issue = 3528
+
+[[change]]
+case = "types/body_statement_result"
+edition = "0.5"
+kind = "fix"
+ref = "-"
+issue = 3528
+
+[[change]]
+case = "types/body_statement_result_via"
+edition = "0.5"
+kind = "fix"
+ref = "-"
+issue = 3528
+
+[[change]]
+case = "verification/body_statement_result_refined"
+edition = "0.5"
+kind = "fix"
+ref = "-"
+issue = 3528
+
+# #3528: a lock file holds one condition for each operation of an effect.
+
+[[change]]
+case = "authority/dependency_op_condition_twice"
+edition = "0.5"
+kind = "fix"
+ref = "-"
+issue = 3528
+
+[[change]]
+case = "authority/dependency_op_condition_twice_0_4"
+edition = "0.4"
+kind = "fix"
+ref = "-"
+issue = 3528
+
+[[change]]
+case = "authority/lock_function_twice"
+edition = "0.5"
+kind = "fix"
+ref = "-"
+issue = 3528
+
+[[change]]
+case = "authority/lock_function_twice_0_4"
+edition = "0.4"
+kind = "fix"
+ref = "-"
+issue = 3528
+
+[[change]]
+case = "authority/lock_header_operation_twice"
+edition = "0.5"
+kind = "fix"
+ref = "-"
+issue = 3528
+
+[[change]]
+case = "authority/lock_header_operation_twice_0_3"
+edition = "0.3"
+kind = "fix"
+ref = "-"
+issue = 3528
+
+[[change]]
+case = "authority/lock_header_operation_twice_0_4"
+edition = "0.4"
+kind = "fix"
+ref = "-"
+issue = 3528
+
+[[change]]
+case = "authority/lock_header_plain_twice"
+edition = "0.5"
+kind = "fix"
+ref = "-"
+issue = 3528
+
+[[change]]
+case = "authority/lock_header_plain_twice_0_3"
+edition = "0.3"
+kind = "fix"
+ref = "-"
+issue = 3528
+
+[[change]]
+case = "authority/lock_header_plain_twice_0_4"
+edition = "0.4"
+kind = "fix"
+ref = "-"
+issue = 3528
+
+[[change]]
+case = "authority/lock_operation_twice"
+edition = "0.5"
+kind = "fix"
+ref = "-"
+issue = 3528
+
+[[change]]
+case = "authority/lock_operation_twice_0_3"
+edition = "0.3"
+kind = "fix"
+ref = "-"
+issue = 3528
+
+[[change]]
+case = "authority/lock_operation_twice_0_4"
+edition = "0.4"
+kind = "fix"
+ref = "-"
+issue = 3528
+
+[[change]]
+case = "authority/op_condition_twice"
+edition = "0.5"
+kind = "fix"
+ref = "-"
+issue = 3528
+
+[[change]]
+case = "authority/op_condition_twice_0_3"
+edition = "0.3"
+kind = "fix"
+ref = "-"
+issue = 3528
+
+[[change]]
+case = "authority/op_condition_twice_0_4"
+edition = "0.4"
+kind = "fix"
+ref = "-"
+issue = 3528
+
+[[change]]
+case = "authority/op_condition_twice_labels"
+edition = "0.5"
+kind = "fix"
+ref = "-"
+issue = 3528
+
+[[change]]
+case = "authority/op_condition_twice_labels_0_3"
+edition = "0.3"
+kind = "fix"
+ref = "-"
+issue = 3528
+
+[[change]]
+case = "authority/op_condition_twice_labels_0_4"
+edition = "0.4"
+kind = "fix"
+ref = "-"
+issue = 3528
+
+# #3528: `fails` names a sum kind.
+
+[[change]]
+case = "types/fails_type_parameter_0_3"
+edition = "0.3"
+kind = "fix"
+ref = "-"
+issue = 3528
+
+[[change]]
+case = "types/fails_type_parameter_0_4"
+edition = "0.4"
+kind = "fix"
+ref = "-"
+issue = 3528
+
+[[change]]
+case = "types/fails_type_parameter_0_5"
+edition = "0.5"
+kind = "fix"
+ref = "-"
+issue = 3528
+
+[[change]]
+case = "types/fails_type_parameter_proof_0_3"
+edition = "0.3"
+kind = "fix"
+ref = "-"
+issue = 3528
+
+[[change]]
+case = "types/fails_type_parameter_proof_0_4"
+edition = "0.4"
+kind = "fix"
+ref = "-"
+issue = 3528
+
+[[change]]
+case = "types/fails_type_parameter_proof_0_5"
+edition = "0.5"
+kind = "fix"
+ref = "-"
+issue = 3528
+
+[[change]]
+case = "types/fails_type_parameter_secret_0_3"
+edition = "0.3"
+kind = "fix"
+ref = "-"
+issue = 3528
+
+[[change]]
+case = "types/fails_type_parameter_secret_0_4"
+edition = "0.4"
+kind = "fix"
+ref = "-"
+issue = 3528
+
+[[change]]
+case = "types/fails_type_parameter_secret_0_5"
+edition = "0.5"
+kind = "fix"
+ref = "-"
+issue = 3528
+
+[[change]]
+case = "types/fails_type_parameter_uses"
+edition = "0.5"
+kind = "fix"
+ref = "-"
+issue = 3528
+
+# #3528: `uses` names a capability.
+
+[[change]]
+case = "types/uses_type_parameter_0_3"
+edition = "0.3"
+kind = "fix"
+ref = "-"
+issue = 3528
+
+[[change]]
+case = "types/uses_type_parameter_0_4"
+edition = "0.4"
+kind = "fix"
+ref = "-"
+issue = 3528
+
+[[change]]
+case = "types/uses_type_parameter_0_5"
+edition = "0.5"
+kind = "fix"
+ref = "-"
+issue = 3528
+
+# #3528: the calls at a boundary that a nested function makes count as its own.
+
+[[change]]
+case = "security/boundary_nested_calls"
+edition = "0.5"
+kind = "fix"
+ref = "-"
+issue = 3528
+
+[[change]]
+case = "security/boundary_nested_calls_0_3"
+edition = "0.3"
+kind = "fix"
+ref = "-"
+issue = 3528
+
+[[change]]
+case = "security/boundary_nested_calls_0_4"
+edition = "0.4"
+kind = "fix"
+ref = "-"
+issue = 3528
+
+[[change]]
+case = "security/boundary_nested_dependency"
+edition = "0.5"
+kind = "fix"
+ref = "-"
+issue = 3528
+
+[[change]]
+case = "security/boundary_nested_effects"
+edition = "0.5"
+kind = "fix"
+ref = "-"
+issue = 3528
+
+[[change]]
+case = "security/boundary_nested_effects_0_3"
+edition = "0.3"
+kind = "fix"
+ref = "-"
+issue = 3528
+
+[[change]]
+case = "security/boundary_nested_effects_0_4"
+edition = "0.4"
+kind = "fix"
+ref = "-"
+issue = 3528
+
+[[change]]
+case = "security/boundary_nested_held_effects"
+edition = "0.5"
+kind = "fix"
+ref = "-"
+issue = 3528
+
+[[change]]
+case = "security/boundary_nested_held_effects_0_3"
+edition = "0.3"
+kind = "fix"
+ref = "-"
+issue = 3528
+
+[[change]]
+case = "security/boundary_nested_held_effects_0_4"
+edition = "0.4"
+kind = "fix"
+ref = "-"
+issue = 3528
+
+[[change]]
+case = "security/boundary_nested_predicates"
+edition = "0.5"
+kind = "fix"
+ref = "-"
+issue = 3528
+
+[[change]]
+case = "security/boundary_nested_predicates_0_3"
+edition = "0.3"
+kind = "fix"
+ref = "-"
+issue = 3528
+
+[[change]]
+case = "security/boundary_nested_predicates_0_4"
+edition = "0.4"
+kind = "fix"
+ref = "-"
+issue = 3528
+
+[[change]]
+case = "security/boundary_nested_releases"
+edition = "0.5"
+kind = "fix"
+ref = "-"
+issue = 3528
+
+[[change]]
+case = "security/boundary_nested_releases_0_3"
+edition = "0.3"
+kind = "fix"
+ref = "-"
+issue = 3528
+
+[[change]]
+case = "security/boundary_nested_releases_0_4"
+edition = "0.4"
+kind = "fix"
+ref = "-"
+issue = 3528
+
+[[change]]
+case = "security/boundary_nested_task_effects"
+edition = "0.5"
+kind = "fix"
+ref = "-"
+issue = 3528
+
+[[change]]
+case = "security/boundary_nested_task_effects_0_4"
+edition = "0.4"
+kind = "fix"
+ref = "-"
+issue = 3528
+
+[[change]]
+case = "security/boundary_nested_tasks"
+edition = "0.5"
+kind = "fix"
+ref = "-"
+issue = 3528
+
+[[change]]
+case = "security/boundary_nested_tasks_0_4"
+edition = "0.4"
+kind = "fix"
+ref = "-"
+issue = 3528
+
+# #3528: the function given to an `of` parameter is checked as one wherever the argument is written.
+# In the Core export, `of_lambda` marks exactly those functions.
+
+[[change]]
+case = "security/callback_argument_order"
+edition = "0.3"
+kind = "fix"
+ref = "-"
+issue = 3528
+
+[[change]]
+case = "security/callback_part_of_argument"
+edition = "0.3"
+kind = "fix"
+ref = "-"
+issue = 3528
+
+[[change]]
+case = "security/callback_passed_on_result"
+edition = "0.3"
+kind = "fix"
+ref = "-"
+issue = 3528
+
+[[change]]
+case = "security/hof_annotated_nested__result__prelude_record_literal_field__control"
+edition = "0.5"
+kind = "fix"
+ref = "-"
+issue = 3528
+
+[[change]]
+case = "security/task_depth_argument_lambda_chosen_public"
+edition = "0.5"
+kind = "fix"
+ref = "-"
+issue = 3528
+
+# #3528: code that runs under a label above `public` is quiet. The Core export marks it, and that is
+# the difference here.
+
+[[change]]
+case = "examples/proxy"
+edition = "0.4"
+kind = "fix"
+ref = "-"
+issue = 3528
+
+[[change]]
+case = "hunt/C6-0.3-b2c26162e866b8b1-secret-fan-out"
+edition = "0.3"
+kind = "fix"
+ref = "-"
+issue = 3528
+
+[[change]]
+case = "hunt/F1-0.3-17b89462b7375ec3-first-where-secret-branch"
+edition = "0.3"
+kind = "fix"
+ref = "-"
+issue = 3528
+
+[[change]]
+case = "hunt/TC3-0.3-29a3373e1383b7b2-for-first"
+edition = "0.3"
+kind = "fix"
+ref = "-"
+issue = 3528
+
+[[change]]
+case = "runtime/one_name_starting_value"
+edition = "0.5"
+kind = "fix"
+ref = "-"
+issue = 3528
+
+[[change]]
+case = "security/g67_l05_firstwhere"
+edition = "0.5"
+kind = "fix"
+ref = "-"
+issue = 3528
+
+[[change]]
+case = "security/g67_l34_insert_secret"
+edition = "0.5"
+kind = "fix"
+ref = "-"
+issue = 3528
+
+[[change]]
+case = "security/g67b_n06i_firstwhere_choice"
+edition = "0.5"
+kind = "fix"
+ref = "-"
+issue = 3528
+
+[[change]]
+case = "security/g67b_p07_user_hof_passes_on"
+edition = "0.3"
+kind = "fix"
+ref = "-"
+issue = 3528
+
+[[change]]
+case = "security/g67b_p07b_user_hof_lambda"
+edition = "0.3"
+kind = "fix"
+ref = "-"
+issue = 3528
+
+[[change]]
+case = "security/g67b_p07c_user_hof_generic_elems"
+edition = "0.3"
+kind = "fix"
+ref = "-"
+issue = 3528
+
+[[change]]
+case = "security/generic_first_where"
+edition = "0.5"
+kind = "fix"
+ref = "-"
+issue = 3528
+
+[[change]]
+case = "security/generic_fold_append"
+edition = "0.3"
+kind = "fix"
+ref = "-"
+issue = 3528
+
+[[change]]
+case = "security/generic_function_passed_for_of"
+edition = "0.5"
+kind = "fix"
+ref = "-"
+issue = 3528
+
+[[change]]
+case = "security/generic_result_summaries"
+edition = "0.5"
+kind = "fix"
+ref = "-"
+issue = 3528
+
+[[change]]
+case = "security/hof_prelude_named__result__first_where__control"
+edition = "0.5"
+kind = "fix"
+ref = "-"
+issue = 3528
+
+[[change]]
+case = "security/sweep_label_nested_prelude"
+edition = "0.3"
+kind = "fix"
+ref = "-"
+issue = 3528
+
+[[change]]
+case = "security/task_depth_nested_map"
+edition = "0.4"
+kind = "fix"
+ref = "-"
+issue = 3528
+
+[[change]]
+case = "security/task_switch_first_where_predicate"
+edition = "0.4"
+kind = "fix"
+ref = "-"
+issue = 3528
+
+[[change]]
+case = "security/task_switch_prelude_map"
+edition = "0.4"
+kind = "fix"
+ref = "-"
+issue = 3528
+
+[[change]]
+case = "security/tconc_lambda_secret_length"
+edition = "0.5"
+kind = "fix"
+ref = "-"
+issue = 3528
+
+[[change]]
+case = "security/tconc_limits_lambda_prelude"
+edition = "0.5"
+kind = "fix"
+ref = "-"
+issue = 3528
+
+[[change]]
+case = "security/tconc_limits_lambda_prelude_secret"
+edition = "0.5"
+kind = "fix"
+ref = "-"
+issue = 3528
+
+[[change]]
+case = "types/function_argument_facts"
+edition = "0.5"
+kind = "fix"
+ref = "-"
+issue = 3528
+
+[[change]]
+case = "types/together_for_tail_list_carried_0_3"
+edition = "0.3"
+kind = "fix"
+ref = "-"
+issue = 3528
+
+[[change]]
+case = "types/together_for_tail_list_carried_0_4"
+edition = "0.4"
+kind = "fix"
+ref = "-"
+issue = 3528
+
+[[change]]
+case = "types/together_for_tail_list_carried_0_5"
+edition = "0.5"
+kind = "fix"
+ref = "-"
+issue = 3528
+
+# #3528: the parameters of a `via` function have the conventions that the policy calls it with.
+
+[[change]]
+case = "security/via_to_fn_with_conventions"
+edition = "0.5"
+kind = "fix"
+ref = "-"
+issue = 3528
+
+[[change]]
+case = "security/via_to_fn_with_conventions_0_4"
+edition = "0.4"
+kind = "fix"
+ref = "-"
+issue = 3528
+
+[[change]]
+case = "security/via_with_conventions"
+edition = "0.5"
+kind = "fix"
+ref = "-"
+issue = 3528
+
+[[change]]
+case = "security/via_with_conventions_0_3"
+edition = "0.3"
+kind = "fix"
+ref = "-"
+issue = 3528
+
+[[change]]
+case = "security/via_with_conventions_0_4"
+edition = "0.4"
+kind = "fix"
+ref = "-"
+issue = 3528
+
+[[change]]
+case = "security/via_with_conventions_numbers"
+edition = "0.5"
+kind = "fix"
+ref = "-"
+issue = 3528
+
+[[change]]
+case = "security/via_with_conventions_numbers_0_4"
+edition = "0.4"
+kind = "fix"
+ref = "-"
+issue = 3528
+
+# #3528: an `on stop` block reads a text of the code around it.
+
+[[change]]
+case = "runtime/on_stop_beside_race"
+edition = "0.5"
+kind = "fix"
+ref = "-"
+issue = 3528
+
+[[change]]
+case = "runtime/on_stop_beside_tasks"
+edition = "0.5"
+kind = "fix"
+ref = "-"
+issue = 3528
+
+[[change]]
+case = "runtime/on_stop_labeled_branch"
+edition = "0.5"
+kind = "fix"
+ref = "-"
+issue = 3528
+
+[[change]]
+case = "runtime/on_stop_reads_outer_text"
+edition = "0.5"
+kind = "fix"
+ref = "-"
+issue = 3528
+
+# #3528: a value and a capability of one name are told apart.
+
+[[change]]
+case = "runtime/one_name_branch_on_secret"
+edition = "0.5"
+kind = "fix"
+ref = "-"
+issue = 3528
+
+[[change]]
+case = "runtime/one_name_in_each_construct"
+edition = "0.5"
+kind = "fix"
+ref = "-"
+issue = 3528
+
+[[change]]
+case = "runtime/one_name_operation_condition"
+edition = "0.5"
+kind = "fix"
+ref = "-"
+issue = 3528
+
+[[change]]
+case = "runtime/one_name_test_given"
+edition = "0.5"
+kind = "fix"
+ref = "-"
+issue = 3528
+
+[[change]]
+case = "runtime/one_name_value_and_capability"
+edition = "0.5"
+kind = "fix"
+ref = "-"
+issue = 3528
+
+# #3528: the labels of results are settled once every header and timing label is known. Where
+# `v0.5.7` and the candidate both accept the program, the Core export or the report has the label
+# that was missing.
+
+[[change]]
+case = "security/inferred_uses_result_generic"
+edition = "0.5"
+kind = "fix"
+ref = "-"
+issue = 3528
+
+[[change]]
+case = "security/inferred_uses_result_generic_callee_last"
+edition = "0.5"
+kind = "fix"
+ref = "-"
+issue = 3528
+
+[[change]]
+case = "security/inferred_uses_result_generic_modules"
+edition = "0.5"
+kind = "fix"
+ref = "-"
+issue = 3528
+
+[[change]]
+case = "security/inferred_uses_result_generic_modules_first"
+edition = "0.5"
+kind = "fix"
+ref = "-"
+issue = 3528
+
+[[change]]
+case = "security/inferred_uses_result_generic_public"
+edition = "0.5"
+kind = "fix"
+ref = "-"
+issue = 3528
+
+[[change]]
+case = "security/inferred_uses_var_labels"
+edition = "0.5"
+kind = "fix"
+ref = "-"
+issue = 3528
+
+[[change]]
+case = "security/timing_result_generic_nested_public"
+edition = "0.5"
+kind = "fix"
+ref = "-"
+issue = 3528
+
+[[change]]
+case = "security/timing_result_generic_public"
+edition = "0.5"
+kind = "fix"
+ref = "-"
+issue = 3528
+
+[[change]]
+case = "security/timing_result_generic_recursive_public"
+edition = "0.5"
+kind = "fix"
+ref = "-"
+issue = 3528
+
+[[change]]
+case = "security/timing_var_label_above"
+edition = "0.5"
+kind = "fix"
+ref = "-"
+issue = 3528
+
+[[change]]
+case = "security/timing_var_label_mixed"
+edition = "0.5"
+kind = "fix"
+ref = "-"
+issue = 3528
+
+[[change]]
+case = "security/timing_var_label_summary"
+edition = "0.5"
+kind = "fix"
+ref = "-"
+issue = 3528
+
+[[change]]
+case = "security/timing_var_label_summary_public"
+edition = "0.5"
+kind = "fix"
+ref = "-"
+issue = 3528
+
+# #3528: the timing label of concurrent work keeps a type parameter's label for the function that
+# declares it. Where both accept the program, the report no longer names another function's
+# parameter.
+
+[[change]]
+case = "security/serve_residue_type_parameter_given_public"
+edition = "0.5"
+kind = "fix"
+ref = "-"
+issue = 3528
+
+[[change]]
+case = "security/tconc_type_parameter_branch_public"
+edition = "0.5"
+kind = "fix"
+ref = "-"
+issue = 3528
+
+[[change]]
+case = "security/tconc_type_parameter_expect_public"
+edition = "0.5"
+kind = "fix"
+ref = "-"
+issue = 3528
+
+[[change]]
+case = "security/tconc_type_parameter_recursion_own"
+edition = "0.5"
+kind = "fix"
+ref = "-"
+issue = 3528
+
+[[change]]
+case = "security/tconc_type_parameter_switch_public"
+edition = "0.5"
+kind = "fix"
+ref = "-"
+issue = 3528
+
+[[change]]
+case = "security/via_generic_passed_public"
+edition = "0.5"
+kind = "fix"
+ref = "-"
+issue = 3528
+
+[[change]]
+case = "security/via_generic_public"
+edition = "0.5"
+kind = "fix"
+ref = "-"
+issue = 3528
+
+[[change]]
+case = "security/via_generic_shared_outside"
+edition = "0.5"
+kind = "fix"
+ref = "-"
+issue = 3528
+
+[[change]]
+case = "security/via_generic_work_outside"
+edition = "0.5"
+kind = "fix"
+ref = "-"
+issue = 3528
+
+[[change]]
+case = "security/via_lambda_generic_public"
+edition = "0.5"
+kind = "fix"
+ref = "-"
+issue = 3528
+
+# #3528: a function in a list literal keeps the labels of its expected type. A twin that `v0.5.7`
+# refused with more errors is the other direction of the same change.
+
+[[change]]
+case = "security/list_function_labels_public"
+edition = "0.5"
+kind = "fix"
+ref = "-"
+issue = 3528
+
+[[change]]
+case = "security/list_lambda_labels_value"
+edition = "0.5"
+kind = "fix"
+ref = "-"
+issue = 3528
+
+[[change]]
+case = "security/sweep_variance_generic_body"
+edition = "0.3"
+kind = "fix"
+ref = "-"
+issue = 3528
+
+# #3528: the size of a hash collection of values of a type parameter carries every label of its type
+# argument. The value that a `when` on such a value gives is labeled the same way in the Core
+# export.
+
+[[change]]
+case = "security/hash_shape_type_parameter_public"
+edition = "0.5"
+kind = "fix"
+ref = "-"
+issue = 3528
+
+# #3528: a policy called in a part of a task construct counts what its `via` computes.
+
+[[change]]
+case = "security/via_time_request_declared_parameter"
+edition = "0.5"
+kind = "fix"
+ref = "-"
+issue = 3528
+
+# #3528: a policy whose `via` makes requests counts in the label of the requests left running.
+
+[[change]]
+case = "security/drive_tick_via_request"
+edition = "0.5"
+kind = "fix"
+ref = "-"
+issue = 3528
+
+[[change]]
+case = "security/drive_tick_via_request_at"
+edition = "0.5"
+kind = "fix"
+ref = "-"
+issue = 3528
+
+[[change]]
+case = "security/via_request_constant_count"
+edition = "0.5"
+kind = "fix"
+ref = "-"
+issue = 3528
+
+[[change]]
+case = "security/via_request_declared_from"
+edition = "0.5"
+kind = "fix"
+ref = "-"
+issue = 3528
+
+[[change]]
+case = "security/via_request_function_value"
+edition = "0.5"
+kind = "fix"
+ref = "-"
+issue = 3528
+
+[[change]]
+case = "security/via_request_plain"
+edition = "0.5"
+kind = "fix"
+ref = "-"
+issue = 3528
+
+[[change]]
+case = "security/via_request_race"
+edition = "0.5"
+kind = "fix"
+ref = "-"
+issue = 3528
+
+[[change]]
+case = "security/via_request_race_constant"
+edition = "0.5"
+kind = "fix"
+ref = "-"
+issue = 3528
+
+[[change]]
+case = "security/via_request_tasks"
+edition = "0.5"
+kind = "fix"
+ref = "-"
+issue = 3528
+
+# #3528: in a started task, the call of a policy that can recurse counts all that its `via` can
+# hold.
+
+[[change]]
+case = "security/serve_section_depth_via_constant"
+edition = "0.5"
+kind = "fix"
+ref = "-"
+issue = 3528
+
+[[change]]
+case = "security/serve_section_depth_via_constant_public"
+edition = "0.5"
+kind = "fix"
+ref = "-"
+issue = 3528
+
+[[change]]
+case = "security/serve_section_depth_via_digits_recursion"
+edition = "0.5"
+kind = "fix"
+ref = "-"
+issue = 3528
+
+[[change]]
+case = "security/serve_section_depth_via_recursion"
+edition = "0.5"
+kind = "fix"
+ref = "-"
+issue = 3528
+
+[[change]]
+case = "security/serve_section_depth_via_request"
+edition = "0.5"
+kind = "fix"
+ref = "-"
+issue = 3528
+
+[[change]]
+case = "security/serve_section_depth_via_secret"
+edition = "0.5"
+kind = "fix"
+ref = "-"
+issue = 3528
+
+[[change]]
+case = "security/serve_section_depth_via_under_recursion"
+edition = "0.5"
+kind = "fix"
+ref = "-"
+issue = 3528
+
+[[change]]
+case = "security/serve_section_depth_via_under_recursion_public"
+edition = "0.5"
+kind = "fix"
+ref = "-"
+issue = 3528
+
+[[change]]
+case = "security/server_start_depth_via_constant"
+edition = "0.5"
+kind = "fix"
+ref = "-"
+issue = 3528
+
+[[change]]
+case = "security/server_start_depth_via_constant_public"
+edition = "0.5"
+kind = "fix"
+ref = "-"
+issue = 3528
+
+[[change]]
+case = "security/server_start_depth_via_recursion"
+edition = "0.4"
+kind = "fix"
+ref = "-"
+issue = 3528
+
+[[change]]
+case = "security/server_start_depth_via_request"
+edition = "0.5"
+kind = "fix"
+ref = "-"
+issue = 3528
+
+[[change]]
+case = "security/server_start_depth_via_under_recursion"
+edition = "0.5"
+kind = "fix"
+ref = "-"
+issue = 3528
+
+[[change]]
+case = "security/server_start_depth_via_under_recursion_public"
+edition = "0.5"
+kind = "fix"
+ref = "-"
+issue = 3528
+
+[[change]]
+case = "security/task_depth_via_category"
+edition = "0.5"
+kind = "fix"
+ref = "-"
+issue = 3528
+
+[[change]]
+case = "security/task_depth_via_constant"
+edition = "0.5"
+kind = "fix"
+ref = "-"
+issue = 3528
+
+[[change]]
+case = "security/task_depth_via_constant_field"
+edition = "0.5"
+kind = "fix"
+ref = "-"
+issue = 3528
+
+[[change]]
+case = "security/task_depth_via_constant_of_constant"
+edition = "0.5"
+kind = "fix"
+ref = "-"
+issue = 3528
+
+[[change]]
+case = "security/task_depth_via_failure"
+edition = "0.5"
+kind = "fix"
+ref = "-"
+issue = 3528
+
+[[change]]
+case = "security/task_depth_via_file"
+edition = "0.5"
+kind = "fix"
+ref = "-"
+issue = 3528
+
+[[change]]
+case = "security/task_depth_via_file_to"
+edition = "0.5"
+kind = "fix"
+ref = "-"
+issue = 3528
+
+[[change]]
+case = "security/task_depth_via_file_write"
+edition = "0.5"
+kind = "fix"
+ref = "-"
+issue = 3528
+
+[[change]]
+case = "security/task_depth_via_function_parameter"
+edition = "0.5"
+kind = "fix"
+ref = "-"
+issue = 3528
+
+[[change]]
+case = "security/task_depth_via_handler"
+edition = "0.5"
+kind = "fix"
+ref = "-"
+issue = 3528
+
+[[change]]
+case = "security/task_depth_via_in_lambda"
+edition = "0.5"
+kind = "fix"
+ref = "-"
+issue = 3528
+
+[[change]]
+case = "security/task_depth_via_lambda"
+edition = "0.5"
+kind = "fix"
+ref = "-"
+issue = 3528
+
+[[change]]
+case = "security/task_depth_via_nested"
+edition = "0.5"
+kind = "fix"
+ref = "-"
+issue = 3528
+
+[[change]]
+case = "security/task_depth_via_nested_under_recursion"
+edition = "0.5"
+kind = "fix"
+ref = "-"
+issue = 3528
+
+[[change]]
+case = "security/task_depth_via_private"
+edition = "0.5"
+kind = "fix"
+ref = "-"
+issue = 3528
+
+[[change]]
+case = "security/task_depth_via_result"
+edition = "0.5"
+kind = "fix"
+ref = "-"
+issue = 3528
+
+[[change]]
+case = "security/task_depth_via_shared_recursion"
+edition = "0.5"
+kind = "fix"
+ref = "-"
+issue = 3528
+
+[[change]]
+case = "security/task_depth_via_start_argument"
+edition = "0.5"
+kind = "fix"
+ref = "-"
+issue = 3528
+
+[[change]]
+case = "security/task_depth_via_start_under_recursion"
+edition = "0.5"
+kind = "fix"
+ref = "-"
+issue = 3528
+
+[[change]]
+case = "security/task_depth_via_together"
+edition = "0.5"
+kind = "fix"
+ref = "-"
+issue = 3528
+
+[[change]]
+case = "security/task_depth_via_under_recursion"
+edition = "0.5"
+kind = "fix"
+ref = "-"
+issue = 3528
+
+[[change]]
+case = "security/task_depth_via_under_recursion_internal"
+edition = "0.5"
+kind = "fix"
+ref = "-"
+issue = 3528
+
+[[change]]
+case = "security/task_depth_via_under_recursion_value"
+edition = "0.5"
+kind = "fix"
+ref = "-"
+issue = 3528
+
+# #3528: the depth floor covers each `start` of a `tasks` block.
+
+[[change]]
+case = "security/task_depth_block"
+edition = "0.5"
+kind = "fix"
+ref = "-"
+issue = 3528
+
+[[change]]
+case = "security/task_depth_block_0_4"
+edition = "0.4"
+kind = "fix"
+ref = "-"
+issue = 3528
+
+[[change]]
+case = "security/task_depth_block_branch"
+edition = "0.5"
+kind = "fix"
+ref = "-"
+issue = 3528
+
+[[change]]
+case = "security/task_depth_block_lambda"
+edition = "0.5"
+kind = "fix"
+ref = "-"
+issue = 3528
+
+[[change]]
+case = "security/task_depth_block_nested"
+edition = "0.5"
+kind = "fix"
+ref = "-"
+issue = 3528
+
+[[change]]
+case = "security/task_depth_block_operation"
+edition = "0.5"
+kind = "fix"
+ref = "-"
+issue = 3528
+
+[[change]]
+case = "security/task_depth_block_policy"
+edition = "0.5"
+kind = "fix"
+ref = "-"
+issue = 3528
+
+[[change]]
+case = "security/task_depth_block_together_for"
+edition = "0.5"
+kind = "fix"
+ref = "-"
+issue = 3528
+
+# #3528: a started task whose call depth can depend on data above `public` writes no events to the
+# trace. The report names the `start` in `information.untraced`, and in some of these programs the
+# trace has fewer events.
+
+[[change]]
+case = "security/serve_section_depth_holds_secret"
+edition = "0.5"
+kind = "fix"
+ref = "-"
+issue = 3528
+
+[[change]]
+case = "security/serve_section_depth_via_internal"
+edition = "0.5"
+kind = "fix"
+ref = "-"
+issue = 3528
+
+[[change]]
+case = "security/serve_section_depth_via_request_public"
+edition = "0.5"
+kind = "fix"
+ref = "-"
+issue = 3528
+
+[[change]]
+case = "security/server_start_depth_failure_default_internal"
+edition = "0.4"
+kind = "fix"
+ref = "-"
+issue = 3528
+
+[[change]]
+case = "security/server_start_depth_generic_lambda"
+edition = "0.4"
+kind = "fix"
+ref = "-"
+issue = 3528
+
+[[change]]
+case = "security/server_start_depth_handler_holds_internal"
+edition = "0.4"
+kind = "fix"
+ref = "-"
+issue = 3528
+
+[[change]]
+case = "security/server_start_depth_holds_secret"
+edition = "0.4"
+kind = "fix"
+ref = "-"
+issue = 3528
+
+[[change]]
+case = "security/server_start_depth_in_handler_internal"
+edition = "0.4"
+kind = "fix"
+ref = "-"
+issue = 3528
+
+[[change]]
+case = "security/server_start_depth_internal"
+edition = "0.4"
+kind = "fix"
+ref = "-"
+issue = 3528
+
+[[change]]
+case = "security/server_start_depth_start_body_internal"
+edition = "0.4"
+kind = "fix"
+ref = "-"
+issue = 3528
+
+[[change]]
+case = "security/server_start_depth_unseen_internal"
+edition = "0.5"
+kind = "fix"
+ref = "-"
+issue = 3528
+
+[[change]]
+case = "security/server_start_depth_value_chosen_internal"
+edition = "0.4"
+kind = "fix"
+ref = "-"
+issue = 3528
+
+[[change]]
+case = "security/server_start_depth_via_beside_recursion"
+edition = "0.5"
+kind = "fix"
+ref = "-"
+issue = 3528
+
+[[change]]
+case = "security/server_start_depth_via_request_public"
+edition = "0.5"
+kind = "fix"
+ref = "-"
+issue = 3528
+
+[[change]]
+case = "security/task_depth_argument_lambda_accepts_internal"
+edition = "0.5"
+kind = "fix"
+ref = "-"
+issue = 3528
+
+[[change]]
+case = "security/task_depth_block_argument"
+edition = "0.5"
+kind = "fix"
+ref = "-"
+issue = 3528
+
+[[change]]
+case = "security/task_depth_block_ended"
+edition = "0.5"
+kind = "fix"
+ref = "-"
+issue = 3528
+
+[[change]]
+case = "security/task_depth_block_ever"
+edition = "0.5"
+kind = "fix"
+ref = "-"
+issue = 3528
+
+[[change]]
+case = "security/task_depth_block_main_lambda"
+edition = "0.5"
+kind = "fix"
+ref = "-"
+issue = 3528
+
+[[change]]
+case = "security/task_depth_block_print_between"
+edition = "0.5"
+kind = "fix"
+ref = "-"
+issue = 3528
+
+[[change]]
+case = "security/task_depth_block_sibling"
+edition = "0.5"
+kind = "fix"
+ref = "-"
+issue = 3528
+
+[[change]]
+case = "security/task_depth_block_together"
+edition = "0.5"
+kind = "fix"
+ref = "-"
+issue = 3528
+
+[[change]]
+case = "security/task_depth_generic_carried"
+edition = "0.5"
+kind = "fix"
+ref = "-"
+issue = 3528
+
+[[change]]
+case = "security/task_depth_lambda_accepts_internal"
+edition = "0.5"
+kind = "fix"
+ref = "-"
+issue = 3528
+
+[[change]]
+case = "security/task_depth_lambda_before"
+edition = "0.5"
+kind = "fix"
+ref = "-"
+issue = 3528
+
+[[change]]
+case = "security/task_depth_lambda_parentheses_own"
+edition = "0.5"
+kind = "fix"
+ref = "-"
+issue = 3528
+
+[[change]]
+case = "security/via_tasks_confined"
+edition = "0.5"
+kind = "fix"
+ref = "-"
+issue = 3528
+
+# #3528: a function in a list literal that is returned alone or in a list has the same labels: these
+# errors of `v0.5.7` are gone, as `spec/07 §7` rule 8 says.
+
+[[change]]
+case = "security/list_lambda_captured"
+edition = "0.5"
+kind = "conformance-fix"
+ref = "spec/07 §7"
+issue = 3528
+
+[[change]]
+case = "security/list_lambda_captured_0_4"
+edition = "0.4"
+kind = "conformance-fix"
+ref = "spec/07 §7"
+issue = 3528
+
+# #3528: the labels of results are settled once every header is known: with `public` arguments the
+# results are `public`, as `spec/07 §7` rule 8 says.
+
+[[change]]
+case = "security/timing_var_label_mixed_public"
+edition = "0.5"
+kind = "conformance-fix"
+ref = "spec/07 §7"
+issue = 3528
+
+# #3528: what follows a loop is checked under the program counter from before it, a `skip` in its
+# body or not.
+
+[[change]]
+case = "security/skip_statement_after_loop_accepted"
+edition = "0.5"
+kind = "conformance-fix"
+ref = "spec/26 §3"
+issue = 3528
+
+[[change]]
+case = "security/skip_statement_after_loop_accepted_0_4"
+edition = "0.4"
+kind = "conformance-fix"
+ref = "spec/26 §3"
+issue = 3528
+
+# #3528: the value of a call with an `edit` argument and its default are each proven on their own.
+
+[[change]]
+case = "verification/edit_default_proven"
+edition = "0.5"
+kind = "conformance-fix"
+ref = "spec/03 §7"
+issue = 3528
+
+# #3528: the key and the value of an `Entry` have the types that the `Entry` holds them at.
+
+[[change]]
+case = "verification/editable_binding_positions_0_5"
+edition = "0.5"
+kind = "conformance-fix"
+ref = "spec/03 §3"
+issue = 3528
+
+# #3528: the value that a `when` on a value of a type parameter gives has the label `T*` in the Core
+# export.
+
+[[change]]
+case = "security/when_type_parameter_value"
+edition = "0.5"
+kind = "conformance-fix"
+ref = "spec/07 §7"
+issue = 3528
+
+[[change]]
+case = "security/when_type_parameter_value_0_4"
+edition = "0.4"
+kind = "conformance-fix"
+ref = "spec/07 §7"
+issue = 3528
+
+# #3528: a wrong default in a branch of a join is refuted once, at the default, and no longer at the
+# whole join too.
+
+[[change]]
+case = "verification/join_default_branches_0_5"
+edition = "0.5"
+kind = "conformance-fix"
+ref = "spec/12 §3"
+issue = 3528
+
+# #2766: the errors of a join of functions move from the join to the branch that fails.
+
+[[change]]
+case = "verification/kept_types_0_5"
+edition = "0.5"
+kind = "moved-error"
+ref = "spec/03 §7"
+issue = 2766
+moves = ["U5001 src/kept_types_0_5.una 47:77 -> 47:87", "U5001 src/kept_types_0_5.una 49:81 -> 49:98"]
+
+# #3528: a `skip` in the value of an assignment. The accepted twins are the other direction of the
+# same change.
+
+[[change]]
+case = "security/skip_in_assigned_value"
+edition = "0.5"
+kind = "fix"
+ref = "-"
+issue = 3528
+
+[[change]]
+case = "security/skip_in_assigned_value_0_4"
+edition = "0.4"
+kind = "fix"
+ref = "-"
+issue = 3528
+
+# #3528: the switch of tasks counts whatever name the function has. The report names the label.
+
+[[change]]
+case = "security/task_switch_made_internal"
+edition = "0.5"
+kind = "fix"
+ref = "-"
+issue = 3528
+
+[[change]]
+case = "security/task_switch_name_in_list_public"
+edition = "0.5"
+kind = "fix"
+ref = "-"
+issue = 3528
+
+[[change]]
+case = "security/task_switch_name_internal"
+edition = "0.5"
+kind = "fix"
+ref = "-"
+issue = 3528
+
+# #3528: a refined argument of a kind that holds it as data is compared by the exact variance of its
+# position (`spec/12 §3` with `spec/03 §6`, as at `v0.5.7`).
+
+[[change]]
+case = "verification/nested_argument_variance_0_5"
+edition = "0.5"
+kind = "conformance-fix"
+ref = "spec/12 §3"
+issue = 3528
+
+[[change]]
+case = "verification/nested_argument_variance_package_0_5"
+edition = "0.5"
+kind = "conformance-fix"
+ref = "spec/12 §3"
+issue = 3528
+
+# #3366: range sugar with decimal bounds, in the case of #3369 whose operations are proven.
+
+[[change]]
+case = "verification/systems_decimal_proven"
+edition = "0.5"
+kind = "addition"
+ref = "spec/29 §16 rule 17"
+issue = 3366
+quotes = ["range sugar with decimal bounds (`Decimal[2] in 0.00..100.00`) is a syntax error until float bounds parse (§1)"]
+
+# #3528: programs on which `v0.5.7` alone ends with an internal error.
+
+[[change]]
+case = "security/clock_reading_inferred_uses"
+edition = "0.5"
+kind = "conformance-fix"
+ref = "spec/26 §7 rule 5"
+issue = 3528
+previous-internal-error = 'U8001 src/clock.una 17:15 internal error: the timing label of this reading of `Clock.now` is `secret`, above the `public` that the checks used (ADR 0116, amendment of 2026-11-09)'
+obligations = "none"
+written = "security/clock_reading_inferred_uses_written"
+
+[[change]]
+case = "security/clock_reading_inferred_uses_public"
+edition = "0.5"
+kind = "conformance-fix"
+ref = "spec/26 §7 rule 5"
+issue = 3528
+previous-internal-error = 'U8001 src/clock.una 17:15 internal error: the timing label of this reading of `Clock.now` is `secret`, above the `public` that the checks used (ADR 0116, amendment of 2026-11-09)'
+obligations = "none"
+written = "security/clock_reading_inferred_uses_public_written"
+
+[[change]]
+case = "verification/parse_error_field_proven"
+edition = "0.5"
+kind = "conformance-fix"
+ref = "spec/12 §3"
+issue = 3528
+previous-internal-error = 'U8001 ita.una 1:1 internal error: obligation ob-96480578e122 could not be encoded: the solver rejected the query: (error "line 9 column 20: Sorts i!Unknown and Int are incompatible")'
+obligations = "2 proven"
+
+[[change]]
+case = "verification/parse_error_field_refuted"
+edition = "0.5"
+kind = "conformance-fix"
+ref = "spec/12 §3"
+issue = 3528
+previous-internal-error = 'U8001 ita.una 1:1 internal error: obligation ob-96480578e122 could not be encoded: the solver rejected the query: (error "line 7 column 20: Sorts i!Unknown and Int are incompatible")'
+obligations = "1 refuted"
+
+# #3528: programs of edition `0.3` that `v0.5.7` refuses and that a sentence of `spec/13 §7` lets a
+# release accept.
+
+[[change]]
+case = "security/list_lambda_captured_0_3"
+edition = "0.3"
+kind = "looser"
+ref = "spec/07 §7"
+issue = 3528
+permits = "As an exception for the editions `0.2` and `0.3`, release 0.6.0 MAY accept these programs that earlier releases refused: (a) a call with an `edit` argument whose value is a function or contains functions, when every use of the value is proven against its type, and that type is, in edition `0.2`, after `if error use` and then `if none use`, the narrowest one that the call's value and the first default fit, which the second default fits too; and in edition `0.3`, where no type is written, one that the call's value and each default fit; (b) a generic function that returns functions written directly in its returned value, inside a list literal, a constructor's argument or a `together for`, when each of them is accepted as the value that the function returns alone (`spec/07 §7` rule 8); (c) a use of the field of a `ParseError` as the `Int` it is (`spec/22 §4`), when every obligation is proven; (d) a package with a private function whose `uses` or `fails` is inferred, when the same package with that header written is accepted; and (e) a call with an argument that is a lambda in parentheses, or a one-line `if` with a lambda in a branch: such an argument is checked after the arguments that hold no lambda, and is still evaluated where it is written (`spec/07 §7`, \"Any argument order\")."
+
+[[change]]
+case = "verification/editable_binding_positions"
+edition = "0.3"
+kind = "looser"
+ref = "spec/03 §3"
+issue = 3528
+permits = "A later `0.3.x` release MAY also accept refined type arguments, and the facts on access they give, in a package of edition `0.3` (`spec/03 §3`); such a package can then be accepted where edition `0.2` rejects it, on facts the obligations of `spec/12 §3` prove."
+
+[[change]]
+case = "verification/nested_argument_variance"
+edition = "0.3"
+kind = "looser"
+ref = "spec/12 §3"
+issue = 3528
+permits = "Except at a parameter position of a function type, at any depth, and except for the place that an `edit` argument names, a later `0.3.x` release MAY also accept, in a package of edition `0.3`, a value whose type carries a refinement in a covariant type argument (`spec/03 §6`) where the type that receives the value, which is an expected type or the type of a join (`spec/03 §7`), carries none there."
+
+[[change]]
+case = "verification/edit_default_proven_0_3"
+edition = "0.3"
+kind = "looser"
+ref = "spec/03 §7"
+issue = 3528
+permits = "Except at a parameter position of a function type, at any depth, and except for the place that an `edit` argument names, a later `0.3.x` release MAY also accept, in a package of edition `0.3`, a value whose type carries a refinement in a covariant type argument (`spec/03 §6`) where the type that receives the value, which is an expected type or the type of a join (`spec/03 §7`), carries none there."
+
+# #3528: programs that both releases accept, whose Core export now has the label that
+# `spec/07 §7` rule 8 gives.
+
+[[change]]
+case = "security/when_type_parameter_value_0_3"
+edition = "0.3"
+kind = "conformance-fix"
+ref = "spec/07 §7"
+issue = 3528
+
+[[change]]
+case = "security/when_type_parameter_choice_0_3"
+edition = "0.3"
+kind = "conformance-fix"
+ref = "spec/07 §7"
+issue = 3528

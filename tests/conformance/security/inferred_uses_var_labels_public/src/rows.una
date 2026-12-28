@@ -1,0 +1,25 @@
+-- test: a `var` whose elements rest on an operation of an inferred `uses` stays `public` where no `secret` value is added (spec/17 §2 rule 4, ADR 0075)
+-- spec: spec/17 §2
+-- expect: ok
+module rows
+
+pub capability Seed
+  op get() -> Int
+    accepts public
+
+last(key: Int) -> Int
+=
+  const n = @seed.get()
+  var rows = []
+  var out = 0
+  for i in 0..<2
+    for row in rows
+      for v in row
+        out = v
+    rows = rows.append(item: [if key > 3 then n else n + 1])
+  out
+
+pub shown(key: Int) -> Int
+  uses @seed: Seed[get]
+=
+  last(key)

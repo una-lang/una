@@ -1,0 +1,12 @@
+-- test: the same program as `via_request_declared_from` with a policy `from Int`: accepted
+-- spec: spec/27 §9
+-- expect: ok
+module app
+
+import release (shown)
+
+pub both(n: Int) -> Int
+  uses @http: Http[get]
+=
+  const b = shown(n)
+  b

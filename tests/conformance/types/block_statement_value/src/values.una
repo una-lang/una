@@ -1,0 +1,76 @@
+-- test: the value of a block that ends in a statement is `unit` in every position: an operation of a handler, a branch and an arm that give a binding its value, one that ends in `stop` or `skip` included, and the body of `together for` (spec/17 §1, spec/19 §2, spec/26 §3)
+-- spec: spec/10 §8
+-- expect: error U2001 at src/values.una:19:5
+-- expect: error U2001 at src/values.una:28:5
+-- expect: error U2001 at src/values.una:39:5
+-- expect: error U2001 at src/values.una:48:7
+-- expect: error U2001 at src/values.una:55:5
+-- expect: error U2001 at src/values.una:62:7
+-- expect: error U2001 at src/values.una:73:7
+module values
+
+pub capability Seed
+  op get() -> Int
+  op put(n: Int) -> Unit
+
+pub handler fixed() for Seed
+  op get() =
+    var v = 1
+    v = 2
+  op put(n) =
+    var v = 1
+    v = n
+
+pub first_branch(n: Int) -> Int
+=
+  var v = 0
+  const x: Int = if n > 1
+    v = 2
+  else
+    3
+  x + v
+
+pub second_branch(n: Int) -> Int
+=
+  var v = 0
+  const x = if n > 1
+    3
+  else
+    v = 2
+  x + v
+
+pub arm(n: Option[Int]) -> Int
+=
+  var v = 0
+  const x: Int = when n
+    is Some(k) -> k
+    is None ->
+      v = 2
+  x + v
+
+pub gathered(n: Int) -> List[Int]
+=
+  together for i in 0..<n
+    var v = 0
+    v = i
+
+pub ended(n: Int) -> Int
+=
+  var v = 0
+  for i in 0..<n
+    const x: Int = if i > 1
+      stop
+    else
+      3
+    v = v + x
+  v
+
+pub passed(n: Int) -> Int
+=
+  var v = 0
+  for i in 0..<n
+    v = if i > 1
+      skip
+    else
+      3
+  v

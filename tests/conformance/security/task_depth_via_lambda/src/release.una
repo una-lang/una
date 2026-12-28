@@ -1,0 +1,19 @@
+trusted module release
+
+const pin: secret Int = 5
+
+pub policy shown
+  from Int
+  to Int
+  via written
+  purpose "a test"
+  owner tests
+
+walk(n: Int) -> Int
+=
+  if n <= 0
+    0
+  else
+    [n].map(each: fn(x) -> walk(x - 1)).len
+
+written(k: Int) -> Int = walk(pin)

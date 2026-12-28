@@ -1,0 +1,24 @@
+-- test: a policy that releases to `internal`, the label of a reply, is U4005 at `from` all the same: the peer would read the answer, not the result (rule 10)
+-- spec: spec/07 §5
+-- expect: error U4005 at src/release.una:9:8
+trusted module release
+
+import std.host (Exchange)
+
+pub policy look
+  from internal Exchange
+  to internal Int
+  via work
+  purpose "a test"
+  owner privacy
+
+key(n: Int) -> secret Int = n
+
+drop_it(e: internal Exchange) -> Unit = unit
+
+work(e: internal Exchange) -> internal Int
+=
+  if key(3) > 2
+    tasks
+      start drop_it(e)
+  0

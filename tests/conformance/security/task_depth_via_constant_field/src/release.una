@@ -1,0 +1,21 @@
+trusted module release
+
+kind Limits
+  top: secret Int
+  low: Int
+
+const limits: Limits = Limits(top: 5, low: 1)
+
+pub policy shown
+  from Int
+  to Int
+  via written
+  purpose "a test"
+  owner tests
+
+written(k: Int) -> Int
+=
+  if k > limits.top
+    0
+  else
+    1 + written(k + 1)

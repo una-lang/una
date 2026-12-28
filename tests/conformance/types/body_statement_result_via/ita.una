@@ -1,0 +1,6 @@
+ita body_statement_result_via
+  version 0.1.0
+  edition 0.5
+
+trusted
+  release

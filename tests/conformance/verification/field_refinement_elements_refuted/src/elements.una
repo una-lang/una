@@ -1,0 +1,85 @@
+-- test: an element of an array has the refinements of its fields where its index is in range: a path whose index may be out of range knows nothing of them, for a record, a field of a record, a sum and an array after a `set`
+-- spec: spec/12 §3
+-- expect: error U5001 at src/elements.una:30:5
+-- expect: error U5001 at src/elements.una:40:5
+-- expect: error U5001 at src/elements.una:50:5
+-- expect: error U5001 at src/elements.una:60:5
+-- expect: error U5001 at src/elements.una:72:5
+-- expect: error U5001 at src/elements.una:85:5
+module elements
+
+kind Never = Int where it > 0 and it < 0
+
+kind Rec
+  n: Never
+
+kind Pair
+  rec: Rec
+  k: Int
+
+kind Both = Left(n: Never) | Right(n: Never)
+
+pub element_only(a: Array[Rec], i: Int) -> Int
+  requires i >= 0
+  ensures result == 2
+=
+  if i < a.len
+    const x = a.get(index: i)
+    2
+  else
+    1
+
+pub element(a: Array[Rec], i: Int) -> Int
+  requires i >= 0
+  ensures result == 2
+=
+  if i < a.len
+    const x = a.get(index: i)
+    if x.n > 5 then 2 else 2
+  else
+    1
+
+pub below_the_range(a: Array[Rec], i: Int) -> Int
+  requires i < a.len
+  ensures result == 2
+=
+  if i >= 0
+    const x = a.get(index: i)
+    if x.n > 5 then 2 else 2
+  else
+    1
+
+pub field_of_an_element(a: Array[Pair], i: Int) -> Int
+  requires i >= 0
+  ensures result == 2
+=
+  if i < a.len
+    const x = a.get(index: i)
+    if x.rec.n > 5 then 2 else 2
+  else
+    1
+
+pub element_of_a_sum(a: Array[Both], i: Int) -> Int
+  requires i >= 0
+  ensures result == 2
+=
+  if i < a.len
+    const x = a.get(index: i)
+    when x
+      is Left(n) -> 2
+      is Right(n) -> 2
+  else
+    1
+
+pub changed(a: Array[Rec], i: Int) -> Int
+  requires i >= 0
+  ensures result == 3
+=
+  if i < a.len
+    const r = a.get(index: i)
+    var b = a
+    edit b.set(index: i, item: r)
+    const x = b.get(index: i)
+    if x.n > 5 then 3 else 3
+  else
+    1

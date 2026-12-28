@@ -1,0 +1,22 @@
+trusted module release
+
+pub policy shown
+  from Int
+  to Int
+  via written
+  purpose "a test"
+  owner tests
+
+plus(n: Int) -> Int = n + 1
+
+fetch(n: Int) -> internal Int
+  uses @http: Http[get]
+=
+  const r = attempt @http.get("https://api.example.com/{n}", headers: [], key_name: None)
+  if r.is_ok() then 1 else 0
+
+written(k: Int) -> Int
+  uses @http: Http[get]
+=
+  const got = fetch(1)
+  [k].map(each: fn(x) -> plus(x)).len

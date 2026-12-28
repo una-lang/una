@@ -1,0 +1,16 @@
+trusted module release
+
+pub policy shown
+  from Int
+  to Int
+  via written
+  purpose "a test"
+  owner tests
+
+plus(n: Int) -> Int = n + 1
+
+written(k: Int) -> Int
+  uses @http: Http[get]
+=
+  const reply = attempt @http.get("https://api.example.com/k", headers: [], key_name: None)
+  [k].map(each: plus).len

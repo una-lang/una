@@ -1,0 +1,3 @@
+module fns
+
+pub apply[T](f: fn(T, T) -> Int, x: T, y: T) -> Int = f(x, y)

@@ -1,0 +1,18 @@
+-- test: a `with` binding of an in-place update of a map is proven as on a call
+-- spec: spec/09 §3
+-- expect: ok
+module updates
+
+capability Seed
+  op get() -> Int
+    accepts public
+
+handler fixed(n: Int) for Seed
+  op get() = n
+
+pub map_with(s: Map[Int, Int], n: Int) -> Map[Int, Int]
+  requires n > 0
+=
+  let edit c = s
+  edit c.set(key: 1, value: 2) with @seed = fixed(10 / n)
+  c

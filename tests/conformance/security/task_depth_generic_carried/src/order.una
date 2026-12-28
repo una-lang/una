@@ -1,0 +1,25 @@
+-- test: the accepted twin of `security/task_depth_generic`: the recursion carries data of the type parameter, which decide none of its calls, so it raises no depth floor for them
+-- spec: spec/27 §8
+-- grant: console
+-- expect: run-output "done"
+module order
+
+count[T](x: T, n: Int) -> Int
+=
+  if n <= 0
+    0
+  else
+    1 + count(x, n: n - 1)
+
+late[T: Ord](x: T, low: T) -> Unit
+  uses @console: Console[print]
+=
+  const depth = count(x, n: 20)
+  @console.print("done")
+
+pub main() -> Unit
+  uses @console: Console[print]
+=
+  const key: internal Int = 90
+  tasks
+    start late(key, low: 5)

@@ -1,0 +1,22 @@
+-- test: the same program as `task_depth_via_file` with the label on the policy's `to` alone: the same answer
+-- spec: spec/27 §8
+-- expect: error U4002 at src/app.una:14:3
+module app
+
+import release (shown)
+import std.host (Console)
+
+job() -> Unit
+  uses @console: Console[print]
+  uses @files: Files[read]
+=
+  const t = shown(1)
+  @console.print("after")
+
+pub main() -> Unit
+  uses @console: Console[print]
+  uses @files: Files[read]
+=
+  tasks
+    start job()
+  @console.print("end")

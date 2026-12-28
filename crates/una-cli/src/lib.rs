@@ -187,6 +187,9 @@ struct Analysis {
     mounts: Vec<una_project::Mount>,
     /// The sites with deadlines and their timing labels (ADR 0116 rule 21), for the report.
     timing: Vec<una_check::TimingSite>,
+    /// The `start`s and the `handle` whose tasks write no events (ADR 0117 amendment of
+    /// 2026-12-24), for the report.
+    untraced: Vec<una_check::TimingSite>,
     /// `L_lim` (ADR 0117 IF4), which a grant with limits needs at most `internal`.
     limit_label: una_core::Label,
     /// The units of the state types of the `[drive]` module, which Core IR erases
@@ -389,6 +392,9 @@ fn analyze_phases(
             });
         }
     }
+    // The entry that `una run` and `una build` start is the one whose `main` the verifier
+    // proves the preconditions of, never one found apart.
+    let entry = types.program.entry.clone();
     let mut analysis = Analysis {
         mounts: manifest.mounts.clone(),
         diagnostics,
@@ -405,6 +411,7 @@ fn analyze_phases(
         of_lambdas: types.of_lambdas,
         file_state: types.file_state,
         timing: types.timing,
+        untraced: types.untraced,
         preview_sites: types.preview_sites,
         limit_label: types.limit_label,
         drive_units: types.drive_units,
@@ -449,6 +456,7 @@ fn environment_failure(probe: &str) -> Analysis {
         file_state: una_core::Label::public(),
         mounts: Vec::new(),
         timing: Vec::new(),
+        untraced: Vec::new(),
         preview_sites: Vec::new(),
         limit_label: una_core::Label::public(),
         drive_units: None,

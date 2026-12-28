@@ -1,0 +1,30 @@
+-- test: the twin of `tconc_type_parameter_branch` with the `within` written on the branch, in the function that has the construct: its outcome carries that function's own `T`, and with `public` arguments the results are `public`: accepted
+-- spec: spec/27 §11
+-- expect: ok
+module rules
+
+import std.time (millisecond)
+
+same[V: Eq](x: V, y: V) -> Bool = x == y
+
+idle(n: Int) -> Bool = n > 0
+
+both[T: Eq](x: T, y: T) -> Bool
+=
+  const m = first of
+    same(x, y: y) within 3000 * millisecond
+      if error use false
+    idle(3)
+  m
+
+beside[T: Eq](x: T, y: T) -> Bool
+=
+  together
+    const a = same(x, y: y) within 3000 * millisecond
+      if error use false
+    const b = idle(3)
+  a
+
+pub paired(key: Int) -> Bool = beside(key, y: 5)
+
+pub joined(key: Int) -> Bool = both(key, y: 5)

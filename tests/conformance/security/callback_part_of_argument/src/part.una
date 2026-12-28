@@ -1,0 +1,48 @@
+-- test: a lambda or a passed-on parameter that is only a part of an argument is not what the callee runs, so it is refused as anywhere else; the argument itself, in parentheses or in a branch, is accepted
+-- spec: spec/07 §7
+-- expect: error U3003 at src/part.una:27:40
+-- expect: error U3003 at src/part.una:33:39
+-- expect: error U3006 at src/part.una:39:28
+module part
+
+--- Prints `n` and gives it back.
+say(n: Int) -> Int
+  uses @console: Console[print]
+=
+  @console.print("{n}")
+  n
+
+--- The same function, given as a value.
+wraps(f: fn(Int) -> Int) -> fn(Int) -> Int = f
+
+--- Whether `f` gives a positive number.
+tests(f: fn(Int) -> Int) -> Bool = f(1) > 0
+
+--- Gives its number back.
+same(n: Int) -> Int = n
+
+pub part_of_a_call(xs: List[Int]) -> Unit
+  uses @console: Console[print]
+=
+  let r = map(xs, each: (fn(n: Int) -> say(n)).wraps())
+  unit
+
+pub part_of_a_condition(xs: List[Int]) -> Unit
+  uses @console: Console[print]
+=
+  let r = map(each: if (fn(n: Int) -> say(n)).tests() then same else same, xs: xs)
+  unit
+
+pub part_passed_on(each: fn(Int) -> Int, xs: List[Int]) -> Unit
+  uses of each
+=
+  let r = map(xs, each: if each.tests() then same else same)
+  unit
+
+pub the_argument(each: fn(Int) -> Int, xs: List[Int]) -> Unit
+  uses of each
+  uses @console: Console[print]
+=
+  let r = map(each: (fn(n) -> say(n)), xs: xs)
+  let s = map(each: if xs.len > 2 then (each) else same, xs: xs)
+  unit

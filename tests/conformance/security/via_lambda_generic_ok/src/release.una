@@ -1,0 +1,22 @@
+-- test: a lambda of a `via` body that calls a generic function is accepted where no deadline, race or reading of the clock runs beside the work of that function: only their labels count what the call gives (twin of via_lambda_generic_capture)
+-- spec: spec/07 §5
+-- expect: ok
+trusted module release
+
+matched[T: Eq](x: T, y: T) -> Bool
+=
+  const n = if x == y then 20000 else 1
+  n >= 0
+
+--- Releases what `decide` finds of the value.
+pub policy verdict
+  from secret Int
+  to List[Bool]
+  via decide
+  purpose "a test of the timing rules"
+  owner privacy
+
+decide(k: secret Int) -> List[Bool]
+=
+  const j: Int = k * 3 + 1
+  [1].map(each: fn(n) -> matched(j, y: 1))

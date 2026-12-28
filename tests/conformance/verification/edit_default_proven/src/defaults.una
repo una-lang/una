@@ -1,0 +1,145 @@
+-- test: the default of a call with an `edit` argument satisfies the refinement of the declared result, or a guard tells it apart
+-- spec: spec/12 §3
+-- expect: ok
+module defaults
+
+pub kind Pos = Int where it > 0
+
+pub kind Oops = | Bad
+
+raised(edit k: Int) -> Pos
+  fails Oops
+=
+  k = k + 1
+  if k > 100 then 1 else fail Bad
+
+found(edit k: Int) -> Option[Pos]
+=
+  k = k + 1
+  None
+
+pub on_error(k: Int) -> Int
+=
+  var n = k
+  const r = raised(edit n)
+    if error use 1
+  100 / r
+
+pub on_error_written(k: Int) -> Pos
+=
+  var n = k
+  const r: Pos = raised(edit n)
+    if error use 1
+  r
+
+pub sentinel(k: Int) -> Int
+=
+  var n = k
+  const r = raised(edit n)
+    if error use 0
+  if r > 0 then 100 / r else 0
+
+pub on_none(k: Int) -> Int
+=
+  var n = k
+  const r = found(edit n)
+    if none use 1
+  100 / r
+
+pub on_none_written(k: Int) -> Pos
+=
+  var n = k
+  const r: Pos = found(edit n)
+    if none use 1
+  r
+
+listed(edit k: Int) -> List[Pos]
+  fails Oops
+=
+  k = k + 1
+  if k > 100 then [1] else fail Bad
+
+pub empty(k: Int) -> List[Pos]
+=
+  var n = k
+  const xs = listed(edit n)
+    if error use []
+  xs
+
+pub plain(k: Int, ys: List[Int]) -> Int
+=
+  var n = k
+  const xs = listed(edit n)
+    if error use ys
+  xs.len
+
+pub longer(k: Int, ys: List[Pos]) -> List[Pos]
+=
+  var n = k
+  const xs = listed(edit n)
+    if error use ys
+  xs
+
+func(edit k: Int) -> fn(Int) -> Int
+  fails Oops
+=
+  k = k + 1
+  if k > 100 then doubled else fail Bad
+
+doubled(n: Int) -> Int = n * 2
+
+inverse(p: Pos) -> Int = 100 / p
+
+pub function_weaker(k: Int) -> Int
+=
+  var n = k
+  const f = func(edit n)
+    if error use inverse
+  f(1)
+
+positive(edit k: Int) -> fn(Int) -> Pos
+  fails Oops
+=
+  k = k + 1
+  if k > 100 then one else fail Bad
+
+one(n: Int) -> Pos = 1
+
+pub result_weaker(k: Int) -> Int
+=
+  var n = k
+  const f = positive(edit n)
+    if error use doubled
+  f(1)
+
+functions(edit k: Int) -> List[fn(Int) -> Int]
+  fails Oops
+=
+  k = k + 1
+  if k > 100 then [doubled] else fail Bad
+
+pub functions_weaker(k: Int, gs: List[fn(Pos) -> Int]) -> Int
+=
+  var n = k
+  const fs = functions(edit n)
+    if error use gs
+  fs.len
+
+maybe(edit k: Int) -> Option[List[Pos]]
+=
+  k = k + 1
+  None
+
+pub none_plain(k: Int, ys: List[Int]) -> Int
+=
+  var n = k
+  const xs = maybe(edit n)
+    if none use ys
+  xs.len
+
+pub none_longer(k: Int, ys: List[Pos]) -> List[Pos]
+=
+  var n = k
+  const xs = maybe(edit n)
+    if none use ys
+  xs

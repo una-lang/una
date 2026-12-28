@@ -1,0 +1,22 @@
+-- test: the recursion in the task calls the policy through a function value: the call is judged where it is written, in code that the recursion reaches
+-- spec: spec/27 §8
+-- expect: error U4002 at src/app.una:14:35
+module app
+
+import release (shown)
+import std.host (Console)
+
+down(n: Int, f: fn(Int) -> Int) -> Int = if n <= 0 then f(1) else down(n - 1, f: f)
+
+job() -> Unit
+  uses @console: Console[print]
+=
+  const t = down(995, f: fn(x) -> shown(x))
+  @console.print("after")
+
+pub main() -> Unit
+  uses @console: Console[print]
+=
+  tasks
+    start job()
+  @console.print("end")

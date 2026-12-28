@@ -1,0 +1,33 @@
+-- test: the `public` twin of `security/task_depth_argument_parameter`: a recursion that `public` data decide raises no depth floor in the argument of a call of a `uses of` parameter
+-- spec: spec/27 §8
+-- grant: console
+-- expect: run-output "0"
+module order
+
+deep(n: Int) -> Int
+=
+  if n <= 0
+    0
+  else
+    1 + deep(n - 1)
+
+size(n: internal Int) -> Int = 0
+
+say(k: Int) -> Int
+  uses @console: Console[print]
+=
+  @console.print("{k}")
+  k
+
+hand(f: fn(Int) -> Int, key: Int) -> Unit
+  uses of f
+=
+  const o = f(size(deep(key * 3)))
+  unit
+
+pub main() -> Unit
+  uses @console: Console[print]
+=
+  const key: Int = 90
+  tasks
+    start hand(say, key: key)

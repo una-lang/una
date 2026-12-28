@@ -1,0 +1,28 @@
+-- test: a policy whose `from` is a list of records, each with an `Exchange` in a field, is U4005 at `from`: the right counts at any depth (rule 10)
+-- spec: spec/07 §5
+-- expect: error U4005 at src/release.una:13:8
+trusted module release
+
+import std.host (Exchange)
+
+pub kind Held
+  name: Text
+  exchange: internal Exchange
+
+pub policy look
+  from List[Held]
+  to Int
+  via work
+  purpose "a test"
+  owner privacy
+
+key(n: Int) -> secret Int = n
+
+drop_it(e: List[Held]) -> Unit = unit
+
+work(e: List[Held]) -> Int
+=
+  if key(3) > 2
+    tasks
+      start drop_it(e)
+  0

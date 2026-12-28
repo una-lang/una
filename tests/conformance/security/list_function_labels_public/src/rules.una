@@ -1,0 +1,77 @@
+-- test: a generic function in a list literal of a generic function gives a `public` result for `public` arguments (spec/07 §7 rule 8)
+-- spec: spec/07 §7
+-- expect: ok
+module rules
+
+less[U: Ord](a: U, b: U) -> Bool = a < b
+
+made[U: Ord]() -> fn(U, U) -> Bool = less
+
+same[U](f: U) -> U = f
+
+named_in[T: Ord](x: T) -> List[fn(T, T) -> Bool] = [less]
+
+made_in[T: Ord](x: T) -> List[fn(T, T) -> Bool] = [made()]
+
+chosen_in[T: Ord](x: T, first: Bool) -> List[fn(T, T) -> Bool] = [if first then less else made()]
+
+nested_in[T: Ord](x: T) -> List[List[fn(T, T) -> Bool]] = [[less]]
+
+option_in[T: Ord](x: T) -> List[Option[fn(T, T) -> Bool]] = [Some(less)]
+
+local_in[T: Ord](x: T) -> List[fn(T, T) -> Bool]
+=
+  const f = same(less)
+  [f]
+
+pub named(key: Int, low: Int) -> Int
+=
+  var count = 0
+  for f in named_in(key)
+    const holds: Bool = f(key, low)
+    count = if holds then 1 else 0
+  count
+
+pub made_by_a_call(key: Int, low: Int) -> Int
+=
+  var count = 0
+  for f in made_in(key)
+    const holds: Bool = f(key, low)
+    count = if holds then 1 else 0
+  count
+
+pub chosen(key: Int, low: Int) -> Int
+=
+  var count = 0
+  for f in chosen_in(key, first: true)
+    const holds: Bool = f(key, low)
+    count = if holds then 1 else 0
+  count
+
+pub local(key: Int, low: Int) -> Int
+=
+  var count = 0
+  for f in local_in(key)
+    const holds: Bool = f(key, low)
+    count = if holds then 1 else 0
+  count
+
+pub nested(key: Int, low: Int) -> Int
+=
+  var count = 0
+  for group in nested_in(key)
+    for f in group
+      const holds: Bool = f(key, low)
+      count = if holds then 1 else 0
+  count
+
+pub option(key: Int, low: Int) -> Int
+=
+  var count = 0
+  for rule in option_in(key)
+    when rule
+      is None -> unit
+      is Some(f) ->
+        const holds: Bool = f(key, low)
+        count = if holds then 1 else 0
+  count

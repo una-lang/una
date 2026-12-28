@@ -1,0 +1,11 @@
+[package]
+name = "case"
+version = "0.1.0"
+edition = "0.3"
+
+[boundaries]
+"vendor.inner" = ["Console[print]", "Log[write]"]
+"vendor.outer" = ["Log[write]"]
+
+[trusted]
+modules = ["app.release"]

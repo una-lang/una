@@ -179,6 +179,17 @@ pub(crate) struct Records {
     /// The function's own error kind of each `e within d` whose `if error pass` passes the
     /// time-out as its `TimedOut`, by the span of `d` (ADR 0117 rule 5).
     pub(crate) within_passes: BTreeMap<Span, Ty>,
+    /// The type of the value of each `if none use e` and `if error use e`, the join of the two
+    /// (`spec/03 §7`, ADR 0103 rule 5), by the span of `e`.
+    pub(crate) defaults: BTreeMap<Span, Ty>,
+    /// The type of such a default on its own, by the span of `e`. What [`Records::types`] has
+    /// for a default that is itself a join is the type its branches were checked against, that
+    /// of the call's value, which the default need not have (`spec/03 §7`).
+    pub(crate) default_types: BTreeMap<Span, Ty>,
+    /// The type given to the statement whose value such a default is, by the span of `e`: the
+    /// default flows into its nested positions on its own (ADR 0103, amendment of 2026-12-20,
+    /// item 1).
+    pub(crate) given_defaults: BTreeMap<Span, Ty>,
     /// For each operation call, by its span, the types whose labels, joined, are the label its
     /// outcome is rendered at in a run's trace (S-45, #1552, `spec/11 §5`): the decision's
     /// label on `Unit`, the result and the failure type.
@@ -200,10 +211,18 @@ pub(crate) struct TaskFlow {
 #[derive(Clone, Debug)]
 pub(crate) struct RefinedFlow {
     pub(crate) span: Span,
+    /// For a `use` default, the span of its statement's expression, where the flows of its
+    /// function types are; those of its other nested positions are at `span`.
+    pub(crate) statement: Option<Span>,
     pub(crate) module: usize,
     pub(crate) function: Option<usize>,
     pub(crate) target: Ty,
     pub(crate) source: Ty,
+    /// For a call with an `edit` argument, the type of its value (`Checker::edit_results`),
+    /// whose refinements the source takes.
+    /// For a lambda, the type whose refinements its own takes once its call has settled the
+    /// type arguments, in place of the one that its record takes.
+    pub(crate) settled: Option<Ty>,
 }
 
 impl Records {
@@ -224,6 +243,15 @@ impl Records {
         }
         self.args.extend(other.args);
         self.spread.extend(other.spread);
+        for (span, ty) in other.defaults {
+            self.defaults.insert(span, resolve(&ty));
+        }
+        for (span, ty) in other.default_types {
+            self.default_types.insert(span, resolve(&ty));
+        }
+        for (span, ty) in other.given_defaults {
+            self.given_defaults.insert(span, resolve(&ty));
+        }
         for (span, ty) in other.withins {
             self.withins.insert(span, resolve(&ty));
         }
@@ -248,7 +276,8 @@ impl Records {
             .collect();
         for flow in other.refined_flows {
             let source = resolve(&flow.source);
-            let source = match refitted.get(&flow.span) {
+            let own = flow.settled.as_ref().map(&resolve);
+            let source = match own.as_ref().or_else(|| refitted.get(&flow.span)) {
                 Some(settled) => source.refit(settled),
                 None => source,
             };

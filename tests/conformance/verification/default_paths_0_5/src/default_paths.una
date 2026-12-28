@@ -1,0 +1,219 @@
+-- test: each branch of a `use` default of a call with an `edit` argument flows into the given type under the condition of its own branch: a function type that the condition makes fit is accepted, one under another condition is refuted, and so is each part of a value with a list and a function type (ADR 0103, amendment of 2026-12-20, item 1)
+-- spec: spec/12 §3
+-- expect: error U5001 at src/default_paths.una:71:30
+-- expect: error U5001 at src/default_paths.una:78:30
+-- expect: error U5001 at src/default_paths.una:85:30
+-- expect: error U5001 at src/default_paths.una:99:30
+-- expect: error U5001 at src/default_paths.una:113:29
+-- expect: error U5001 at src/default_paths.una:127:29
+-- expect: error U5001 at src/default_paths.una:143:36
+-- expect: error U5001 at src/default_paths.una:161:36
+-- expect: error U5001 at src/default_paths.una:180:34
+-- expect: error U5001 at src/default_paths.una:208:47
+-- expect: error U5001 at src/default_paths.una:218:28
+module default_paths
+
+--- Its body is not known here: only a condition or a kind gives it.
+predicate opaque strict(x: Int) -> Bool = x == 0
+
+pub kind Strict = Int where strict(it)
+
+pub kind Five = Int where it > 5
+
+pub kind Big = Int where it > 10
+
+--- `Five` where `strict(0)` holds, and any `Int` elsewhere.
+pub kind Low = Int where strict(0) implies it > 5
+
+--- A list and a function type in one value.
+pub kind Two[A, B]
+  first: A
+  second: B
+
+pub kind Boom = | Bang
+
+may_result(edit n: Int, c: Bool, v: fn(Int) -> Five) -> fn(Int) -> Five
+  fails Boom
+=
+  n = 1
+  if c then v else fail Bang
+
+may_param(edit n: Int, c: Bool, v: fn(Low) -> Int) -> fn(Low) -> Int
+  fails Boom
+=
+  n = 1
+  if c then v else fail Bang
+
+may_listed(edit n: Int, c: Bool, v: List[fn(Int) -> Five]) -> List[fn(Int) -> Five]
+  fails Boom
+=
+  n = 1
+  if c then v else fail Bang
+
+may_two(edit n: Int, c: Bool, v: Two[List[Five], fn(Int) -> Five]) -> Two[List[Five],
+  fn(Int) -> Five
+]
+  fails Boom
+=
+  n = 1
+  if c then v else fail Bang
+
+pub result_then_ok(c: Bool, s: Strict, v: fn(Int) -> Five, x: fn(Int) -> Low) -> Int
+=
+  var n = 0
+  const r: fn(Int) -> Five = may_result(edit n, c, v)
+    if error use if s == 0 then x else v
+  1
+
+pub result_condition_bad(c: Bool, s: Strict, v: fn(Int) -> Five, x: fn(Int) -> Low) -> Int
+=
+  var n = 0
+  const r: fn(Int) -> Five = may_result(edit n, c, v)
+    if error use if s == 1 then x else v
+  1
+
+pub result_negated_bad(c: Bool, s: Strict, v: fn(Int) -> Five, x: fn(Int) -> Low) -> Int
+=
+  var n = 0
+  const r: fn(Int) -> Five = may_result(edit n, c, v)
+    if error use if s != 0 then x else v
+  1
+
+pub result_other_branch_bad(c: Bool, s: Strict, v: fn(Int) -> Five, x: fn(Int) -> Low) -> Int
+=
+  var n = 0
+  const r: fn(Int) -> Five = may_result(edit n, c, v)
+    if error use if s == 0 then v else x
+  1
+
+pub result_nested_ok(c: Bool, d: Bool, s: Strict, v: fn(Int) -> Five, x: fn(Int) -> Low) -> Int
+=
+  var n = 0
+  const r: fn(Int) -> Five = may_result(edit n, c, v)
+    if error use if d then v else (if s == 0 then x else v)
+  1
+
+pub result_nested_bad(c: Bool, d: Bool, s: Strict, v: fn(Int) -> Five, x: fn(Int) -> Low) -> Int
+=
+  var n = 0
+  const r: fn(Int) -> Five = may_result(edit n, c, v)
+    if error use if d then v else (if s == 1 then x else v)
+  1
+
+pub param_then_ok(c: Bool, s: Strict, v: fn(Low) -> Int, x: fn(Five) -> Int) -> Int
+=
+  var n = 0
+  const r: fn(Low) -> Int = may_param(edit n, c, v)
+    if error use if s == 0 then x else v
+  1
+
+pub param_condition_bad(c: Bool, s: Strict, v: fn(Low) -> Int, x: fn(Five) -> Int) -> Int
+=
+  var n = 0
+  const r: fn(Low) -> Int = may_param(edit n, c, v)
+    if error use if s == 1 then x else v
+  1
+
+pub param_nested_ok(c: Bool, d: Bool, s: Strict, v: fn(Low) -> Int, x: fn(Five) -> Int) -> Int
+=
+  var n = 0
+  const r: fn(Low) -> Int = may_param(edit n, c, v)
+    if error use if d then v else (if s == 0 then x else v)
+  1
+
+pub param_nested_bad(c: Bool, d: Bool, s: Strict, v: fn(Low) -> Int, x: fn(Five) -> Int) -> Int
+=
+  var n = 0
+  const r: fn(Low) -> Int = may_param(edit n, c, v)
+    if error use if d then v else (if s == 1 then x else v)
+  1
+
+pub listed_then_ok(c: Bool, s: Strict, v: List[fn(Int) -> Five], x: List[fn(Int) -> Low]) -> Int
+=
+  var n = 0
+  const r: List[fn(Int) -> Five] = may_listed(edit n, c, v)
+    if error use if s == 0 then x else v
+  1
+
+pub listed_condition_bad(c: Bool, s: Strict, v: List[fn(Int) -> Five],
+  x: List[fn(Int) -> Low]
+) -> Int
+=
+  var n = 0
+  const r: List[fn(Int) -> Five] = may_listed(edit n, c, v)
+    if error use if s == 1 then x else v
+  1
+
+pub listed_nested_ok(c: Bool, d: Bool, s: Strict, v: List[fn(Int) -> Five],
+  x: List[fn(Int) -> Low]
+) -> Int
+=
+  var n = 0
+  const r: List[fn(Int) -> Five] = may_listed(edit n, c, v)
+    if error use if d then v else (if s == 0 then x else v)
+  1
+
+pub listed_nested_bad(c: Bool, d: Bool, s: Strict, v: List[fn(Int) -> Five],
+  x: List[fn(Int) -> Low]
+) -> Int
+=
+  var n = 0
+  const r: List[fn(Int) -> Five] = may_listed(edit n, c, v)
+    if error use if d then v else (if s == 1 then x else v)
+  1
+
+pub when_ok(c: Bool, w: Option[Strict], v: fn(Int) -> Five, x: fn(Int) -> Low) -> Int
+=
+  var n = 0
+  when w
+    is Some(s) ->
+      const r: fn(Int) -> Five = may_result(edit n, c, v)
+        if error use if s == 0 then x else v
+      1
+    is None -> 0
+
+pub when_bad(c: Bool, w: Option[Strict], v: fn(Int) -> Five, x: fn(Int) -> Low) -> Int
+=
+  var n = 0
+  when w
+    is Some(s) ->
+      const r: fn(Int) -> Five = may_result(edit n, c, v)
+        if error use if s == 1 then x else v
+      1
+    is None -> 0
+
+pub mixed_ok(c: Bool, d: Bool, v: Two[List[Five], fn(Int) -> Five],
+  x: Two[List[Big], fn(Int) -> Big]
+) -> Int
+=
+  var n = 0
+  const r: Two[List[Five], fn(Int) -> Five] = may_two(edit n, c, v)
+    if error use if d then x else v
+  1
+
+pub mixed_else_ok(c: Bool, d: Bool, v: Two[List[Five], fn(Int) -> Five],
+  x: Two[List[Big], fn(Int) -> Big]
+) -> Int
+=
+  var n = 0
+  const r: Two[List[Five], fn(Int) -> Five] = may_two(edit n, c, v)
+    if error use if d then v else x
+  1
+
+pub mixed_function_bad(c: Bool, d: Bool, v: Two[List[Five], fn(Int) -> Five],
+  x: Two[List[Big], fn(Int) -> Int]
+) -> Int
+=
+  var n = 0
+  const r: Two[List[Five], fn(Int) -> Five] = may_two(edit n, c, v)
+    if error use if d then x else v
+  1
+
+pub mixed_list_bad(c: Bool, d: Bool, v: Two[List[Five], fn(Int) -> Five],
+  x: Two[List[Int], fn(Int) -> Big]
+) -> Int
+=
+  var n = 0
+  const r: Two[List[Five], fn(Int) -> Five] = may_two(edit n, c, v)
+    if error use if d then x else v
+  1

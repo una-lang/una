@@ -1,0 +1,12 @@
+-- test: the twin of `via_time_request_declared_parameter` whose policy is `from Int`, the label that its calls give: accepted
+-- spec: spec/27 §11
+-- expect: ok
+module app
+
+import release (shown)
+
+pub both(n: Int) -> Int
+  uses @http: Http[get]
+=
+  const b = shown(n)
+  b

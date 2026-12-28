@@ -1,0 +1,21 @@
+-- test: nested calls into boundaries that reach no release are accepted, and so is a release bound before the call or written directly in its argument (ADR 0093 rule 8)
+-- spec: spec/07 §6
+-- expect: ok
+module app.main
+
+import app.release (reveal)
+import vendor.inner (inner_at, inner_id)
+import vendor.outer (outer_at, outer_id, outer_of)
+
+double(n: secret Int) -> Int = 2
+
+pub named(n: secret Int) -> Int = outer_at(n, f: fn(m) -> inner_at(m, f: double))
+
+pub constant(n: secret Int) -> Int = outer_at(n, f: fn(m) -> inner_id(2))
+
+pub in_the_argument(n: secret Int) -> Int = outer_id(reveal(n))
+
+pub released_before(n: secret Int) -> Int
+=
+  const m = reveal(n)
+  outer_of(m, f: fn(k) -> inner_id(k))

@@ -173,6 +173,31 @@ pub(crate) fn problem_diagnostic(package: &Package, problem: Problem) -> Diagnos
             ),
             root_location(package),
         ),
+        Problem::UnresolvedCallee { name, what } => Diagnostic::error(
+            Code::U8001,
+            format!(
+                "internal error: Core IR names the {what} `{name}`, which nothing declares, so no obligation was generated"
+            ),
+            root_location(package),
+        ),
+        Problem::UntypedField {
+            owner,
+            variant,
+            index,
+        } => Diagnostic::error(
+            Code::U8001,
+            format!(
+                "internal error: the type of field {index} of variant {variant} of `{owner}` was not found, so no obligation was generated"
+            ),
+            root_location(package),
+        ),
+        Problem::Unanswered { declaration } => Diagnostic::error(
+            Code::U8001,
+            format!(
+                "internal error: tier 1 did not compare each value in `{declaration}` with the type it enters, so no obligation was generated"
+            ),
+            root_location(package),
+        ),
     }
 }
 

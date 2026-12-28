@@ -9,19 +9,27 @@ use una_core::flow::Variance;
 use una_core::{
     Atom, Base, BinOp, BitSetOp, Bound, CapOp, Clause, Ctor, DataVariant, DecimalOp, Decl, Expr,
     FixedOp, FloatOp, Fun, HashMapOp, HashSetOp, IntType, LoopSource, MapOp, Name, OnStop, Path,
-    Prim, PriorityOp, Profile, Program, Refinement, Rhs, SeqOp, SetOp, ShapeFun, Source, Term,
-    Type, Use, print_term_with,
+    PreludeField, Prim, PriorityOp, Profile, Program, Refinement, Rhs, SeqOp, SetOp, ShapeFun,
+    Source, Term, Type, Use, print_term_with,
 };
 use una_diag::ObligationKind;
 use una_syntax::{Interner, KeywordSet, SourceDb, Span, TokenKind, lex_in};
 
+use crate::kept::{Flow, Kept, Obligations};
 use crate::run::Problem;
+use crate::scopes::Facts;
 use crate::smt::{
     ARRAY, Combine, Const, ConstRole, Definition, F, FLOAT32, FLOAT64, Fun as SmtFun, FunRole,
     HASHED, LIST, LU, MAP, MATRIX, Query, REPLY_RIGHT, Sort, TENSOR, TEXT, UNIT, kind_sort,
     path_selector,
 };
 use crate::written::shown as written_text;
+
+mod flows;
+mod forms;
+
+use flows::states_refinement;
+use forms::{Arguments, Edges, Enters, Made, Order, Part, RhsFlows};
 
 /// How the source text of an obligation's goal and hypotheses is normalized: by the edition of
 /// the package, whose canonical form decides the layout of that text (`spec/12 §8`, ADR 0125,
@@ -196,8 +204,14 @@ pub enum EffectAt {
     /// A call of a function value, whose type has no conditions.
     Value,
     /// A `contract_lock` obligation: the header of the named function against its lock in
-    /// `una.toml` (ADR 0092 rule 8, as amended).
-    Lock(String),
+    /// `una.toml` (ADR 0092 rule 8, as amended), and whether the header lists the operation
+    /// once.
+    Lock {
+        /// The function.
+        function: String,
+        /// Whether its header lists the operation once in the binding.
+        once: bool,
+    },
 }
 
 /// The kind of declaration that encloses an obligation.
@@ -210,6 +224,8 @@ pub enum Within {
     },
     /// An example.
     Example,
+    /// No declaration: the host's call of `main`, which has no caller in the program.
+    HostCall,
     /// An operation of a handler, or the body of an opaque predicate.
     Other,
 }
@@ -261,6 +277,8 @@ pub(crate) enum Show {
 ///
 /// [`Problem::UnresolvedKind`] when Core IR names a kind that no declaration has: a lookup
 /// that finds nothing would drop a fact or skip a check, so generation fails closed (#407).
+/// [`Problem::UnresolvedCallee`] when a call or a handler names a function, an operation or a
+/// policy that no declaration has.
 pub fn obligations(
     program: &Program,
     sources: &SourceDb,
@@ -343,32 +361,72 @@ pub fn obligations(
             let mut leaves = Vec::new();
             walker.walk(&example.body, &Ctx::default(), &mut leaves);
             // `spec/08 §2` rule 4: `expect` lines are verified too, with `result` the value of
-            // one of the `do` line's paths.
-            for expectation in &example.expectations {
-                if let una_core::Expectation::Holds { result, check, .. } = expectation {
-                    let mut ctx = Ctx::default();
-                    let join_binders = walker.join_binders.clone();
-                    if let Some(ty) = leaves.iter().find_map(|l| l.value.as_ref().map(|v| &v.ty)) {
-                        std::rc::Rc::make_mut(&mut ctx.types).insert(result.clone(), ty.clone());
-                        let x = own(&ctx, result);
-                        let paths: Vec<F> =
-                            leaves.iter().map(|leaf| walker.path(leaf, 0, &x)).collect();
-                        // A binder of some of the paths is tied to them (#3088), for this
-                        // expectation only: the next one joins the paths under its own
-                        // `result`.
-                        walker.tie_join(&ctx, &paths);
-                        ctx.define(F::or(paths));
-                    }
-                    let mut discarded = Vec::new();
-                    walker.walk(check, &ctx, &mut discarded);
-                    walker.join_binders = join_binders;
+            // one of the `do` line's paths. It has the type of the `do` line, whatever path
+            // gives it, so each path is proved to have that type, as a function's returns are
+            // proved to have its declared result's (ADR 0103 rule 3).
+            let checks: Vec<_> = example
+                .expectations
+                .iter()
+                .filter_map(|expectation| match expectation {
+                    una_core::Expectation::Holds { result, check, .. } => Some((result, check)),
+                    una_core::Expectation::Fails { .. }
+                    | una_core::Expectation::Performed { .. } => None,
+                })
+                .collect();
+            if !checks.is_empty() {
+                walker.returned_functions(&Ctx::default(), &leaves, &example.result, None, false);
+            }
+            for (result, check) in checks {
+                let mut ctx = Ctx::default();
+                let join_binders = walker.join_binders.clone();
+                std::rc::Rc::make_mut(&mut ctx.types)
+                    .insert(result.clone(), example.result.clone());
+                // With no path, the `do` line never returns: `result` is any value.
+                if !leaves.is_empty() {
+                    let x = own(&ctx, result);
+                    let paths: Vec<F> =
+                        leaves.iter().map(|leaf| walker.path(leaf, 0, &x)).collect();
+                    // A binder of some of the paths is tied to them (#3088), for this
+                    // expectation only: the next one joins the paths under its own `result`.
+                    walker.tie_join(&ctx, &paths);
+                    ctx.define(F::or(paths));
                 }
+                let mut discarded = Vec::new();
+                walker.walk(check, &ctx, &mut discarded);
+                walker.join_binders = join_binders;
             }
             all.extend(walker.obligations);
         }
     }
+    // `spec/12 §3`: the host calls `main` before any code of the program runs, so nothing but
+    // the call itself could prove its preconditions, which its body assumes. Each is proven at
+    // its clause, with no hypothesis.
+    if let Some((module, main)) = program.host_main() {
+        let mut walker = Walker::new(&index, sources, &module.path, layout);
+        walker.constant_values = constant_values.clone();
+        walker.host_call(main);
+        all.extend(walker.obligations);
+    }
     if let Some((module, name)) = index.unresolved().into_iter().next() {
         return Err(Problem::UnresolvedKind { module, name });
+    }
+    if let Some((owner, variant, index)) = index.untyped.take().into_iter().next() {
+        return Err(Problem::UntypedField {
+            owner,
+            variant,
+            index,
+        });
+    }
+    if let Some((name, what)) = index.uncalled.borrow().iter().next() {
+        return Err(Problem::UnresolvedCallee {
+            name: name.clone(),
+            what,
+        });
+    }
+    if let Some(declaration) = index.unanswered.borrow().iter().next() {
+        return Err(Problem::Unanswered {
+            declaration: declaration.clone(),
+        });
     }
     all.sort_by_key(|o| (o.source.file, o.source.start, o.kind));
     Ok(all)
@@ -486,6 +544,15 @@ pub(crate) struct Index<'p> {
     vias: BTreeMap<(&'p str, &'p str), Vec<&'p Type>>,
     /// The kinds looked up that resolve to nothing (#407): [`obligations`] stops on them.
     unresolved: RefCell<BTreeSet<(String, String)>>,
+    /// The fields that Core IR gives a value, reads or binds and whose type was not found: the
+    /// type of the owner, the variant and the field's index. [`obligations`] stops on them.
+    untyped: RefCell<BTreeSet<(String, usize, usize)>>,
+    /// The declarations where a form and the answers for its values disagree, a defect of the
+    /// verifier ([`Walker::unanswered`]).
+    unanswered: RefCell<BTreeSet<String>>,
+    /// The functions, operations and policies that a call or a handler names and no declaration
+    /// has, with what each is: nothing says what it proves. [`obligations`] stops on them.
+    uncalled: RefCell<BTreeSet<(String, &'static str)>>,
     /// The edits of callees' conditions, by site, caller's binding and operation (ADR 0092,
     /// amendment of 2026-10-14).
     condition_edits: BTreeMap<(Span, &'p str, &'p str), &'p una_core::ConditionEdit>,
@@ -498,6 +565,9 @@ pub(crate) struct Index<'p> {
     /// The joins whose function-type flows sit at each completing branch (ADR 0103, amendment
     /// of 2026-12-20, item 1), by span: [`Program::branch_joins`].
     branch_joins: &'p BTreeSet<Span>,
+    /// The modules, by path, whose joins flow as a whole too, those of editions `0.1` and `0.2`
+    /// ([`una_core::Module::whole_joins`]).
+    whole_joins: BTreeSet<&'p str>,
     /// Whether a map's update keeps its other keys, in edition `0.4` (ADR 0069, amendment of
     /// 2026-10-19; ADR 0119 V3).
     map_frames: bool,
@@ -624,18 +694,6 @@ fn is_collection(module: &str, name: &str) -> bool {
     module == una_core::COLLECTIONS_MODULE && una_core::Coll::from_name(name).is_some()
 }
 
-/// The variants of the prelude's kinds, which the program does not declare: names and field
-/// counts (`spec/14 §1, §3`).
-fn prelude_variants(kind: &str) -> Option<&'static [(&'static str, &'static [&'static str])]> {
-    match kind {
-        "Option" => Some(&[("Some", &["value"]), ("None", &[])]),
-        "Result" => Some(&[("Ok", &["value"]), ("Err", &["failure"])]),
-        "FileError" => Some(&[("NotFound", &[]), ("Denied", &[]), ("Io", &[])]),
-        "KeyError" => Some(&[("UnknownKey", &[])]),
-        _ => None,
-    }
-}
-
 impl<'p> Index<'p> {
     /// The profile the obligations of module `module` are generated under: its package's,
     /// a dependency's own or the root's (ADR 0122 rule 50). O(log modules).
@@ -660,6 +718,9 @@ impl<'p> Index<'p> {
             policies: BTreeMap::new(),
             vias: BTreeMap::new(),
             unresolved: RefCell::new(BTreeSet::new()),
+            untyped: RefCell::new(BTreeSet::new()),
+            unanswered: RefCell::new(BTreeSet::new()),
+            uncalled: RefCell::new(BTreeSet::new()),
             map_frames: program.map_frames,
             condition_edits: program
                 .condition_edits
@@ -676,6 +737,12 @@ impl<'p> Index<'p> {
                 })
                 .collect(),
             branch_joins: &program.branch_joins,
+            whole_joins: program
+                .modules
+                .iter()
+                .filter(|module| module.whole_joins)
+                .map(|module| module.path.as_str())
+                .collect(),
         };
         for signature in &program.library {
             index
@@ -811,14 +878,20 @@ impl<'p> Index<'p> {
         }
         let collection = is_collection(module, name);
         let prelude = is_prelude(module) || collection;
-        // The kinds Core does not declare: `prelude_variants` has the variants of some, and
-        // the verifier does not look into the others' values, nor into a collection's.
+        // The kinds Core does not declare: `una_core::prelude_variants` has the variants of
+        // those that hold data, and the verifier does not look into the others' values, nor
+        // into a collection's.
         if !(collection || (prelude && una_core::PRELUDE_ENGINE_KINDS.contains(&name))) {
             self.unresolved
                 .borrow_mut()
                 .insert((module.to_owned(), name.to_owned()));
         }
         prelude
+    }
+
+    /// Records that a call or a handler names `name`, a `what` that no declaration has.
+    fn uncalled(&self, name: String, what: &'static str) {
+        self.uncalled.borrow_mut().insert((name, what));
     }
 
     /// The kinds looked up that resolve to nothing, in order.
@@ -829,7 +902,7 @@ impl<'p> Index<'p> {
     /// The number of variants of the kind at (`module`, `name`), and their names.
     fn variant_names(&self, module: &str, name: &str) -> Vec<String> {
         if self.prelude_kind(module, name)
-            && let Some(variants) = prelude_variants(name)
+            && let Some(variants) = una_core::prelude_variants(name)
         {
             return variants.iter().map(|(v, _)| (*v).to_owned()).collect();
         }
@@ -839,11 +912,25 @@ impl<'p> Index<'p> {
             .unwrap_or_default()
     }
 
+    /// Whether the kind at (`module`, `name`) is a record: declared as one, or a kind of the
+    /// prelude whose one variant has its name, as `Entry`.
+    fn is_record(&self, module: &str, name: &str) -> bool {
+        if self.prelude_kind(module, name) {
+            return matches!(
+                una_core::prelude_variants(name),
+                Some([(variant, _)]) if *variant == name
+            );
+        }
+        self.kinds
+            .get(&(module, name))
+            .is_some_and(|kind| kind.record)
+    }
+
     /// Whether the kind is a sum whose variants have no fields, so that equality and order
     /// are those of its tags (`spec/03 §1`).
     fn payload_free(&self, module: &str, name: &str) -> bool {
         if self.prelude_kind(module, name) {
-            return prelude_variants(name)
+            return una_core::prelude_variants(name)
                 .is_some_and(|variants| variants.iter().all(|(_, fields)| fields.is_empty()));
         }
         self.kinds
@@ -851,8 +938,26 @@ impl<'p> Index<'p> {
             .is_some_and(|kind| !kind.record && kind.variants.iter().all(|v| v.fields.is_empty()))
     }
 
+    /// The number of fields of `variant` of the kind of `ty`; `None` when it is not found.
+    fn field_count(&self, ty: &Type, variant: usize) -> Option<usize> {
+        let Type::Base {
+            base: Base::Named { module, name, .. },
+            ..
+        } = ty
+        else {
+            return None;
+        };
+        if self.prelude_kind(module, name) {
+            let (_, fields) = una_core::prelude_variants(name)?.get(variant)?;
+            return Some(fields.len());
+        }
+        let kind = self.kinds.get(&(module.as_str(), name.as_str()))?;
+        Some(kind.variants.get(variant)?.fields.len())
+    }
+
     /// The declared type of field `index` of `variant` of the kind of `ty`, with the kind's
-    /// type parameters replaced by its arguments.
+    /// type parameters replaced by its arguments. `None` past the last field, and where the
+    /// type is not found: a caller that must have the type uses [`Index::held_type`].
     fn field_type(&self, ty: &Type, variant: usize, index: usize) -> Option<Type> {
         let Type::Base {
             base: Base::Named { module, name, args },
@@ -862,17 +967,39 @@ impl<'p> Index<'p> {
             return None;
         };
         if self.prelude_kind(module, name) {
-            // `Some(value: T)`, `Ok(value: T)`, `Err(failure: E)`.
-            return match (name.as_str(), variant) {
-                ("Option" | "Result", 0) | ("Result", 1) if index == 0 => {
-                    args.get(variant).cloned()
-                }
-                _ => None,
+            let (_, fields) = una_core::prelude_variants(name)?.get(variant)?;
+            return match fields.get(index)? {
+                (_, PreludeField::Arg(position)) => args.get(*position).cloned(),
+                (_, PreludeField::Int) => Some(base_type(Base::Int)),
             };
         }
         let kind = self.kinds.get(&(module.as_str(), name.as_str()))?;
         let (_, field) = kind.variants.get(variant)?.fields.get(index)?;
         Some(substitute(field, kind.params, args))
+    }
+
+    /// [`Index::field_type`] of a field that Core IR gives a value, reads or binds. Such a field
+    /// exists, and without its type its obligations and facts would be left out: one that is not
+    /// found is recorded, so that [`obligations`] stops.
+    fn held_type(&self, ty: &Type, variant: usize, index: usize) -> Option<Type> {
+        let found = self.field_type(ty, variant, index);
+        if found.is_none() {
+            self.untyped(show_type(ty), variant, index);
+        }
+        found
+    }
+
+    /// Whether the encoding looks into the values of the kind at (`module`, `name`): it does
+    /// not for `Entry` and `ParseError` of the prelude. A value of one has no tag and no field
+    /// terms, so no fact speaks of them and a goal that reads one is unknown. The types of their
+    /// fields are known all the same, and so are the obligations of the values they are given.
+    fn looks_into(&self, module: &str, name: &str) -> bool {
+        !(self.prelude_kind(module, name) && matches!(name, "Entry" | "ParseError"))
+    }
+
+    /// Records a field whose type was not found.
+    fn untyped(&self, owner: String, variant: usize, index: usize) {
+        self.untyped.borrow_mut().insert((owner, variant, index));
     }
 }
 
@@ -881,15 +1008,7 @@ impl<'p> Index<'p> {
 fn unrefined(ty: &Type) -> Type {
     match ty {
         Type::Base { base, label, .. } => Type::Base {
-            base: match base {
-                Base::Named { module, name, args } => Base::Named {
-                    module: module.clone(),
-                    name: name.clone(),
-                    args: args.iter().map(unrefined).collect(),
-                },
-                Base::Tuple(types) => Base::Tuple(types.iter().map(unrefined).collect()),
-                other => other.clone(),
-            },
+            base: base.map_types(&mut unrefined),
             refinements: Vec::new(),
             label: label.clone(),
         },
@@ -909,27 +1028,16 @@ fn unrefined(ty: &Type) -> Type {
     }
 }
 
-/// Whether a refinement is at some position of `ty`, its top included (ADR 0103).
-fn has_refinements(ty: &Type) -> bool {
+/// `ty` without the refinements at its top; those nested in it stay.
+fn without_top(ty: Type) -> Type {
     match ty {
-        Type::Base {
-            base: Base::Named { args, .. },
-            refinements,
-            ..
-        } => !refinements.is_empty() || args.iter().any(has_refinements),
-        Type::Base { refinements, .. } => !refinements.is_empty(),
-        Type::Fn { params, result, .. } => {
-            params.iter().any(has_refinements) || has_refinements(result)
-        }
+        Type::Base { base, label, .. } => Type::Base {
+            base,
+            refinements: Vec::new(),
+            label,
+        },
+        Type::Fn { .. } => ty,
     }
-}
-
-/// Whether a value stored at `ty` is a flow site with obligations: `ty` has a refinement, at
-/// its top or nested, or holds a function type, whose flow compares parameters and results
-/// (ADR 0037 rule 2, ADR 0103 rule 3). A function type with no refinement of its own can
-/// still receive a value whose parameter is refined, which is the contravariant obligation.
-fn stored_at(ty: &Type) -> bool {
-    has_refinements(ty) || contains_fn(ty)
 }
 
 /// `ty` with the type parameters `params` replaced by `args`.
@@ -957,20 +1065,11 @@ fn substitute(ty: &Type, params: &[String], args: &[Type]) -> Type {
             None => ty.clone(),
         },
         Type::Base {
-            base:
-                Base::Named {
-                    module,
-                    name,
-                    args: own,
-                },
+            base,
             refinements,
             label,
         } => Type::Base {
-            base: Base::Named {
-                module: module.clone(),
-                name: name.clone(),
-                args: own.iter().map(|a| substitute(a, params, args)).collect(),
-            },
+            base: base.map_types(&mut |inner| substitute(inner, params, args)),
             refinements: refinements.clone(),
             label: label.clone(),
         },
@@ -987,7 +1086,6 @@ fn substitute(ty: &Type, params: &[String], args: &[Type]) -> Type {
             fails: fails.clone(),
             label: label.clone(),
         },
-        other => other.clone(),
     }
 }
 
@@ -1491,6 +1589,16 @@ impl Ctx {
     }
 }
 
+/// The ground facts of a query ([`Walker::ground_facts`]).
+struct GroundFacts {
+    /// The facts asserted beside the assertions of the query.
+    everywhere: Vec<F>,
+    /// The facts asserted inside a path of an assertion.
+    inside: BTreeSet<F>,
+    /// The refinements of record fields that a diagnostic lists among the hypotheses.
+    listed: Vec<F>,
+}
+
 /// A normal return path: its context, the value it returns and where it is written.
 #[derive(Clone, Debug)]
 struct Leaf {
@@ -1538,6 +1646,8 @@ struct Walker<'p, 'i> {
     /// position inside a constant's value is the check's, generated there once.
     constant_values: std::rc::Rc<[Span]>,
     in_constant: bool,
+    /// How many obligations [`Walker::push`] was asked for and did not add.
+    left_out: usize,
     /// Whether the code walked is the predicate of a `checked`, which runs and computes
     /// exactly (`spec/18 §2` rule 4): its operations carry the obligations of code but no
     /// `overflow` obligation, as no result of it is tested against a type's range.
@@ -1557,10 +1667,20 @@ struct Walker<'p, 'i> {
     temps: BTreeMap<String, String>,
     /// The term each temporary is defined as, where it is one: how it shows.
     defs: BTreeMap<String, F>,
+    /// The type of the value of each path of a temporary that is one of several, as a call with
+    /// `edit` arguments and its `use` default: of the component at the index, for a tuple. Each
+    /// flows into the temporary's target on its own (ADR 0103, amendment of 2026-12-20, item 1).
+    paths: BTreeMap<(String, Option<usize>), Vec<Kept>>,
     /// The declaration being walked, for the repairs of its obligations.
     within: Within,
     /// The parameters of the function being walked.
     parameters: BTreeSet<String>,
+    /// The tuples that the function being walked returns, `(params..., result)`: the
+    /// refinements of their last component are the declared result's, proved over every return
+    /// path ([`Walker::function`]), so the tuples themselves give none for it.
+    returned: BTreeSet<&'p str>,
+    /// The types of the state of each loop being walked, the innermost last.
+    states: Vec<Vec<Type>>,
     /// How each temporary bound to a lambda names it in the obligations of its flows
     /// (ADR 0037 rules 3 and 4).
     lambdas: BTreeMap<Name, Who>,
@@ -1571,12 +1691,9 @@ struct Walker<'p, 'i> {
     /// hold by the parameters' own, and give no obligation. It holds the source names of
     /// the lambda's parameters, which the goal text of the call's `requires` prints (R-032).
     eta: Option<Vec<String>>,
-    /// The element type of the list that the `together for` being walked makes, from the
-    /// binder of its `let`: each task's value flows into it (ADR 0103 rule 3).
-    together_element: Option<Type>,
-    /// The type of the value of the `first of` being walked, when it is bound by a `let`:
-    /// each branch's value flows into it (`spec/27 §6`, as ADR 0103 rule 3 for `together for`).
-    first_of_type: Option<Type>,
+    /// The type of the binder of a `let` whose bound expression is walked next, which the values
+    /// of a `together for` or a `first of` flow into (ADR 0103 rule 3, `spec/27 §6`).
+    expected: Option<Type>,
     /// The name of the named function whose eta-expansion is walked (issue #76).
     eta_name: Option<String>,
     /// The binder that an assignment's refinement obligation is about, which a counterexample
@@ -1609,8 +1726,8 @@ struct Walker<'p, 'i> {
     /// numbers in `join_paths` of the paths that bind it (#3088).
     join_binders: BTreeMap<String, Vec<Vec<usize>>>,
     /// The conditions on the operations of the bindings of the declaration walked, by binding
-    /// and operation (ADR 0092).
-    conditions: BTreeMap<(Name, String), &'p Clause>,
+    /// and operation (ADR 0092): every one that is written, since each holds.
+    conditions: BTreeMap<(Name, String), Vec<&'p Clause>>,
     /// The `uses of` parameters of the function walked (ADR 0062).
     uses_of: BTreeSet<Name>,
     /// The binders bound to a lambda, which is charged where it is defined (ADR 0092 rule 3).
@@ -1635,6 +1752,12 @@ struct Who {
     params: Vec<String>,
 }
 
+impl Obligations for Walker<'_, '_> {
+    fn counts(&self) -> (usize, usize) {
+        (self.obligations.len(), self.left_out)
+    }
+}
+
 impl<'p, 'i> Walker<'p, 'i> {
     fn new(
         index: &'i Index<'p>,
@@ -1646,6 +1769,7 @@ impl<'p, 'i> Walker<'p, 'i> {
             index,
             constant_values: std::rc::Rc::from(Vec::new()),
             in_constant: false,
+            left_out: 0,
             exact: false,
             sources,
             module,
@@ -1656,13 +1780,15 @@ impl<'p, 'i> Walker<'p, 'i> {
             definitions: float_order_definitions(),
             temps: BTreeMap::new(),
             defs: BTreeMap::new(),
+            paths: BTreeMap::new(),
             within: Within::Other,
             parameters: BTreeSet::new(),
+            returned: BTreeSet::new(),
+            states: Vec::new(),
             lambdas: BTreeMap::new(),
             fresh: 0,
             eta: None,
-            together_element: None,
-            first_of_type: None,
+            expected: None,
             eta_name: None,
             assigned: None,
             frames: BTreeMap::new(),
@@ -1734,6 +1860,7 @@ impl<'p, 'i> Walker<'p, 'i> {
         self.let_defs.clear();
         self.within = Within::Function { public: fun.public };
         self.parameters = fun.params.iter().map(|(name, _)| name.clone()).collect();
+        self.returned = returned_tuples(fun);
         let mut ctx = Ctx::default();
         for (name, ty) in &fun.params {
             self.bind(&mut ctx, name, ty);
@@ -1760,6 +1887,7 @@ impl<'p, 'i> Walker<'p, 'i> {
         let mut leaves = Vec::new();
         self.forget_loops();
         self.walk(&fun.body, &ctx, &mut leaves);
+        self.returned.clear();
         // ADR 0037 rule 2: a function value returned into a declared function type.
         self.returned_functions(&ctx, &leaves, &fun.result, None, false);
         let result = Tv {
@@ -1808,6 +1936,35 @@ impl<'p, 'i> Walker<'p, 'i> {
                 clause.text.clone(),
                 source,
                 clause.span.map(|span| (span, "ensures clause")),
+            );
+        }
+    }
+
+    /// The `precondition` obligations of the host's call of `main` (`spec/12 §3`): one for each
+    /// `requires` clause, under an empty path context. `main` has no parameter, so each goal is
+    /// closed.
+    fn host_call(&mut self, main: &'p Fun) {
+        self.declaration = format!("{}.{}", self.module, main.name);
+        self.within = Within::HostCall;
+        self.lambdas.clear();
+        let ctx = Ctx::default();
+        for clause in &main.requires {
+            let goal = {
+                let vars = |_: &str| -> Option<Tv> { None };
+                let env = Env {
+                    vars: &vars,
+                    it: None,
+                    result: None,
+                };
+                self.term(&clause.term, &env)
+            };
+            self.site(
+                ObligationKind::Precondition,
+                &ctx,
+                goal.map(|g| g.f),
+                clause.text.clone(),
+                clause.span.unwrap_or(main.span),
+                None,
             );
         }
     }
@@ -1887,6 +2044,10 @@ impl<'p, 'i> Walker<'p, 'i> {
         self.forget_loops();
         self.walk(&op.body, &ctx, &mut leaves);
         let Some(signature) = signature else {
+            self.index.uncalled(
+                format!("{}.{}", capability.qualified(), op.name),
+                "operation",
+            );
             return;
         };
         // ADR 0037 rule 2: a function value returned by a handler operation flows into the
@@ -1989,6 +2150,51 @@ impl<'p, 'i> Walker<'p, 'i> {
         self.assume_projections(ctx, value, &[], 8);
     }
 
+    /// The refinements of the value `result` of a call, at the callee's result type. With
+    /// `edit` parameters that is `(params..., result)` (`spec/17 §4`): the callee proves the
+    /// refinements of its declared result, and those of its parameters at their rebinds, so
+    /// each component carries its own here, before a `use` default can take its place.
+    fn assume_result(&mut self, ctx: &mut Ctx, result: &Tv) {
+        self.assume_refinements(ctx, result);
+        if let Type::Base {
+            base: Base::Tuple(components),
+            ..
+        } = &result.ty
+        {
+            for index in 0..components.len() {
+                if let Some(component) = projection(result, index) {
+                    self.assume_refinements(ctx, &component);
+                }
+            }
+        }
+    }
+
+    /// One `refinement` obligation per refinement of `goals`, of the value `x` that a binder or
+    /// a component takes at `span` (`spec/12 §3`). Linear in `goals`.
+    fn binder_refinements(&mut self, goals: &[Refinement], x: &Tv, span: Span, ctx: &Ctx) {
+        let value_text = self.text(span);
+        for refinement in goals {
+            let env = Env {
+                vars: &|_| None,
+                it: Some(x.clone()),
+                result: None,
+            };
+            let goal = self.term(&refinement.clause.term, &env);
+            let text = instantiate(&refinement.clause, &value_text);
+            self.site(
+                ObligationKind::Refinement,
+                ctx,
+                goal.map(|g| g.f),
+                text,
+                span,
+                refinement
+                    .clause
+                    .span
+                    .map(|span| (span, clause_role(refinement))),
+            );
+        }
+    }
+
     /// The facts on access of ADR 0103 rule 6 for the fields of `value` whose instantiated
     /// type is refined: each refinement of a field, applied to the field's term, under `guard`
     /// and, for a sum, the tag of the field's variant. Bounded by `depth`, so a recursive kind
@@ -2001,7 +2207,7 @@ impl<'p, 'i> Walker<'p, 'i> {
         else {
             return;
         };
-        if depth == 0 || !args.iter().any(has_refinements) {
+        if depth == 0 || !args.iter().any(states_refinement) {
             return;
         }
         let variants = self.index.variant_names(module, name).len().max(1);
@@ -2018,7 +2224,7 @@ impl<'p, 'i> Walker<'p, 'i> {
                 // A field of a generic kind is encoded at its parameter's sort, which a
                 // refinement of the argument does not speak of: no fact about it or below it
                 // (sound, incomplete).
-                if !has_refinements(&field.ty) || field.f.sort() != sort(&field.ty) {
+                if !states_refinement(&field.ty) || field.f.sort() != sort(&field.ty) {
                     continue;
                 }
                 for refinement in refinements(&field.ty) {
@@ -2045,825 +2251,869 @@ impl<'p, 'i> Walker<'p, 'i> {
 
     fn walk(&mut self, expr: &'p Expr, start: &Ctx, leaves: &mut Vec<Leaf>) {
         let mut ctx = start.clone();
-        let mut expr = expr;
-        loop {
-            match expr {
-                Expr::Atom { atom, span } => {
-                    leaves.push(Leaf {
-                        hyps: ctx.hyps.clone(),
-                        divisions: ctx.divisions.clone(),
-                        value: Some(self.atom(atom, &ctx)),
-                        span: *span,
-                        returns: Vec::new(),
-                        cover: Cover::Value,
-                    });
-                    return;
+        let mut next = Some(expr);
+        while let Some(expr) = next {
+            let expected = self.expected.take();
+            let mut edges = self.edges(expr, expected.as_ref());
+            next = self.step(expr, &mut ctx, &mut edges, leaves);
+            self.settle(&edges);
+        }
+    }
+
+    /// Walks `expr` up to the expression that goes on from it, which it gives: the body of a
+    /// `let`, the last branch. `edges` answers for the values that `expr` gives a type, and
+    /// each answer is taken once.
+    fn step(
+        &mut self,
+        expr: &'p Expr,
+        ctx: &mut Ctx,
+        edges: &mut Edges,
+        leaves: &mut Vec<Leaf>,
+    ) -> Option<&'p Expr> {
+        match expr {
+            Expr::Atom { atom, span } => {
+                leaves.push(Leaf {
+                    hyps: ctx.hyps.clone(),
+                    divisions: ctx.divisions.clone(),
+                    value: Some(self.atom(atom, ctx)),
+                    span: *span,
+                    returns: Vec::new(),
+                    cover: Cover::Value,
+                });
+                None
+            }
+            // A `for` loop (`spec/17 §4`, `§5` rule 3; ADR 0056, amendment of
+            // 2026-10-02). The body is checked once, for any iteration: the state is fresh
+            // at its declared types, whose refinements are the invariant, and the context
+            // of the loop is kept, since the bindings it does not update keep their values.
+            // The loop's value says nothing but the types of its components, so no fact
+            // about the state survives it.
+            Expr::Loop {
+                source,
+                var,
+                state,
+                init,
+                body,
+                on_stop,
+                span,
+            } => {
+                // `on stop` runs with the state fresh at its declared types (ADR 0116 V3):
+                // its leaves give no fact, as the loop's value gives none.
+                if let Some(on_stop) = on_stop {
+                    let mut stop_ctx = ctx.clone();
+                    for (index, (name, ty)) in on_stop.state.iter().enumerate() {
+                        let held = state.get(index).map(|(_, held)| held.clone());
+                        let enters = edges.take(Part::Stopped(index));
+                        self.bind_from(&mut stop_ctx, held, name, ty, enters, *span);
+                    }
+                    let mut stop_leaves = Vec::new();
+                    self.walk(&on_stop.body, &stop_ctx, &mut stop_leaves);
+                    let enters = edges.take(Part::OnStop);
+                    self.returned_state(&stop_ctx, &stop_leaves, &enters, *span);
                 }
-                // A `for` loop (`spec/17 §4`, `§5` rule 3; ADR 0056, amendment of
-                // 2026-10-02). The body is checked once, for any iteration: the state is fresh
-                // at its declared types, whose refinements are the invariant, and the context
-                // of the loop is kept, since the bindings it does not update keep their values.
-                // The loop's value says nothing but the types of its components, so no fact
-                // about the state survives it.
-                Expr::Loop {
-                    source,
-                    var,
-                    state,
-                    init,
-                    body,
-                    on_stop,
-                    span,
-                } => {
-                    // `on stop` runs with the state fresh at its declared types (ADR 0116 V3):
-                    // its leaves give no fact, as the loop's value gives none.
-                    if let Some(on_stop) = on_stop {
-                        let mut stop_ctx = ctx.clone();
-                        for (name, ty) in &on_stop.state {
-                            self.bind(&mut stop_ctx, name, ty);
-                        }
-                        let mut stop_leaves = Vec::new();
-                        self.walk(&on_stop.body, &stop_ctx, &mut stop_leaves);
-                    }
-                    // `for ever within d` (`spec/26 §7`, ADR 0116 rule 11): `d >= 1`, a
-                    // `refinement` obligation at `d`, in the context before the loop.
-                    if let LoopSource::Ever {
-                        within: Some((deadline, deadline_span)),
-                    } = source.as_ref()
-                    {
-                        let value = self.atom(deadline, &ctx);
-                        let goal = (value.f.sort() == "Int")
-                            .then(|| F::op(">=", vec![value.f, F::Int("1".to_owned())]));
-                        let text = format!("{} >= 1", self.text(*deadline_span));
-                        self.site(
-                            ObligationKind::Refinement,
-                            &ctx,
-                            goal,
-                            text,
-                            *deadline_span,
-                            None,
-                        );
-                    }
-                    let mut body_ctx = ctx.clone();
-                    self.bind(&mut body_ctx, &var.0, &var.1);
-                    if let LoopSource::Range {
-                        low,
-                        high,
-                        inclusive,
-                    } = source.as_ref()
-                    {
-                        let x = own(&body_ctx, &var.0);
-                        let low = self.atom(low, &ctx);
-                        let high = self.atom(high, &ctx);
-                        if x.f.sort() == low.f.sort() && x.f.sort() == high.f.sort() {
-                            std::rc::Rc::make_mut(&mut body_ctx.entry)
-                                .push(F::eq(x.f.clone(), low.f.clone()));
-                            body_ctx.assume(F::op("<=", vec![low.f, x.f.clone()]));
-                            let op = if *inclusive { "<=" } else { "<" };
-                            body_ctx.assume(F::op(op, vec![x.f, high.f]));
-                        }
-                    }
-                    // The body of a loop over a list runs only when the list has an element
-                    // (#278).
-                    if let LoopSource::List(list) = source.as_ref() {
-                        let list = self.atom(list, &ctx);
-                        if let Some(length) = self.len(&list) {
-                            body_ctx.assume(F::op(">=", vec![length, F::Int("1".to_owned())]));
-                        }
-                    }
-                    for ((name, ty), atom) in state.iter().zip(init) {
-                        self.bind(&mut body_ctx, name, ty);
-                        self.loop_fresh
-                            .insert(name.clone(), BTreeSet::from([source_name(name)]));
-                        self.loop_collections
-                            .insert(source_name(name), Collection::of(ty));
-                        // A state that starts from an earlier loop's final value is fixed by
-                        // no first iteration (ADR 0071 D3, #278).
-                        if let Atom::Var(start) = atom
-                            && self.unpinned.contains(start)
-                        {
-                            self.unpinned.insert(name.clone());
-                        }
-                    }
-                    for ((name, _), atom) in state.iter().zip(init) {
-                        let x = own(&body_ctx, name);
-                        let entry = self.atom(atom, &ctx);
-                        if x.f.sort() == entry.f.sort() {
-                            std::rc::Rc::make_mut(&mut body_ctx.entry).push(F::eq(x.f, entry.f));
-                        }
-                    }
-                    // ADR 0071 D2: a length-preserving binding keeps its length at entry.
-                    let preserved = self.preserved(*span, state, body);
-                    for (((name, _), atom), kept) in state.iter().zip(init).zip(&preserved) {
-                        if !kept {
-                            continue;
-                        }
-                        let x = own(&body_ctx, name);
-                        let entry = self.atom(atom, &ctx);
-                        // The shape frame of ADR 0120 V4: a matrix's rows and columns too.
-                        let (now, then) = (self.shape_terms(&x), self.shape_terms(&entry));
-                        if now.len() == then.len() {
-                            for (now, then) in now.into_iter().zip(then) {
-                                body_ctx.assume(F::eq(now, then));
-                            }
-                        }
-                    }
-                    // `for until c decreases m` (ADR 0116 V1): `c` is false in the body when it
-                    // is in the refinement language, and `m` is at least 0 there.
-                    let measure = match source.as_ref() {
-                        LoopSource::Until {
-                            cond,
-                            holds,
-                            measure,
-                            decreases,
-                        } => {
-                            // `c` is code that runs before each iteration (`spec/26 §4` rules 2
-                            // and 6), not a clause (`spec/18 §2` rule 4): it carries the
-                            // obligations of code, `overflow`, `division`, `precondition` and the
-                            // rest (`spec/12 §3`), at the start of an iteration, where the state
-                            // is fresh at its declared types and the context of the loop is kept
-                            // (#2460). Its value gives no fact here: `holds` gives it below.
-                            let mut cond_leaves = Vec::new();
-                            self.walk(cond, &body_ctx, &mut cond_leaves);
-                            let lookup = |name: &str| {
-                                body_ctx
-                                    .types
-                                    .contains_key(name)
-                                    .then(|| own(&body_ctx, name))
-                            };
-                            let env = Env {
-                                vars: &lookup,
-                                it: None,
-                                result: None,
-                            };
-                            let holds = holds
-                                .as_ref()
-                                .and_then(|holds| self.term(&holds.term, &env));
-                            let start = self.term(&measure.term, &env);
-                            if let Some(holds) = holds {
-                                body_ctx.assume(F::not(holds.f));
-                            }
-                            let goal = start
-                                .as_ref()
-                                .map(|m| F::op(">=", vec![m.f.clone(), F::Int("0".to_owned())]));
-                            self.site(
-                                ObligationKind::DecreasesBound,
-                                &body_ctx,
-                                goal,
-                                measure.text.clone(),
-                                *decreases,
-                                None,
-                            );
-                            start.map(|start| Measure {
-                                clause: measure.as_ref().clone(),
-                                start: start.f,
-                                state: state.iter().map(|(name, _)| name.clone()).collect(),
-                                decreases: *decreases,
-                            })
-                        }
-                        _ => None,
-                    };
-                    self.measures.push(measure.clone());
-                    let mut body_leaves = Vec::new();
-                    self.walk(body, &body_ctx, &mut body_leaves);
-                    self.measures.pop();
-                    // Each path that ends the body goes on to the next iteration: `m` is less
-                    // there than at the start (`decreases_step`).
-                    if let Some(measure) = &measure {
-                        for leaf in &body_leaves {
-                            let Some(tuple) = &leaf.value else {
-                                continue;
-                            };
-                            let mut leaf_ctx = body_ctx.clone();
-                            leaf_ctx.hyps = leaf.hyps.clone();
-                            leaf_ctx.divisions = leaf.divisions.clone();
-                            let components: Vec<Option<Tv>> = (0..measure.state.len())
-                                .map(|index| projection(tuple, index))
-                                .collect();
-                            self.decreases_step(measure, &leaf_ctx, &components);
-                        }
-                    }
-                    leaves.push(Leaf {
-                        hyps: ctx.hyps.clone(),
-                        divisions: ctx.divisions.clone(),
-                        value: None,
-                        span: *span,
-                        returns: Vec::new(),
-                        cover: Cover::Typed(Type::Base {
-                            base: Base::Tuple(state.iter().map(|(_, ty)| ty.clone()).collect()),
-                            refinements: Vec::new(),
-                            label: una_core::Label::public(),
-                        }),
-                    });
-                    return;
-                }
-                // `together_for x in s. e` (`spec/19 §4`): the task is checked once, for any
-                // element, in the context before it, with the facts of a range on its variable
-                // as in a loop. The list it makes says nothing but its type.
-                Expr::TogetherFor {
-                    source,
-                    var,
-                    task,
-                    span,
-                } => {
-                    let mut task_ctx = ctx.clone();
-                    self.bind(&mut task_ctx, &var.0, &var.1);
-                    if let LoopSource::Range {
-                        low,
-                        high,
-                        inclusive,
-                    } = source.as_ref()
-                    {
-                        let x = own(&task_ctx, &var.0);
-                        let low = self.atom(low, &ctx);
-                        let high = self.atom(high, &ctx);
-                        if x.f.sort() == low.f.sort() && x.f.sort() == high.f.sort() {
-                            task_ctx.assume(F::op("<=", vec![low.f, x.f.clone()]));
-                            let op = if *inclusive { "<=" } else { "<" };
-                            task_ctx.assume(F::op(op, vec![x.f, high.f]));
-                        }
-                    }
-                    let element = self.together_element.take();
-                    // The binder's element type checks every value of the list; with none,
-                    // the list's values are unchecked (#2858).
-                    let together_cover = if element.is_some() {
-                        Cover::Checked
-                    } else {
-                        Cover::Unchecked
-                    };
-                    let mut task_leaves = Vec::new();
-                    self.walk(task, &task_ctx, &mut task_leaves);
-                    // ADR 0103 rule 3: each task's value is an element of the list, an
-                    // `attempt`'s at its `Ok` position, and a function value is compared by
-                    // its function type (ADR 0037 rule 2, #2858).
-                    if let Some(element) = element {
-                        for leaf in &task_leaves {
-                            let Some(value) = &leaf.value else {
-                                self.valueless_flows(&task_ctx, leaf, &element, None, true);
-                                continue;
-                            };
-                            let mut leaf_ctx = task_ctx.clone();
-                            leaf_ctx.hyps = leaf.hyps.clone();
-                            self.refinement_sites(&element, value, leaf.span, &leaf_ctx);
-                        }
-                    }
-                    leaves.push(Leaf {
-                        hyps: ctx.hyps.clone(),
-                        divisions: ctx.divisions.clone(),
-                        value: None,
-                        span: *span,
-                        returns: Vec::new(),
-                        cover: together_cover,
-                    });
-                    return;
-                }
-                // `first_of(e₁ | ... | eₙ)` (`spec/27 §6`, ADR 0117 Verification): each branch
-                // is verified alone, in the context before the block, and each of its values
-                // flows into the type of the result, which carries the facts of that type only:
-                // which branch wins is timing.
-                Expr::FirstOf { tasks, span } => {
-                    let result = self.first_of_type.take();
-                    // The binder's type checks every value; with none, they are unchecked.
-                    let first_of_cover = if result.is_some() {
-                        Cover::Checked
-                    } else {
-                        Cover::Unchecked
-                    };
-                    for task in tasks {
-                        let mut task_leaves = Vec::new();
-                        self.walk(task, &ctx, &mut task_leaves);
-                        let Some(result) = &result else {
-                            continue;
-                        };
-                        for leaf in &task_leaves {
-                            let Some(value) = &leaf.value else {
-                                // An `attempt`'s values at its `Ok` position (#2858).
-                                self.valueless_flows(&ctx, leaf, result, None, true);
-                                continue;
-                            };
-                            let mut leaf_ctx = ctx.clone();
-                            leaf_ctx.hyps = leaf.hyps.clone();
-                            self.refinement_sites(result, value, leaf.span, &leaf_ctx);
-                        }
-                    }
-                    leaves.push(Leaf {
-                        hyps: ctx.hyps.clone(),
-                        divisions: ctx.divisions.clone(),
-                        value: None,
-                        span: *span,
-                        returns: Vec::new(),
-                        cover: first_of_cover,
-                    });
-                    return;
-                }
-                // `tasks(b) e` (`spec/27 §7`, ADR 0117 Verification): `b >= 1`, a `refinement`
-                // obligation at `b`; the block runs in the current task, so it is walked as a
-                // block, and its `start`s change no outer binding.
-                Expr::Tasks { bound, body, .. } => {
-                    if let Some((bound, bound_span)) = bound {
-                        let value = self.atom(bound, &ctx);
-                        let goal = (value.f.sort() == "Int")
-                            .then(|| F::op(">=", vec![value.f, F::Int("1".to_owned())]));
-                        let text = format!("{} >= 1", self.text(*bound_span));
-                        self.site(
-                            ObligationKind::Refinement,
-                            &ctx,
-                            goal,
-                            text,
-                            *bound_span,
-                            None,
-                        );
-                    }
-                    expr = body;
-                }
-                // `start e`: `e` is verified alone, in the context of the `start`, as a
-                // `together` task is; its value is `unit`, and it gives no fact.
-                // `quiet e` is `e` for verification (S-39): only the trace differs.
-                Expr::Quiet { body, .. } => expr = body,
-                Expr::Start { task, span, .. } => {
-                    let mut task_leaves = Vec::new();
-                    self.walk(task, &ctx, &mut task_leaves);
-                    leaves.push(Leaf {
-                        hyps: ctx.hyps.clone(),
-                        divisions: ctx.divisions.clone(),
-                        value: None,
-                        span: *span,
-                        returns: Vec::new(),
-                        cover: Cover::Unchecked,
-                    });
-                    return;
-                }
-                // The tasks of a `together` block outside the `let` that binds their tuple,
-                // which the desugar never makes: each is checked in the context before it.
-                Expr::Together { tasks, span } => {
-                    for task in tasks {
-                        let mut task_leaves = Vec::new();
-                        self.walk(task, &ctx, &mut task_leaves);
-                    }
-                    leaves.push(Leaf {
-                        hyps: ctx.hyps.clone(),
-                        divisions: ctx.divisions.clone(),
-                        value: None,
-                        span: *span,
-                        returns: Vec::new(),
-                        cover: Cover::Unchecked,
-                    });
-                    return;
-                }
-                // `let (x, ...) = a in e`: each binder is a projection of the tuple
-                // (`spec/17 §4`), with the refinements of its type.
-                Expr::LetTuple {
-                    names, value, body, ..
-                } => {
-                    let tuple = self.atom(value, &ctx);
-                    // The components of a loop's final value are fresh (ADR 0071 D3).
-                    if let Atom::Var(tuple_name) = value
-                        && let Some(sources) = self.loop_results.get(tuple_name).cloned()
-                    {
-                        for ((name, _), source) in names.iter().zip(sources) {
-                            self.loop_fresh
-                                .insert(name.clone(), BTreeSet::from([source]));
-                            self.unpinned.insert(name.clone());
-                        }
-                    } else if let Atom::Var(tuple_name) = value
-                        && let Some(sources) = self.loop_fresh.get(tuple_name).cloned()
-                    {
-                        let unpinned = self.unpinned.contains(tuple_name);
-                        for (name, _) in names {
-                            self.loop_fresh.insert(name.clone(), sources.clone());
-                            if unpinned {
-                                self.unpinned.insert(name.clone());
-                            }
-                        }
-                    }
-                    for (index, (name, ty)) in names.iter().enumerate() {
-                        std::rc::Rc::make_mut(&mut ctx.types).insert(name.clone(), ty.clone());
-                        let x = own(&ctx, name);
-                        if let Some(component) = projection(&tuple, index)
-                            && component.f.sort() == x.f.sort()
-                        {
-                            ctx.define(F::eq(x.f.clone(), component.f.clone()));
-                            if name.starts_with('%') {
-                                self.defs.insert(name.clone(), component.f);
-                            }
-                        }
-                        self.assume_refinements(&mut ctx, &x);
-                    }
-                    expr = body;
-                }
-                Expr::Unreachable { span, goal } => {
-                    // The path after the last arm is infeasible.
-                    self.site(
-                        ObligationKind::Exhaustive,
-                        &ctx,
-                        Some(F::Bool(false)),
-                        goal.clone(),
-                        *span,
-                        None,
-                    );
-                    return;
-                }
-                Expr::Let {
-                    name,
-                    ty,
-                    value,
-                    body,
-                    span,
-                    written,
-                } => {
-                    self.taint(name, value);
-                    // A `quiet` expression is its body to the verifier (S-39): the facts of a
-                    // task construct it marks are those of the construct.
-                    let bound = match value.as_ref() {
-                        Bound::Rhs(rhs) => Err(rhs),
-                        Bound::Expr(inner) => {
-                            let mut inner = inner;
-                            while let Expr::Quiet { body, .. } = inner {
-                                inner = body;
-                            }
-                            Ok(inner)
-                        }
-                    };
-                    match bound {
-                        Err(rhs) => self.rhs(name, ty, rhs, *span, &mut ctx),
-                        // The tuple of a `together` block (`spec/19 §4`): each task is checked
-                        // in the context before the block, with none of its siblings' facts,
-                        // and each component of the tuple is the value of one of its task's
-                        // paths, so each branch's binding carries its facts after the join.
-                        Ok(Expr::Together { tasks, .. }) => {
-                            std::rc::Rc::make_mut(&mut ctx.types).insert(name.clone(), ty.clone());
-                            let x = own(&ctx, name);
-                            let base = ctx.hyps.len();
-                            let mut paths = Vec::new();
-                            for (index, task) in tasks.iter().enumerate() {
-                                let mut task_leaves = Vec::new();
-                                self.walk(task, &ctx, &mut task_leaves);
-                                let Some(component) = projection(&x, index) else {
-                                    continue;
-                                };
-                                self.returned_functions(
-                                    &ctx,
-                                    &task_leaves,
-                                    &component.ty,
-                                    Some(*span),
-                                    false,
-                                );
-                                if !task_leaves.is_empty() {
-                                    let options: Vec<F> = task_leaves
-                                        .iter()
-                                        .map(|leaf| self.path(leaf, base, &component))
-                                        .collect();
-                                    self.tie_join(&ctx, &options);
-                                    paths.push(F::or(options));
-                                }
-                            }
-                            for path in paths {
-                                ctx.define(path);
-                            }
-                        }
-                        Ok(inner) => {
-                            if let Expr::TogetherFor { .. } = inner
-                                && let Type::Base {
-                                    base: Base::Named { args, .. },
-                                    ..
-                                } = ty
-                            {
-                                self.together_element = args.first().cloned();
-                            }
-                            if let Expr::FirstOf { .. } = inner {
-                                self.first_of_type = Some(ty.clone());
-                            }
-                            let mut inner_leaves = Vec::new();
-                            self.walk(inner, &ctx, &mut inner_leaves);
-                            // No path of the bound expression completes, as `fail`: the rest
-                            // is never reached, so it has no obligation and no return (#274).
-                            if inner_leaves.is_empty() {
-                                return;
-                            }
-                            // ADR 0037 rule 2: the value of each path flows into the binder,
-                            // at the bound expression.
-                            let joined = self.index.branch_joins.contains(span);
-                            self.returned_functions(&ctx, &inner_leaves, ty, Some(*span), joined);
-                            std::rc::Rc::make_mut(&mut ctx.types).insert(name.clone(), ty.clone());
-                            let x = own(&ctx, name);
-                            // `spec/03 §7`: a value in the refinement language is selfified;
-                            // `and`, `or`, `implies`, `in` and `is` are branches in Core.
-                            let mut locals = BTreeMap::new();
-                            if let Some(value) = self.pure(inner, &ctx, &mut locals)
-                                && value.sort() == x.f.sort()
-                            {
-                                ctx.define(F::eq(x.f.clone(), value.clone()));
-                                if name.starts_with('%') {
-                                    self.defs.insert(name.clone(), value);
-                                }
-                            } else if !inner_leaves.is_empty() {
-                                // The binder is the value of one of the paths.
-                                let base = ctx.hyps.len();
-                                let paths: Vec<F> = inner_leaves
-                                    .iter()
-                                    .map(|leaf| self.path(leaf, base, &x))
-                                    .collect();
-                                // A branch that is not in tail position: a binder of some of
-                                // its paths is tied to them (#3088).
-                                self.tie_join(&ctx, &paths);
-                                ctx.define(F::or(paths));
-                            }
-                            // ADR 0071 D2: after a loop, a length-preserving binding has its
-                            // length at entry; the others are fresh (D3).
-                            if let Expr::Loop {
-                                source,
-                                state,
-                                init,
-                                body,
-                                on_stop,
-                                span: loop_span,
-                                ..
-                            } = inner
-                            {
-                                // ADR 0116 V3: after a `for until` with no `stop`, `c` holds.
-                                if let LoopSource::Until {
-                                    holds: Some(holds), ..
-                                } = source.as_ref()
-                                    && !stops(body)
-                                {
-                                    let lookup = |name: &str| match state
-                                        .iter()
-                                        .position(|(state, _)| state == name)
-                                    {
-                                        Some(index) => projection(&x, index),
-                                        None => {
-                                            ctx.types.contains_key(name).then(|| own(&ctx, name))
-                                        }
-                                    };
-                                    let env = Env {
-                                        vars: &lookup,
-                                        it: None,
-                                        result: None,
-                                    };
-                                    if let Some(holds) = self.term(&holds.term, &env) {
-                                        ctx.assume(holds.f);
-                                    }
-                                }
-                                // The loop's value is the state `on stop` returns, when
-                                // there is the block (`spec/26 §5` rule 6), so the frame
-                                // holds only of what the body and the block both keep.
-                                let preserved =
-                                    self.after(*loop_span, state, body, on_stop.as_deref());
-                                let sources = state.iter().map(|(name, _)| source_name(name));
-                                self.loop_results.insert(name.clone(), sources.collect());
-                                for (name, ty) in state {
-                                    self.loop_collections
-                                        .insert(source_name(name), Collection::of(ty));
-                                }
-                                for (index, ((_, _), atom)) in state.iter().zip(init).enumerate() {
-                                    let Some(component) = projection(&x, index) else {
-                                        continue;
-                                    };
-                                    if !preserved.get(index).copied().unwrap_or(false) {
-                                        continue;
-                                    }
-                                    let entry = self.atom(atom, &ctx);
-                                    let (now, then) =
-                                        (self.shape_terms(&component), self.shape_terms(&entry));
-                                    if now.len() == then.len() {
-                                        for (now, then) in now.into_iter().zip(then) {
-                                            ctx.define(F::eq(now, then));
-                                        }
-                                    }
-                                }
-                            }
-                            // The list of a `together for` has one element per task (`spec/19
-                            // §4` rule 2).
-                            if let Expr::TogetherFor { source, .. } = inner
-                                && let Some(length) = self.len(&x)
-                                && let Some(count) = self.task_count(source, &ctx)
-                            {
-                                ctx.define(F::eq(length, count));
-                            }
-                        }
-                    }
-                    if name.starts_with('%') && !self.temps.contains_key(name.as_str()) {
-                        let text = self.text(*span);
-                        self.temps.insert(name.clone(), text);
-                    }
-                    let x = own(&ctx, name);
-                    if *written {
-                        let value_text = self.text(*span);
-                        // An assignment's refinement is about the new value; the counterexample
-                        // names it apart from the value before (#277).
-                        self.assigned = name.contains('%').then(|| name.clone());
-                        for refinement in refinements(ty) {
-                            let env = Env {
-                                vars: &|_| None,
-                                it: Some(x.clone()),
-                                result: None,
-                            };
-                            let goal = self.term(&refinement.clause.term, &env);
-                            let text = instantiate(&refinement.clause, &value_text);
-                            self.site(
-                                ObligationKind::Refinement,
-                                &ctx,
-                                goal.map(|g| g.f),
-                                text,
-                                *span,
-                                refinement
-                                    .clause
-                                    .span
-                                    .map(|span| (span, clause_role(refinement))),
-                            );
-                        }
-                        self.assigned = None;
-                    }
-                    self.assume_refinements(&mut ctx, &x);
-                    expr = body;
-                }
-                Expr::If {
-                    cond,
-                    then,
-                    otherwise,
-                } => {
-                    let condition = self.atom(cond, &ctx).f;
-                    let mut then_ctx = ctx.clone();
-                    then_ctx.assume(condition.clone());
-                    self.walk(then, &then_ctx, leaves);
-                    ctx.assume(F::not(condition));
-                    expr = otherwise;
-                }
-                Expr::Case {
-                    scrutinee,
-                    arms,
-                    otherwise,
-                } => {
-                    let value = self.atom(scrutinee, &ctx);
-                    for arm in arms {
-                        let mut arm_ctx = ctx.clone();
-                        if let Some(tag) = self.tag(&value) {
-                            arm_ctx.assume(F::eq(tag, F::Int(arm.ctor.index.to_string())));
-                        }
-                        for (index, bind) in arm.binds.iter().enumerate() {
-                            let Some(bind) = bind else {
-                                continue;
-                            };
-                            let Some(field_ty) =
-                                self.index.field_type(&value.ty, arm.ctor.index, index)
-                            else {
-                                continue;
-                            };
-                            std::rc::Rc::make_mut(&mut arm_ctx.types)
-                                .insert(bind.clone(), field_ty.clone());
-                            // A temporary that unwraps the value of `if none` or `if error`
-                            // shows as the expression it unwraps (final review F-004).
-                            if bind.starts_with('%')
-                                && !self.temps.contains_key(bind.as_str())
-                                && let Atom::Var(scrutinee) = scrutinee
-                            {
-                                let shown = self.show_name(scrutinee);
-                                self.temps.insert(bind.clone(), shown);
-                            }
-                            let x = own(&arm_ctx, bind);
-                            if let Some(field) = self.field(&value, arm.ctor.index, index) {
-                                arm_ctx.define(F::eq(x.f.clone(), field.f));
-                            }
-                            self.assume_refinements(&mut arm_ctx, &x);
-                        }
-                        self.walk(&arm.body, &arm_ctx, leaves);
-                    }
-                    let Some(otherwise) = otherwise else {
-                        return;
-                    };
-                    if let Some(tag) = self.tag(&value) {
-                        for arm in arms {
-                            ctx.assume(F::not(F::eq(
-                                tag.clone(),
-                                F::Int(arm.ctor.index.to_string()),
-                            )));
-                        }
-                    }
-                    expr = otherwise;
-                }
-                Expr::Fail {
-                    ctor,
-                    args,
-                    arg_spans,
-                    ..
-                } => {
-                    self.declared_fields(ctor, args, arg_spans, &ctx);
-                    return;
-                }
-                // `skip` or `stop`: the path leaves the body with the state, whose refinements
-                // its rebinds already proved (ADR 0116 V2); the loop's value says nothing but
-                // their types.
-                Expr::Exit { tag, state, .. } => {
-                    if *tag == una_core::ExitTag::Next
-                        && let Some(Some(measure)) = self.measures.last().cloned()
-                    {
-                        let components: Vec<Option<Tv>> = state
-                            .iter()
-                            .map(|atom| Some(self.atom(atom, &ctx)))
-                            .collect();
-                        self.decreases_step(&measure, &ctx, &components);
-                    }
-                    return;
-                }
-                Expr::Handle {
-                    body,
-                    error: _,
-                    handler,
-                } => {
-                    self.walk(body, &ctx, leaves);
-                    expr = handler;
-                }
-                // `e within d` (`spec/27 §5`, ADR 0117 rule 5): `d >= 1`, a `refinement`
-                // obligation at `d`; on success the facts of `e` hold as without the deadline,
-                // and a time-out carries none, as any failure.
-                Expr::Within {
-                    deadline,
-                    deadline_span,
-                    body,
-                    ..
-                } => {
-                    let value = self.atom(deadline, &ctx);
+                // `for ever within d` (`spec/26 §7`, ADR 0116 rule 11): `d >= 1`, a
+                // `refinement` obligation at `d`, in the context before the loop.
+                if let LoopSource::Ever {
+                    within: Some((deadline, deadline_span)),
+                } = source.as_ref()
+                {
+                    let value = self.atom(deadline, ctx);
                     let goal = (value.f.sort() == "Int")
                         .then(|| F::op(">=", vec![value.f, F::Int("1".to_owned())]));
                     let text = format!("{} >= 1", self.text(*deadline_span));
                     self.site(
                         ObligationKind::Refinement,
-                        &ctx,
+                        ctx,
                         goal,
                         text,
                         *deadline_span,
                         None,
                     );
-                    expr = body;
                 }
-                Expr::Attempt { body, span } => {
-                    let mut returns = Vec::new();
-                    self.walk(body, &ctx, &mut returns);
-                    leaves.push(Leaf {
-                        hyps: ctx.hyps.clone(),
-                        divisions: ctx.divisions.clone(),
-                        value: None,
-                        span: *span,
-                        returns,
-                        cover: Cover::Attempt,
-                    });
-                    return;
+                // The body assumes the state's types of the values it starts from.
+                self.enter_state(edges, init, *span, ctx);
+                self.states
+                    .push(state.iter().map(|(_, ty)| ty.clone()).collect());
+                let mut body_ctx = ctx.clone();
+                let element = edges.take(Part::Element);
+                self.bind_element(&mut body_ctx, source, var, element, *span);
+                if let LoopSource::Range {
+                    low,
+                    high,
+                    inclusive,
+                } = source.as_ref()
+                {
+                    let x = own(&body_ctx, &var.0);
+                    let low = self.atom(low, ctx);
+                    let high = self.atom(high, ctx);
+                    if x.f.sort() == low.f.sort() && x.f.sort() == high.f.sort() {
+                        std::rc::Rc::make_mut(&mut body_ctx.entry)
+                            .push(F::eq(x.f.clone(), low.f.clone()));
+                        body_ctx.assume(F::op("<=", vec![low.f, x.f.clone()]));
+                        let op = if *inclusive { "<=" } else { "<" };
+                        body_ctx.assume(F::op(op, vec![x.f, high.f]));
+                    }
                 }
-                Expr::With { cap, source, body } => {
-                    let holds = match source {
-                        Source::Rebind(other) => ctx.binding(other),
-                        Source::Handler {
-                            handler,
-                            args,
-                            arg_spans,
-                            span,
+                // The body of a loop over a list runs only when the list has an element
+                // (#278).
+                if let LoopSource::List(list) = source.as_ref() {
+                    let list = self.atom(list, ctx);
+                    if let Some(length) = self.len(&list) {
+                        body_ctx.assume(F::op(">=", vec![length, F::Int("1".to_owned())]));
+                    }
+                }
+                for ((name, ty), atom) in state.iter().zip(init) {
+                    self.bind(&mut body_ctx, name, ty);
+                    self.loop_fresh
+                        .insert(name.clone(), BTreeSet::from([source_name(name)]));
+                    self.loop_collections
+                        .insert(source_name(name), Collection::of(ty));
+                    // A state that starts from an earlier loop's final value is fixed by
+                    // no first iteration (ADR 0071 D3, #278).
+                    if let Atom::Var(start) = atom
+                        && self.unpinned.contains(start)
+                    {
+                        self.unpinned.insert(name.clone());
+                    }
+                }
+                for ((name, _), atom) in state.iter().zip(init) {
+                    let x = own(&body_ctx, name);
+                    let entry = self.atom(atom, ctx);
+                    if x.f.sort() == entry.f.sort() {
+                        std::rc::Rc::make_mut(&mut body_ctx.entry).push(F::eq(x.f, entry.f));
+                    }
+                }
+                // ADR 0071 D2: a length-preserving binding keeps its length at entry.
+                let preserved = self.preserved(*span, state, body);
+                for (((name, _), atom), kept) in state.iter().zip(init).zip(&preserved) {
+                    if !kept {
+                        continue;
+                    }
+                    let x = own(&body_ctx, name);
+                    let entry = self.atom(atom, ctx);
+                    // The shape frame of ADR 0120 V4: a matrix's rows and columns too.
+                    let (now, then) = (self.shape_terms(&x), self.shape_terms(&entry));
+                    if now.len() == then.len() {
+                        for (now, then) in now.into_iter().zip(then) {
+                            body_ctx.assume(F::eq(now, then));
+                        }
+                    }
+                }
+                // `for until c decreases m` (ADR 0116 V1): `c` is false in the body when it
+                // is in the refinement language, and `m` is at least 0 there.
+                let measure = match source.as_ref() {
+                    LoopSource::Until {
+                        cond,
+                        holds,
+                        measure,
+                        decreases,
+                    } => {
+                        // `c` is code that runs before each iteration (`spec/26 §4` rules 2
+                        // and 6), not a clause (`spec/18 §2` rule 4): it carries the
+                        // obligations of code, `overflow`, `division`, `precondition` and the
+                        // rest (`spec/12 §3`), at the start of an iteration, where the state
+                        // is fresh at its declared types and the context of the loop is kept
+                        // (#2460). Its value gives no fact here: `holds` gives it below.
+                        let mut cond_leaves = Vec::new();
+                        self.walk(cond, &body_ctx, &mut cond_leaves);
+                        let lookup = |name: &str| {
+                            body_ctx
+                                .types
+                                .contains_key(name)
+                                .then(|| own(&body_ctx, name))
+                        };
+                        let env = Env {
+                            vars: &lookup,
+                            it: None,
+                            result: None,
+                        };
+                        let holds = holds
+                            .as_ref()
+                            .and_then(|holds| self.term(&holds.term, &env));
+                        let start = self.term(&measure.term, &env);
+                        if let Some(holds) = holds {
+                            body_ctx.assume(F::not(holds.f));
+                        }
+                        let goal = start
+                            .as_ref()
+                            .map(|m| F::op(">=", vec![m.f.clone(), F::Int("0".to_owned())]));
+                        self.site(
+                            ObligationKind::DecreasesBound,
+                            &body_ctx,
+                            goal,
+                            measure.text.clone(),
+                            *decreases,
+                            None,
+                        );
+                        start.map(|start| Measure {
+                            clause: measure.as_ref().clone(),
+                            start: start.f,
+                            state: state.iter().map(|(name, _)| name.clone()).collect(),
+                            decreases: *decreases,
+                        })
+                    }
+                    _ => None,
+                };
+                self.measures.push(measure.clone());
+                let mut body_leaves = Vec::new();
+                self.walk(body, &body_ctx, &mut body_leaves);
+                self.measures.pop();
+                self.states.pop();
+                let enters = edges.take(Part::Body);
+                self.returned_state(&body_ctx, &body_leaves, &enters, *span);
+                // Each path that ends the body goes on to the next iteration: `m` is less
+                // there than at the start (`decreases_step`).
+                if let Some(measure) = &measure {
+                    for leaf in &body_leaves {
+                        let Some(tuple) = &leaf.value else {
+                            continue;
+                        };
+                        let mut leaf_ctx = body_ctx.clone();
+                        leaf_ctx.hyps = leaf.hyps.clone();
+                        leaf_ctx.divisions = leaf.divisions.clone();
+                        let components: Vec<Option<Tv>> = (0..measure.state.len())
+                            .map(|index| projection(tuple, index))
+                            .collect();
+                        self.decreases_step(measure, &leaf_ctx, &components);
+                    }
+                }
+                leaves.push(Leaf {
+                    hyps: ctx.hyps.clone(),
+                    divisions: ctx.divisions.clone(),
+                    value: None,
+                    span: *span,
+                    returns: Vec::new(),
+                    cover: Cover::Typed(Type::Base {
+                        base: Base::Tuple(state.iter().map(|(_, ty)| ty.clone()).collect()),
+                        refinements: Vec::new(),
+                        label: una_core::Label::public(),
+                    }),
+                });
+                None
+            }
+            // `together_for x in s. e` (`spec/19 §4`): the task is checked once, for any
+            // element, in the context before it, with the facts of a range on its variable
+            // as in a loop. The list it makes says nothing but its type.
+            Expr::TogetherFor {
+                source,
+                var,
+                task,
+                span,
+            } => {
+                let mut task_ctx = ctx.clone();
+                let element = edges.take(Part::Element);
+                self.bind_element(&mut task_ctx, source, var, element, *span);
+                if let LoopSource::Range {
+                    low,
+                    high,
+                    inclusive,
+                } = source.as_ref()
+                {
+                    let x = own(&task_ctx, &var.0);
+                    let low = self.atom(low, ctx);
+                    let high = self.atom(high, ctx);
+                    if x.f.sort() == low.f.sort() && x.f.sort() == high.f.sort() {
+                        task_ctx.assume(F::op("<=", vec![low.f, x.f.clone()]));
+                        let op = if *inclusive { "<=" } else { "<" };
+                        task_ctx.assume(F::op(op, vec![x.f, high.f]));
+                    }
+                }
+                // The binder's element type checks every value of the list; with none,
+                // the list's values are unchecked (#2858).
+                let enters = edges.take(Part::Task(0));
+                let together_cover = match enters {
+                    Enters::Into { .. } => Cover::Checked,
+                    Enters::Unknown | Enters::Stays(_) => Cover::Unchecked,
+                };
+                let mut task_leaves = Vec::new();
+                self.walk(task, &task_ctx, &mut task_leaves);
+                // ADR 0103 rule 3: each task's value is an element of the list, an
+                // `attempt`'s at its `Ok` position, and a function value is compared by
+                // its function type (ADR 0037 rule 2, #2858).
+                self.enter_leaves(&enters, &task_leaves, &task_ctx);
+                leaves.push(Leaf {
+                    hyps: ctx.hyps.clone(),
+                    divisions: ctx.divisions.clone(),
+                    value: None,
+                    span: *span,
+                    returns: Vec::new(),
+                    cover: together_cover,
+                });
+                None
+            }
+            // `first_of(e₁ | ... | eₙ)` (`spec/27 §6`, ADR 0117 Verification): each branch
+            // is verified alone, in the context before the block, and each of its values
+            // flows into the type of the result, which carries the facts of that type only:
+            // which branch wins is timing.
+            Expr::FirstOf { tasks, span } => {
+                // The binder's type checks every value; with none, they are unchecked.
+                let mut first_of_cover = Cover::Checked;
+                for (index, task) in tasks.iter().enumerate() {
+                    let mut task_leaves = Vec::new();
+                    self.walk(task, ctx, &mut task_leaves);
+                    let enters = edges.take(Part::Task(index));
+                    self.enter_leaves(&enters, &task_leaves, ctx);
+                    if !matches!(enters, Enters::Into { .. }) {
+                        first_of_cover = Cover::Unchecked;
+                    }
+                }
+                leaves.push(Leaf {
+                    hyps: ctx.hyps.clone(),
+                    divisions: ctx.divisions.clone(),
+                    value: None,
+                    span: *span,
+                    returns: Vec::new(),
+                    cover: first_of_cover,
+                });
+                None
+            }
+            // `tasks(b) e` (`spec/27 §7`, ADR 0117 Verification): `b >= 1`, a `refinement`
+            // obligation at `b`; the block runs in the current task, so it is walked as a
+            // block, and its `start`s change no outer binding.
+            Expr::Tasks { bound, body, .. } => {
+                if let Some((bound, bound_span)) = bound {
+                    let value = self.atom(bound, ctx);
+                    let goal = (value.f.sort() == "Int")
+                        .then(|| F::op(">=", vec![value.f, F::Int("1".to_owned())]));
+                    let text = format!("{} >= 1", self.text(*bound_span));
+                    self.site(
+                        ObligationKind::Refinement,
+                        ctx,
+                        goal,
+                        text,
+                        *bound_span,
+                        None,
+                    );
+                }
+                Some(body)
+            }
+            // `start e`: `e` is verified alone, in the context of the `start`, as a
+            // `together` task is; its value is `unit`, and it gives no fact.
+            // `quiet e` is `e` for verification (S-39): only the trace differs.
+            Expr::Quiet { body, .. } => Some(body),
+            Expr::Start { task, span, .. } => {
+                let mut task_leaves = Vec::new();
+                self.walk(task, ctx, &mut task_leaves);
+                leaves.push(Leaf {
+                    hyps: ctx.hyps.clone(),
+                    divisions: ctx.divisions.clone(),
+                    value: None,
+                    span: *span,
+                    returns: Vec::new(),
+                    cover: Cover::Unchecked,
+                });
+                None
+            }
+            // The tasks of a `together` block outside the `let` that binds their tuple,
+            // which the desugar never makes: each is checked in the context before it.
+            Expr::Together { tasks, span } => {
+                for (index, task) in tasks.iter().enumerate() {
+                    let mut task_leaves = Vec::new();
+                    self.walk(task, ctx, &mut task_leaves);
+                    let enters = edges.take(Part::Task(index));
+                    self.enter_leaves(&enters, &task_leaves, ctx);
+                }
+                leaves.push(Leaf {
+                    hyps: ctx.hyps.clone(),
+                    divisions: ctx.divisions.clone(),
+                    value: None,
+                    span: *span,
+                    returns: Vec::new(),
+                    cover: Cover::Unchecked,
+                });
+                None
+            }
+            // `let (x, ...) = a in e`: each binder is a projection of the tuple
+            // (`spec/17 §4`), with the refinements of its type.
+            Expr::LetTuple {
+                names,
+                value,
+                body,
+                span,
+            } => {
+                let tuple = self.atom(value, ctx);
+                // The components of a loop's final value are fresh (ADR 0071 D3).
+                if let Atom::Var(tuple_name) = value
+                    && let Some(sources) = self.loop_results.get(tuple_name).cloned()
+                {
+                    for ((name, _), source) in names.iter().zip(sources) {
+                        self.loop_fresh
+                            .insert(name.clone(), BTreeSet::from([source]));
+                        self.unpinned.insert(name.clone());
+                    }
+                } else if let Atom::Var(tuple_name) = value
+                    && let Some(sources) = self.loop_fresh.get(tuple_name).cloned()
+                {
+                    let unpinned = self.unpinned.contains(tuple_name);
+                    for (name, _) in names {
+                        self.loop_fresh.insert(name.clone(), sources.clone());
+                        if unpinned {
+                            self.unpinned.insert(name.clone());
+                        }
+                    }
+                }
+                let targets = edges.values();
+                for (index, ((name, ty), enters)) in names.iter().zip(targets).enumerate() {
+                    std::rc::Rc::make_mut(&mut ctx.types).insert(name.clone(), ty.clone());
+                    let x = own(ctx, name);
+                    if let Some(component) = projection(&tuple, index)
+                        && component.f.sort() == x.f.sort()
+                    {
+                        ctx.define(F::eq(x.f.clone(), component.f.clone()));
+                        if name.starts_with('%') {
+                            self.defs.insert(name.clone(), component.f);
+                        }
+                    }
+                    // The binder's type is the component's; what it states beyond it is
+                    // proved here, never only assumed.
+                    let held = projection(&tuple, index).map(|component| component.ty);
+                    let sources = self.component_kept(&tuple, index, &[]);
+                    self.taken(held.as_ref(), sources, enters, &x, *span, ctx);
+                    if name.starts_with('%') {
+                        // Only the top is proved here: below it, the component keeps what
+                        // the tuple has.
+                        let kept = self.component_kept(&tuple, index, &[]);
+                        self.keep_paths(name, None, ty, kept);
+                    }
+                    self.assume_refinements(ctx, &x);
+                }
+                Some(body)
+            }
+            Expr::Unreachable { span, goal } => {
+                // The path after the last arm is infeasible.
+                self.site(
+                    ObligationKind::Exhaustive,
+                    ctx,
+                    Some(F::Bool(false)),
+                    goal.clone(),
+                    *span,
+                    None,
+                );
+                None
+            }
+            Expr::Let {
+                name,
+                ty,
+                value,
+                body,
+                span,
+                written,
+            } => {
+                self.taint(name, value);
+                // A `quiet` expression is its body to the verifier (S-39): the facts of a
+                // task construct it marks are those of the construct.
+                let bound = match value.as_ref() {
+                    Bound::Rhs(rhs) => Err(rhs),
+                    Bound::Expr(inner) => {
+                        let mut inner = inner;
+                        while let Expr::Quiet { body, .. } = inner {
+                            inner = body;
+                        }
+                        Ok(inner)
+                    }
+                };
+                // What the binder's type states and its value has to prove: every
+                // refinement where the source writes the type (`spec/12 §3`), and otherwise
+                // each one that the value's own type does not carry. Below, the binder's
+                // refinements are assumed, so none may be left without one of the two.
+                let mut goals = if *written {
+                    refinements(ty).to_vec()
+                } else {
+                    Vec::new()
+                };
+                let mut component_goals: Vec<(usize, Vec<Refinement>)> = Vec::new();
+                match bound {
+                    Err(rhs) => {
+                        let returned = self.returned.contains(name.as_str());
+                        let flows = self.rhs_flows(rhs, ty, returned, ctx);
+                        if !*written && !refinements(ty).is_empty() {
+                            goals = match &flows.makes {
+                                Made::At(held) => una_core::flow::missing(held, ty)
+                                    .into_iter()
+                                    .cloned()
+                                    .collect(),
+                                Made::Bare(_) | Made::Built | Made::Unknown => {
+                                    refinements(ty).to_vec()
+                                }
+                            };
+                        }
+                        self.rhs(name, ty, rhs, &flows, *span, ctx);
+                    }
+                    // The tuple of a `together` block (`spec/19 §4`): each task is checked
+                    // in the context before the block, with none of its siblings' facts,
+                    // and each component of the tuple is the value of one of its task's
+                    // paths, so each branch's binding carries its facts after the join.
+                    Ok(together @ Expr::Together { tasks, .. }) => {
+                        let mut edges = self.edges(together, Some(ty));
+                        std::rc::Rc::make_mut(&mut ctx.types).insert(name.clone(), ty.clone());
+                        let x = own(ctx, name);
+                        let base = ctx.hyps.len();
+                        let mut paths = Vec::new();
+                        for (index, task) in tasks.iter().enumerate() {
+                            let mut task_leaves = Vec::new();
+                            self.walk(task, ctx, &mut task_leaves);
+                            let enters = edges.take(Part::Task(index));
+                            let (Enters::Into { target, .. }, Some(component)) =
+                                (&enters, projection(&x, index))
+                            else {
+                                self.enter_leaves(&Enters::Unknown, &task_leaves, ctx);
+                                continue;
+                            };
+                            self.returned_functions(ctx, &task_leaves, target, Some(*span), false);
+                            if !task_leaves.is_empty() {
+                                let options: Vec<F> = task_leaves
+                                    .iter()
+                                    .map(|leaf| self.path(leaf, base, &component))
+                                    .collect();
+                                self.tie_join(ctx, &options);
+                                let paths_of = F::or(options);
+                                // A component's own refinements, over its task's paths.
+                                let uncarried = uncarried(&task_leaves, None, &component.ty);
+                                if !uncarried.is_empty() {
+                                    let mut at = ctx.clone();
+                                    at.define(paths_of.clone());
+                                    self.binder_refinements(&uncarried, &component, *span, &at);
+                                }
+                                paths.push(paths_of);
+                            }
+                        }
+                        self.settle(&edges);
+                        for path in paths {
+                            ctx.define(path);
+                        }
+                    }
+                    Ok(inner) => {
+                        self.expected = Some(ty.clone());
+                        let mut inner_leaves = Vec::new();
+                        self.walk(inner, ctx, &mut inner_leaves);
+                        // No path of the bound expression completes, as `fail`: the rest
+                        // is never reached, so it has no obligation and no return (#274).
+                        if inner_leaves.is_empty() {
+                            return None;
+                        }
+                        if !*written {
+                            goals = uncarried(&inner_leaves, None, ty);
+                        }
+                        component_goals = places(ty)
+                            .into_iter()
+                            .filter_map(|(index, component)| {
+                                let index = index?;
+                                let goals = uncarried(&inner_leaves, Some(index), component);
+                                (!goals.is_empty()).then_some((index, goals))
+                            })
+                            .collect();
+                        // ADR 0037 rule 2: the value of each path flows into the binder,
+                        // at the bound expression.
+                        let joined = self.index.branch_joins.contains(span);
+                        let flowed =
+                            self.returned_functions(ctx, &inner_leaves, ty, Some(*span), joined);
+                        if name.starts_with('%') {
+                            self.record_paths(name, ty, &inner_leaves, &flowed);
+                        }
+                        std::rc::Rc::make_mut(&mut ctx.types).insert(name.clone(), ty.clone());
+                        let x = own(ctx, name);
+                        // `spec/03 §7`: a value in the refinement language is selfified;
+                        // `and`, `or`, `implies`, `in` and `is` are branches in Core.
+                        let mut locals = BTreeMap::new();
+                        if let Some(value) = self.pure(inner, ctx, &mut locals)
+                            && value.sort() == x.f.sort()
+                        {
+                            ctx.define(F::eq(x.f.clone(), value.clone()));
+                            if name.starts_with('%') {
+                                self.defs.insert(name.clone(), value);
+                            }
+                        } else if !inner_leaves.is_empty() {
+                            // The binder is the value of one of the paths.
+                            let base = ctx.hyps.len();
+                            let paths: Vec<F> = inner_leaves
+                                .iter()
+                                .map(|leaf| self.path(leaf, base, &x))
+                                .collect();
+                            // A branch that is not in tail position: a binder of some of
+                            // its paths is tied to them (#3088).
+                            self.tie_join(ctx, &paths);
+                            ctx.define(F::or(paths));
+                        }
+                        // ADR 0071 D2: after a loop, a length-preserving binding has its
+                        // length at entry; the others are fresh (D3).
+                        if let Expr::Loop {
+                            source,
+                            state,
+                            init,
+                            body,
+                            on_stop,
+                            span: loop_span,
                             ..
-                        } => {
-                            let key = (handler.module.as_str(), handler.name.as_str());
-                            if let Some(params) = self.index.handlers.get(&key).copied() {
-                                self.arguments(params, args, arg_spans, &ctx);
-                                // ADR 0092 rule 3: the handler's bindings receive the
-                                // context's, and it is charged where it is installed.
-                                let values: Vec<Tv> =
-                                    args.iter().map(|a| self.atom(a, &ctx)).collect();
-                                self.effect_call(
-                                    &ctx,
-                                    key,
-                                    params,
-                                    &values,
-                                    *span,
-                                    &EffectAt::With(handler.name.clone()),
-                                );
-                            } else if key == (una_core::LIMIT_MODULE, una_core::LIMITER) {
-                                // `limiter(at_most, per, waiting)` of `std.limit` (ADR 0117
-                                // rule 9, `spec/27 §10`): the engines provide it, so Core
-                                // declares no handler; its installation carries
-                                // `at_most >= 1`, `per >= 1` and `waiting >= 0`, a
-                                // `refinement` obligation at each argument.
-                                let bounds = ["1", "1", "0"];
-                                for ((arg, arg_span), bound) in
-                                    args.iter().zip(arg_spans).zip(bounds)
+                        } = inner
+                        {
+                            // ADR 0116 V3: after a `for until` with no `stop`, `c` holds.
+                            if let LoopSource::Until {
+                                holds: Some(holds), ..
+                            } = source.as_ref()
+                                && !stops(body)
+                            {
+                                let lookup = |name: &str| match state
+                                    .iter()
+                                    .position(|(state, _)| state == name)
                                 {
-                                    let value = self.atom(arg, &ctx);
-                                    let goal = (value.f.sort() == "Int").then(|| {
-                                        F::op(">=", vec![value.f, F::Int(bound.to_owned())])
-                                    });
-                                    let text = format!("{} >= {bound}", self.text(*arg_span));
-                                    self.site(
-                                        ObligationKind::Refinement,
-                                        &ctx,
-                                        goal,
-                                        text,
-                                        *arg_span,
-                                        None,
-                                    );
+                                    Some(index) => projection(&x, index),
+                                    None => ctx.types.contains_key(name).then(|| own(ctx, name)),
+                                };
+                                let env = Env {
+                                    vars: &lookup,
+                                    it: None,
+                                    result: None,
+                                };
+                                if let Some(holds) = self.term(&holds.term, &env) {
+                                    ctx.assume(holds.f);
                                 }
                             }
-                            None
+                            // The loop's value is the state `on stop` returns, when
+                            // there is the block (`spec/26 §5` rule 6), so the frame
+                            // holds only of what the body and the block both keep.
+                            let preserved = self.after(*loop_span, state, body, on_stop.as_deref());
+                            let sources = state.iter().map(|(name, _)| source_name(name));
+                            self.loop_results.insert(name.clone(), sources.collect());
+                            for (name, ty) in state {
+                                self.loop_collections
+                                    .insert(source_name(name), Collection::of(ty));
+                            }
+                            for (index, ((_, _), atom)) in state.iter().zip(init).enumerate() {
+                                let Some(component) = projection(&x, index) else {
+                                    continue;
+                                };
+                                if !preserved.get(index).copied().unwrap_or(false) {
+                                    continue;
+                                }
+                                let entry = self.atom(atom, ctx);
+                                let (now, then) =
+                                    (self.shape_terms(&component), self.shape_terms(&entry));
+                                if now.len() == then.len() {
+                                    for (now, then) in now.into_iter().zip(then) {
+                                        ctx.define(F::eq(now, then));
+                                    }
+                                }
+                            }
                         }
-                    };
-                    std::rc::Rc::make_mut(&mut ctx.caps).push((cap.clone(), holds));
-                    expr = body;
+                        // The list of a `together for` has one element per task (`spec/19
+                        // §4` rule 2).
+                        if let Expr::TogetherFor { source, .. } = inner
+                            && let Some(length) = self.len(&x)
+                            && let Some(count) = self.task_count(source, ctx)
+                        {
+                            ctx.define(F::eq(length, count));
+                        }
+                    }
                 }
+                if name.starts_with('%') && !self.temps.contains_key(name.as_str()) {
+                    let text = self.text(*span);
+                    self.temps.insert(name.clone(), text);
+                }
+                let x = own(ctx, name);
+                // An assignment's refinement is about the new value; the counterexample
+                // names it apart from the value before (#277).
+                self.assigned = (*written && name.contains('%')).then(|| name.clone());
+                self.binder_refinements(&goals, &x, *span, ctx);
+                self.assigned = None;
+                // The binders that take a tuple apart assume its components' refinements.
+                for (index, goals) in component_goals {
+                    if let Some(component) = projection(&x, index) {
+                        self.binder_refinements(&goals, &component, *span, ctx);
+                    }
+                }
+                self.assume_refinements(ctx, &x);
+                Some(body)
+            }
+            Expr::If {
+                cond,
+                then,
+                otherwise,
+            } => {
+                let condition = self.atom(cond, ctx).f;
+                let mut then_ctx = ctx.clone();
+                then_ctx.assume(condition.clone());
+                self.walk(then, &then_ctx, leaves);
+                ctx.assume(F::not(condition));
+                Some(otherwise)
+            }
+            Expr::Case {
+                scrutinee,
+                arms,
+                otherwise,
+            } => {
+                let value = self.atom(scrutinee, ctx);
+                for arm in arms {
+                    let mut arm_ctx = ctx.clone();
+                    if let Some(tag) = self.tag(&value) {
+                        arm_ctx.assume(F::eq(tag, F::Int(arm.ctor.index.to_string())));
+                    }
+                    for (index, bind) in arm.binds.iter().enumerate() {
+                        let Some(bind) = bind else {
+                            continue;
+                        };
+                        // The binder has the field's type, which is what it holds. With none
+                        // found it has no type and no fact: a refinement it flows into is
+                        // proved there.
+                        let Some(field_ty) = self.index.held_type(&value.ty, arm.ctor.index, index)
+                        else {
+                            std::rc::Rc::make_mut(&mut arm_ctx.types).remove(bind.as_str());
+                            continue;
+                        };
+                        std::rc::Rc::make_mut(&mut arm_ctx.types)
+                            .insert(bind.clone(), field_ty.clone());
+                        // A temporary that unwraps the value of `if none` or `if error`
+                        // shows as the expression it unwraps (final review F-004).
+                        if bind.starts_with('%')
+                            && !self.temps.contains_key(bind.as_str())
+                            && let Atom::Var(scrutinee) = scrutinee
+                        {
+                            let shown = self.show_name(scrutinee);
+                            self.temps.insert(bind.clone(), shown);
+                        }
+                        let x = own(&arm_ctx, bind);
+                        if let Some(field) = self.field(&value, arm.ctor.index, index) {
+                            arm_ctx.define(F::eq(x.f.clone(), field.f));
+                        }
+                        self.assume_refinements(&mut arm_ctx, &x);
+                    }
+                    self.walk(&arm.body, &arm_ctx, leaves);
+                }
+                let Some(otherwise) = otherwise else {
+                    return None;
+                };
+                if let Some(tag) = self.tag(&value) {
+                    for arm in arms {
+                        ctx.assume(F::not(F::eq(
+                            tag.clone(),
+                            F::Int(arm.ctor.index.to_string()),
+                        )));
+                    }
+                }
+                Some(otherwise)
+            }
+            Expr::Fail {
+                ctor: _,
+                args,
+                arg_spans,
+                span,
+            } => {
+                let values: Vec<Tv> = args.iter().map(|a| self.atom(a, ctx)).collect();
+                let fields = Arguments::Each(edges.values());
+                self.enter(&fields, Order::PerArgument, &values, arg_spans, *span, ctx);
+                None
+            }
+            // `skip` or `stop`: the path leaves the body with the state, whose refinements
+            // its rebinds already proved (ADR 0116 V2); the loop's value says nothing but
+            // their types.
+            Expr::Exit { tag, state, span } => {
+                self.enter_state(edges, state, *span, ctx);
+                if *tag == una_core::ExitTag::Next
+                    && let Some(Some(measure)) = self.measures.last().cloned()
+                {
+                    let components: Vec<Option<Tv>> = state
+                        .iter()
+                        .map(|atom| Some(self.atom(atom, ctx)))
+                        .collect();
+                    self.decreases_step(&measure, ctx, &components);
+                }
+                None
+            }
+            Expr::Handle {
+                body,
+                error: _,
+                handler,
+            } => {
+                self.walk(body, ctx, leaves);
+                Some(handler)
+            }
+            // `e within d` (`spec/27 §5`, ADR 0117 rule 5): `d >= 1`, a `refinement`
+            // obligation at `d`; on success the facts of `e` hold as without the deadline,
+            // and a time-out carries none, as any failure.
+            Expr::Within {
+                deadline,
+                deadline_span,
+                body,
+                ..
+            } => {
+                let value = self.atom(deadline, ctx);
+                let goal = (value.f.sort() == "Int")
+                    .then(|| F::op(">=", vec![value.f, F::Int("1".to_owned())]));
+                let text = format!("{} >= 1", self.text(*deadline_span));
+                self.site(
+                    ObligationKind::Refinement,
+                    ctx,
+                    goal,
+                    text,
+                    *deadline_span,
+                    None,
+                );
+                Some(body)
+            }
+            Expr::Attempt { body, span } => {
+                let mut returns = Vec::new();
+                self.walk(body, ctx, &mut returns);
+                leaves.push(Leaf {
+                    hyps: ctx.hyps.clone(),
+                    divisions: ctx.divisions.clone(),
+                    value: None,
+                    span: *span,
+                    returns,
+                    cover: Cover::Attempt,
+                });
+                None
+            }
+            Expr::With { cap, source, body } => {
+                let holds = match source {
+                    Source::Rebind(other) => ctx.binding(other),
+                    Source::Handler {
+                        handler,
+                        args,
+                        arg_spans,
+                        span,
+                        ..
+                    } => {
+                        let key = (handler.module.as_str(), handler.name.as_str());
+                        let values: Vec<Tv> = args.iter().map(|a| self.atom(a, ctx)).collect();
+                        let targets = Arguments::Each(edges.values());
+                        self.enter(&targets, Order::PerArgument, &values, arg_spans, *span, ctx);
+                        if let Some(params) = self.index.handlers.get(&key).copied() {
+                            // ADR 0092 rule 3: the handler's bindings receive the
+                            // context's, and it is charged where it is installed.
+                            self.effect_call(
+                                ctx,
+                                key,
+                                params,
+                                &values,
+                                *span,
+                                &EffectAt::With(handler.name.clone()),
+                            );
+                        } else if key == (una_core::LIMIT_MODULE, una_core::LIMITER) {
+                            // `limiter(at_most, per, waiting)` of `std.limit` (ADR 0117
+                            // rule 9, `spec/27 §10`): the engines provide it, so Core
+                            // declares no handler; its installation carries
+                            // `at_most >= 1`, `per >= 1` and `waiting >= 0`, a
+                            // `refinement` obligation at each argument.
+                            let bounds = ["1", "1", "0"];
+                            for ((arg, arg_span), bound) in args.iter().zip(arg_spans).zip(bounds) {
+                                let value = self.atom(arg, ctx);
+                                let goal = (value.f.sort() == "Int")
+                                    .then(|| F::op(">=", vec![value.f, F::Int(bound.to_owned())]));
+                                let text = format!("{} >= {bound}", self.text(*arg_span));
+                                self.site(
+                                    ObligationKind::Refinement,
+                                    ctx,
+                                    goal,
+                                    text,
+                                    *arg_span,
+                                    None,
+                                );
+                            }
+                        }
+                        None
+                    }
+                };
+                std::rc::Rc::make_mut(&mut ctx.caps).push((cap.clone(), holds));
+                Some(body)
             }
         }
     }
@@ -2978,29 +3228,132 @@ impl<'p, 'i> Walker<'p, 'i> {
         }
     }
 
-    /// `let x: ty = rhs`: the obligations of the right-hand side, then its facts.
-    fn rhs(&mut self, name: &str, ty: &Type, rhs: &'p Rhs, span: Span, ctx: &mut Ctx) {
-        // ADR 0037 rule 2: a function value bound to a binder flows into the binder's type.
-        if let Rhs::Atom(atom @ Atom::Var(_)) = rhs
-            && contains_fn(ty)
-        {
-            let value = self.atom(atom, ctx);
-            let who = self.who(&value);
-            self.fn_flow(&value.ty, ty, &who, span, ctx);
+    /// The values `state` of a loop's state bindings, before the loop or at the end of an
+    /// iteration (`spec/26 §3`): the body assumes the bindings' types of them, so what the own
+    /// type of each does not carry is proved here. The elaborator gives both the binding's
+    /// type, which leaves nothing.
+    fn enter_state(&mut self, edges: &mut Edges, state: &[Atom], span: Span, ctx: &Ctx) {
+        let values: Vec<Tv> = state.iter().map(|atom| self.atom(atom, ctx)).collect();
+        let targets = Arguments::Each(edges.values());
+        self.enter(&targets, Order::PerArgument, &values, &[], span, ctx);
+    }
+
+    /// The values that the paths `leaves` of a task return, each at its own expression, into
+    /// what the task's block answers for them (ADR 0103 rule 3, `spec/27 §6`): an `attempt`'s at
+    /// its `Ok` position (#2858).
+    fn enter_leaves(&mut self, enters: &Enters, leaves: &[Leaf], entry: &Ctx) {
+        for leaf in leaves {
+            match (&leaf.value, enters) {
+                (Some(value), _) => {
+                    let mut ctx = entry.clone();
+                    ctx.hyps = leaf.hyps.clone();
+                    self.enter_one(enters.clone(), value, leaf.span, &ctx);
+                }
+                (None, Enters::Into { target, .. }) => {
+                    self.valueless_flows(entry, leaf, target, None, true);
+                }
+                // The block's own value has no type then, and the flow of it is refused.
+                (None, Enters::Unknown | Enters::Stays(_)) => {}
+            }
         }
-        // ADR 0103 rule 4: the value flows into the binder's nested positions, as an annotated
-        // `let`, an assignment or an `edit` argument's rebind binds it. A binder at the value's
-        // own type gives none. A list literal's elements are its own flows (rule 3). The
-        // refinements of either side count: a contravariant or invariant position proves the
-        // value's.
-        if let Some(source) = self.rhs_type(rhs, ty, ctx)
-            && (has_refinements(ty) || has_refinements(&source))
-        {
-            let what = self.text(span);
-            self.nested_flows(&source, ty, span, &what);
+    }
+
+    /// `let x: ty = rhs`: the obligations of the right-hand side, then its facts.
+    /// `flows` is what its form answers ([`Walker::rhs_flows`]).
+    fn rhs(
+        &mut self,
+        name: &str,
+        ty: &Type,
+        rhs: &'p Rhs,
+        flows: &RhsFlows,
+        span: Span,
+        ctx: &mut Ctx,
+    ) {
+        // ADR 0037 rule 2 and ADR 0103 rule 4: the value flows into the binder's type, whatever
+        // form it has: its function types and its nested positions. A binder at the value's own
+        // type gives none. The refinements of either side count: a contravariant or invariant
+        // position proves the value's.
+        match rhs {
+            Rhs::Atom(atom) => {
+                let value = self.atom(atom, ctx);
+                let who = self.who(&value);
+                let mut settled = Vec::new();
+                for origin in self.origins(&value) {
+                    let mut flow = Flow::new(origin);
+                    flow.part(self, |walker, source| {
+                        walker.value_flow(source, ty, &who, span, ctx);
+                    });
+                    settled.push(flow.end(ty));
+                }
+                if name.starts_with('%') {
+                    for (index, own) in places(ty) {
+                        let kept = match index {
+                            None => settled.clone(),
+                            Some(index) => self.component_kept(&value, index, &settled),
+                        };
+                        self.keep_paths(name, index, own, kept);
+                    }
+                }
+            }
+            Rhs::Prim { .. }
+            | Rhs::Call { .. }
+            | Rhs::Apply { .. }
+            | Rhs::Op { .. }
+            | Rhs::Field { .. }
+            | Rhs::Checked { .. }
+            | Rhs::Declassify { .. } => {
+                let made = match &flows.makes {
+                    Made::At(made) => Some(made.clone()),
+                    // Nothing it holds has a refinement or a function type.
+                    Made::Bare(_) => Some(unrefined(ty)),
+                    Made::Unknown => {
+                        self.unknown_flow(ty, span, span, ctx);
+                        None
+                    }
+                    Made::Built => None,
+                };
+                if let Some(made) = made {
+                    let who = Who {
+                        name: self.text(span),
+                        params: Vec::new(),
+                    };
+                    let made = self.at_base(rhs, ty).unwrap_or(made);
+                    let mut flow = Flow::new(Kept::origin(made));
+                    flow.part(self, |walker, made| {
+                        walker.value_flow(made, ty, &who, span, ctx);
+                    });
+                    // With nothing left out, the value is proved at `ty`, the binder's own type.
+                    if flow.left_out() && name.starts_with('%') {
+                        let kept = flow.end(ty);
+                        for (index, own) in places(ty) {
+                            let kept = match index {
+                                None => Some(kept.clone()),
+                                Some(index) => kept.component(index),
+                            };
+                            self.keep_paths(name, index, own, kept.into_iter().collect());
+                        }
+                    }
+                }
+            }
+            // Built at the binder's type from their arguments, below: each component, each field
+            // at the binder's type arguments, each element (ADR 0103 rule 3).
+            Rhs::Tuple(_) | Rhs::Construct { .. } | Rhs::List(_) => {}
+            // Its own type flows into the binder's once its body is walked, below.
+            Rhs::Lambda { .. } => {}
         }
         std::rc::Rc::make_mut(&mut ctx.types).insert(name.to_owned(), ty.clone());
         let x = own(ctx, name);
+        // Every argument, into what the form answers for it: the one place that does.
+        let (atoms, spans) = forms::arguments(rhs, span);
+        let values: Vec<Tv> = atoms.iter().map(|atom| self.atom(atom, ctx)).collect();
+        let kept = self.enter(&flows.arguments, flows.order, &values, &spans, span, ctx);
+        if let Rhs::Tuple(_) = rhs
+            && name.starts_with('%')
+        {
+            for ((index, own), kept) in places(ty).into_iter().zip(kept) {
+                self.keep_paths(name, index, own, kept);
+            }
+        }
         match rhs {
             Rhs::Atom(atom) => {
                 // ADR 0109 rule 3: an `Int` literal outside the tagged range, which
@@ -3055,144 +3408,13 @@ impl<'p, 'i> Walker<'p, 'i> {
                     self.fixed_facts(*op, *int, args, &values, &x.f, ctx);
                 }
                 if let Prim::Map(op) = prim {
-                    // ADR 0103 rules 3 and 5: `with` and `set` store the key and the value at
-                    // the map's types; a lookup stores nothing, so its key is at its base.
-                    if *op == MapOp::With
-                        && let Some(Type::Base {
-                            base: Base::Named { args: kv, .. },
-                            ..
-                        }) = values.first().map(|map| &map.ty)
-                    {
-                        let kv = kv.clone();
-                        for (index, target) in kv.iter().enumerate() {
-                            if let Some(value) = values.get(index + 1)
-                                && stored_at(target)
-                            {
-                                let at = arg_spans.get(index + 1).copied().unwrap_or(*span);
-                                self.refinement_sites(target, value, at, ctx);
-                            }
-                        }
-                    }
                     self.map_facts(*op, &values, &x, ctx);
                 }
                 if let Prim::Seq(op) = prim {
-                    // ADR 0119 rule 1 and ADR 0103 rule 3: a push stores its item at the
-                    // element type, a flow site with its `refinement` obligations; the other
-                    // operations store nothing.
-                    if matches!(op, SeqOp::PushFront | SeqOp::PushBack)
-                        && let Some(Type::Base {
-                            base: Base::Named { args: element, .. },
-                            ..
-                        }) = values.first().map(|seq| &seq.ty)
-                        && let (Some(target), Some(value)) =
-                            (element.first().cloned(), values.get(1))
-                        && stored_at(&target)
-                    {
-                        let at = arg_spans.get(1).copied().unwrap_or(*span);
-                        self.refinement_sites(&target, value, at, ctx);
-                    }
                     self.seq_facts(*op, &values, &x, ctx);
                 }
                 if let Prim::Priority(op) = prim {
-                    // ADR 0119 rule 1 and ADR 0103 rule 3: a push stores its item at `T` and its
-                    // priority at `P`, each a flow site with its `refinement` obligations; the
-                    // other operations store nothing.
-                    if *op == PriorityOp::Push
-                        && let Some(Type::Base {
-                            base:
-                                Base::Named {
-                                    args: positions, ..
-                                },
-                            ..
-                        }) = values.first().map(|queue| &queue.ty)
-                    {
-                        let positions = positions.clone();
-                        for (index, target) in positions.iter().enumerate() {
-                            if let Some(value) = values.get(index + 1)
-                                && stored_at(target)
-                            {
-                                let at = arg_spans.get(index + 1).copied().unwrap_or(*span);
-                                self.refinement_sites(target, value, at, ctx);
-                            }
-                        }
-                    }
                     self.priority_facts(*op, &values, &x, ctx);
-                }
-                // ADR 0119 rule 1 and ADR 0103 rule 3: `add` and `with` store their item at
-                // the set's item type, a flow site with its `refinement` obligations; a lookup,
-                // `has`, `remove` and `without`, stores nothing.
-                if *prim == Prim::Set(SetOp::With)
-                    && let Some(Type::Base {
-                        base: Base::Named { args: item, .. },
-                        ..
-                    }) = values.first().map(|set| &set.ty)
-                    && let (Some(target), Some(value)) = (item.first().cloned(), values.get(1))
-                    && stored_at(&target)
-                {
-                    let at = arg_spans.get(1).copied().unwrap_or(*span);
-                    self.refinement_sites(&target, value, at, ctx);
-                }
-                // `union` stores the other set's items at the receiver's item type: the other
-                // set flows into the receiver's type, with the obligations of its nested
-                // positions (ADR 0103 rule 4). The other set operations keep only the
-                // receiver's items, so their other set stores nothing.
-                if *prim == Prim::Set(SetOp::Union)
-                    && let (Some(set), Some(other)) = (values.first(), values.get(1))
-                    && let Type::Base {
-                        base: base @ Base::Named { .. },
-                        label,
-                        ..
-                    } = &set.ty
-                    && stored_at(&set.ty)
-                {
-                    let target = Type::Base {
-                        base: base.clone(),
-                        refinements: Vec::new(),
-                        label: label.clone(),
-                    };
-                    let at = arg_spans.get(1).copied().unwrap_or(*span);
-                    self.refinement_sites(&target, other, at, ctx);
-                }
-                // ADR 0119 rule 1 and ADR 0103 rule 3: a hash map's `set`, `with` and the
-                // `with` of `update` store the key and the value at the map's types, and a hash
-                // set's `add` and `with` store the item, each a flow site with its `refinement`
-                // obligations; a lookup stores nothing.
-                if matches!(
-                    prim,
-                    Prim::HashMap(HashMapOp::With) | Prim::HashSet(HashSetOp::With)
-                ) && let Some(Type::Base {
-                    base: Base::Named { args: stored, .. },
-                    ..
-                }) = values.first().map(|table| &table.ty)
-                {
-                    let stored = stored.clone();
-                    for (index, target) in stored.iter().enumerate() {
-                        if let Some(value) = values.get(index + 1)
-                            && stored_at(target)
-                        {
-                            let at = arg_spans.get(index + 1).copied().unwrap_or(*span);
-                            self.refinement_sites(target, value, at, ctx);
-                        }
-                    }
-                }
-                // A hash set's `union` stores the other set's items at the receiver's item
-                // type, as a set's does.
-                if *prim == Prim::HashSet(HashSetOp::Union)
-                    && let (Some(set), Some(other)) = (values.first(), values.get(1))
-                    && let Type::Base {
-                        base: base @ Base::Named { .. },
-                        label,
-                        ..
-                    } = &set.ty
-                    && stored_at(&set.ty)
-                {
-                    let target = Type::Base {
-                        base: base.clone(),
-                        refinements: Vec::new(),
-                        label: label.clone(),
-                    };
-                    let at = arg_spans.get(1).copied().unwrap_or(*span);
-                    self.refinement_sites(&target, other, at, ctx);
                 }
                 // ADR 0119 V2 to V4: the facts of an operation of a set, a hash set or a hash
                 // map.
@@ -3280,12 +3502,12 @@ impl<'p, 'i> Walker<'p, 'i> {
                     // carries their refinements. It returns only values it was given at those
                     // types, each a flow with its obligation, as `fold`'s accumulator is
                     // `initial` or a result of `step`.
-                    if !contract.type_params.is_empty() && has_refinements(&result) {
+                    if !contract.type_params.is_empty() && states_refinement(&result) {
                         let value = Tv {
                             f: x.f.clone(),
                             ty: result.clone(),
                         };
-                        self.assume_refinements(ctx, &value);
+                        self.assume_result(ctx, &value);
                     }
                     if is_prelude(&function.module) {
                         self.text_facts(&function.name, &values, &x, ctx);
@@ -3323,7 +3545,6 @@ impl<'p, 'i> Walker<'p, 'i> {
                         }
                     }
                 } else if let Some((params, formula)) = self.index.predicates.get(&key) {
-                    self.arguments(params, args, arg_spans, ctx);
                     let predicate = self.predicate(function, params, *formula, &values);
                     if let Some(predicate) = predicate {
                         ctx.define(F::eq(x.f.clone(), predicate));
@@ -3332,12 +3553,7 @@ impl<'p, 'i> Walker<'p, 'i> {
             }
             // ADR 0037 rule 7: a call through a function value proves the refinements of its
             // parameters at the arguments and assumes those of its result (T-App).
-            Rhs::Apply {
-                callee,
-                args,
-                arg_spans,
-                span,
-            } => {
+            Rhs::Apply { callee, span, .. } => {
                 let callee_atom = callee;
                 let callee = self.atom(callee, ctx);
                 // ADR 0092 rule 3, as amended: a call of a function value performs its type's
@@ -3360,11 +3576,7 @@ impl<'p, 'i> Walker<'p, 'i> {
                         );
                     }
                 }
-                if let Type::Fn { params, result, .. } = &callee.ty {
-                    for ((param, atom), arg_span) in params.iter().zip(args).zip(arg_spans) {
-                        let value = self.atom(atom, ctx);
-                        self.refinement_sites(param, &value, *arg_span, ctx);
-                    }
+                if let Type::Fn { result, .. } = &callee.ty {
                     let value = Tv {
                         f: x.f.clone(),
                         ty: (**result).clone(),
@@ -3405,13 +3617,7 @@ impl<'p, 'i> Walker<'p, 'i> {
                     self.call(&contract, &values, arg_spans, *span, &x, ctx);
                 }
             }
-            Rhs::Construct {
-                ctor,
-                args,
-                arg_spans,
-            } => {
-                self.fields(&x.ty, ctor, args, arg_spans, ctx);
-                self.field_functions(&x.ty, ctor, args, arg_spans, ctx);
+            Rhs::Construct { ctor, args, .. } => {
                 if let Some(tag) = self.tag(&x) {
                     ctx.define(F::eq(tag, F::Int(ctor.index.to_string())));
                 }
@@ -3447,33 +3653,6 @@ impl<'p, 'i> Walker<'p, 'i> {
                 }
             }
             Rhs::List(items) => {
-                // ADR 0037 rule 2: each function value of a list flows into its element type.
-                if let Type::Base {
-                    base: Base::Named { args, .. },
-                    ..
-                } = ty
-                    && let Some(element) = args.first()
-                    && contains_fn(element)
-                {
-                    for item in items {
-                        let value = self.atom(item, ctx);
-                        let who = self.who(&value);
-                        self.fn_flow(&value.ty, element, &who, span, ctx);
-                    }
-                }
-                // ADR 0103 rule 3: each element flows into a refined element type.
-                if let Type::Base {
-                    base: Base::Named { args, .. },
-                    ..
-                } = ty
-                    && let Some(element) = args.first()
-                    && has_refinements(element)
-                {
-                    for item in items {
-                        let value = self.atom(item, ctx);
-                        self.refined_flow(element, &value, span, ctx);
-                    }
-                }
                 if let Some(len) = self.len(&x) {
                     ctx.define(F::eq(len, F::Int(items.len().to_string())));
                 }
@@ -3510,38 +3689,17 @@ impl<'p, 'i> Walker<'p, 'i> {
                         .map_or_else(|| "the lambda".to_owned(), |f| f.name.clone()),
                     params: params.iter().map(|(p, _)| source_name(p)).collect(),
                 };
-                // The lambda's own type: its parameters, and the result of the function it
-                // stands for, or for a lambda of the source the result its binder expects,
-                // which its body's paths flow into (`spec/12 §3`, returns).
-                let expected = match ty {
-                    Type::Fn { result, .. } => Some(result.as_ref()),
-                    Type::Base { .. } => None,
-                };
-                let result = match (function, body.as_ref()) {
-                    (Some(_), Expr::Let { ty: result, .. }) => Some(result),
-                    (Some(_), _) => None,
-                    (None, _) => {
-                        if let Some(expected) = expected {
-                            self.lambda_result(&inner, &leaves, expected, &who, span);
-                        }
-                        expected
+                // The paths of a lambda of the source return the result its binder expects
+                // (`spec/12 §3`, returns).
+                if let Some(expected) = &flows.returns {
+                    self.lambda_result(&inner, &leaves, expected, &who, span);
+                }
+                // Then its own type flows into its binder's.
+                match &flows.makes {
+                    Made::At(own) => self.value_flow(own, ty, &who, span, ctx),
+                    Made::Bare(_) | Made::Built | Made::Unknown => {
+                        self.unchecked_flow(ctx, "", &who.name, ty, span);
                     }
-                };
-                if let (
-                    Type::Fn {
-                        uses, fails, label, ..
-                    },
-                    Some(result),
-                ) = (ty, result)
-                {
-                    let own_ty = Type::Fn {
-                        params: params.iter().map(|(_, t)| t.clone()).collect(),
-                        result: Box::new(result.clone()),
-                        uses: uses.clone(),
-                        fails: fails.clone(),
-                        label: label.clone(),
-                    };
-                    self.fn_flow(&own_ty, ty, &who, span, ctx);
                 }
                 if name.starts_with('%') {
                     self.lambdas.insert(name.to_owned(), who);
@@ -3552,12 +3710,8 @@ impl<'p, 'i> Walker<'p, 'i> {
                 it,
                 predicate,
                 formula,
-                ctor,
-                args,
-                arg_spans,
                 ..
             } => {
-                self.declared_fields(ctor, args, arg_spans, ctx);
                 let checked = self.atom(value, ctx);
                 // The predicate runs (`spec/03 §4`, `spec/06 §6`): it is walked as code, with
                 // `it` the checked value, so each argument it passes to a predicate's refined
@@ -3596,8 +3750,8 @@ impl<'p, 'i> Walker<'p, 'i> {
                 policy,
                 via,
                 arg,
-                arg_span,
                 span,
+                ..
             } => {
                 // ADR 0092 rule 3: a policy uses as its `via` function does, so the call runs
                 // the `via` with the caller's bindings: a call of it that passes them.
@@ -3612,11 +3766,11 @@ impl<'p, 'i> Walker<'p, 'i> {
                         *span,
                         &EffectAt::Call(via.name.clone()),
                     );
+                } else {
+                    self.index.uncalled(via.qualified(), "function");
                 }
                 let key = (policy.module.as_str(), policy.name.as_str());
-                if let Some((from, to)) = self.index.policies.get(&key) {
-                    let value = self.atom(arg, ctx);
-                    self.refinement_sites(from, &value, *arg_span, ctx);
+                if let Some((_, to)) = self.index.policies.get(&key) {
                     let result = Tv {
                         f: x.f.clone(),
                         ty: (*to).clone(),
@@ -3627,8 +3781,8 @@ impl<'p, 'i> Walker<'p, 'i> {
         }
     }
 
-    /// A call of a function or an operation: refinements of its arguments, its `requires`,
-    /// then the refinements of its result and its `ensures` as facts about `x` (T-Call, T-Op).
+    /// A call of a function or an operation, whose arguments [`Walker::enter`] took: its
+    /// `requires`, then the refinements of its result and its `ensures` as facts about `x` (T-Call, T-Op).
     fn call(
         &mut self,
         contract: &Contract<'_>,
@@ -3638,12 +3792,6 @@ impl<'p, 'i> Walker<'p, 'i> {
         x: &Tv,
         ctx: &mut Ctx,
     ) {
-        for (((_, param_ty), value), arg_span) in contract.params.iter().zip(values).zip(arg_spans)
-        {
-            if self.eta.is_none() {
-                self.refinement_sites(param_ty, value, *arg_span, ctx);
-            }
-        }
         let by_name: BTreeMap<&str, Tv> = contract
             .params
             .iter()
@@ -3771,7 +3919,7 @@ impl<'p, 'i> Walker<'p, 'i> {
             f: x.f.clone(),
             ty: contract.result.clone(),
         };
-        self.assume_refinements(ctx, &result);
+        self.assume_result(ctx, &result);
         for clause in contract.ensures {
             let env = Env {
                 vars: &vars,
@@ -3784,709 +3932,91 @@ impl<'p, 'i> Walker<'p, 'i> {
         }
     }
 
-    /// The arguments of a construction of `owner` into its fields, at the kind's type
-    /// arguments: one `refinement` obligation per refinement of the field type, and for a
-    /// kind without type arguments, the flows of its function fields too; a generic kind's,
-    /// the prelude's `Some`, `Ok` and `Err` included, are [`Walker::field_functions`]'s. A
-    /// field at a refined type argument, as `Box(value: n)` at `Box[Pos]`, is an obligation
-    /// (ADR 0103 rule 3).
-    fn fields(&mut self, owner: &Type, ctor: &Ctor, args: &[Atom], arg_spans: &[Span], ctx: &Ctx) {
-        let generic = match owner {
-            Type::Base {
-                base: Base::Named { module, name, args },
-                ..
-            } => self.index.prelude_kind(module, name) || !args.is_empty(),
-            Type::Base { .. } | Type::Fn { .. } => false,
-        };
-        for (index, (atom, span)) in args.iter().zip(arg_spans).enumerate() {
-            let Some(field_ty) = self.index.field_type(owner, ctor.index, index) else {
-                continue;
-            };
-            let value = self.atom(atom, ctx);
-            if generic {
-                self.refined_flow(&field_ty, &value, *span, ctx);
-            } else {
-                self.refinement_sites(&field_ty, &value, *span, ctx);
-            }
-        }
-    }
-
-    /// The fields of a failure, a kind without type arguments: refinement obligations at
-    /// each, at the declared field types.
-    fn declared_fields(&mut self, ctor: &Ctor, args: &[Atom], arg_spans: &[Span], ctx: &Ctx) {
-        let variants = if self.index.prelude_kind(&ctor.kind.module, &ctor.kind.name) {
-            None
-        } else {
-            self.index
-                .kinds
-                .get(&(ctor.kind.module.as_str(), ctor.kind.name.as_str()))
-        };
-        let Some(kind) = variants else {
-            return;
-        };
-        let Some(variant) = kind.variants.get(ctor.index) else {
-            return;
-        };
-        let params: Vec<(Name, Type)> = variant.fields.clone();
-        for (((_, field_ty), atom), span) in params.iter().zip(args).zip(arg_spans) {
-            let value = self.atom(atom, ctx);
-            self.refinement_sites(field_ty, &value, *span, ctx);
-        }
-    }
-
-    /// Arguments into declared parameters: refinement obligations.
-    fn arguments(&mut self, params: &[(Name, Type)], args: &[Atom], arg_spans: &[Span], ctx: &Ctx) {
-        for (((_, ty), atom), span) in params.iter().zip(args).zip(arg_spans) {
-            let value = self.atom(atom, ctx);
-            self.refinement_sites(ty, &value, *span, ctx);
-        }
-    }
-
-    /// The type of the value that `rhs` makes, before it is bound, for the flow into the
-    /// binder's nested positions (ADR 0103 rule 4). Total over the forms of a right-hand side,
-    /// with no catch-all: a new form does not compile until it says what it makes. A form
-    /// whose type cannot be found gives the binder's type with every refinement removed, so
-    /// each refined nested position of the binder is an obligation with no fact behind it,
-    /// refuted or unknown, never skipped. `None` only for the forms whose flows into the
-    /// binder are their own, each named below.
-    fn rhs_type(&mut self, rhs: &Rhs, binder: &Type, ctx: &Ctx) -> Option<Type> {
-        let unknown = || unrefined(binder);
-        match rhs {
-            Rhs::Atom(atom) => Some(self.atom(atom, ctx).ty),
-            Rhs::Tuple(items) => Some(Type::Base {
-                base: Base::Tuple(items.iter().map(|item| self.atom(item, ctx).ty).collect()),
-                refinements: Vec::new(),
-                label: type_label(binder).clone(),
-            }),
-            Rhs::Prim { prim, args, .. } => Some(match prim {
-                Prim::Map(op) => {
-                    let receiver = args.first().map(|map| self.atom(map, ctx).ty);
-                    match receiver {
-                        Some(Type::Base {
-                            base: Base::Named { module, name, args },
-                            ..
-                        }) if is_prelude(&module) && name == "Map" && args.len() == 2 => {
-                            let named = |name: &str, args: Vec<Type>| Type::Base {
-                                base: Base::Named {
-                                    module: module.clone(),
-                                    name: name.to_owned(),
-                                    args,
-                                },
-                                refinements: Vec::new(),
-                                label: type_label(binder).clone(),
-                            };
-                            let Ok([key, value]) = <[Type; 2]>::try_from(args) else {
-                                return Some(unknown());
-                            };
-                            match op {
-                                MapOp::Has => unknown(),
-                                MapOp::Get => named("Option", vec![value]),
-                                MapOp::With | MapOp::Without => named("Map", vec![key, value]),
-                                MapOp::Keys => named("List", vec![key]),
-                                MapOp::Values => named("List", vec![value]),
-                                MapOp::Entries => {
-                                    named("List", vec![named("Entry", vec![key, value])])
-                                }
-                            }
-                        }
-                        _ => unknown(),
-                    }
-                }
-                // ADR 0119 V6: what a priority queue gives back carries its item or priority
-                // position's refinements, as an element of a list does (ADR 0103 rule 6), and an
-                // update gives a queue of the receiver's type.
-                Prim::Priority(op) => {
-                    let receiver = args.first().map(|queue| self.atom(queue, ctx).ty);
-                    let positions = receiver
-                        .as_ref()
-                        .and_then(priority_positions)
-                        .map(|(item, priority)| (item.clone(), priority.clone()));
-                    match (receiver, positions) {
-                        (Some(queue), Some((item, priority))) => {
-                            let wrapped = |module: &str, name: &str, args: Vec<Type>| Type::Base {
-                                base: Base::Named {
-                                    module: module.to_owned(),
-                                    name: name.to_owned(),
-                                    args,
-                                },
-                                refinements: Vec::new(),
-                                label: type_label(binder).clone(),
-                            };
-                            let prelude = una_core::PRELUDE_MODULE;
-                            match op {
-                                PriorityOp::Peek => wrapped(prelude, "Option", vec![item]),
-                                PriorityOp::PeekPriority => {
-                                    wrapped(prelude, "Option", vec![priority])
-                                }
-                                PriorityOp::PeekRanked => {
-                                    let ranked = Type::Base {
-                                        base: Base::Named {
-                                            module: una_core::COLLECTIONS_MODULE.to_owned(),
-                                            name: "Ranked".to_owned(),
-                                            args: vec![item, priority],
-                                        },
-                                        refinements: Vec::new(),
-                                        label: type_label(binder).clone(),
-                                    };
-                                    wrapped(prelude, "Option", vec![ranked])
-                                }
-                                PriorityOp::Items => wrapped(prelude, "List", vec![item]),
-                                PriorityOp::Push | PriorityOp::Pop => queue,
-                            }
-                        }
-                        _ => unknown(),
-                    }
-                }
-                // Scalars: their binder has no nested position.
-                Prim::Add
-                | Prim::Sub
-                | Prim::Mul
-                | Prim::Div
-                | Prim::Mod
-                | Prim::Neg
-                | Prim::Eq
-                | Prim::Ne
-                | Prim::Lt
-                | Prim::Le
-                | Prim::Gt
-                | Prim::Ge
-                | Prim::Not
-                | Prim::Len
-                | Prim::Concat
-                | Prim::ToText
-                | Prim::Convert(_)
-                | Prim::Fixed(..)
-                | Prim::Float(_)
-                | Prim::Shape(_)
-                | Prim::Float32(_)
-                // A decimal's `Option` results have no fact behind their nested positions.
-                | Prim::Decimal(_)
-                // A bit set's items are `Int`, with no refinement: nothing it gives back has a
-                // refined nested position.
-                | Prim::BitSet(_) => unknown(),
-                // ADR 0119 V6: what a `Stack` or a `Queue` gives back carries its element
-                // position's refinements, as an element of a list does (ADR 0103 rule 6), and an
-                // update gives a sequence of the receiver's type.
-                Prim::Seq(op) => {
-                    let receiver = args.first().map(|seq| self.atom(seq, ctx).ty);
-                    let element = receiver.as_ref().and_then(seq_element).cloned();
-                    match (receiver, element) {
-                        (Some(sequence), Some(element)) => {
-                            let wrapped = |name: &str| Type::Base {
-                                base: Base::Named {
-                                    module: una_core::PRELUDE_MODULE.to_owned(),
-                                    name: name.to_owned(),
-                                    args: vec![element.clone()],
-                                },
-                                refinements: Vec::new(),
-                                label: type_label(binder).clone(),
-                            };
-                            match op {
-                                SeqOp::PeekFront | SeqOp::PeekBack => wrapped("Option"),
-                                SeqOp::Items => wrapped("List"),
-                                SeqOp::PushFront
-                                | SeqOp::PushBack
-                                | SeqOp::PopFront
-                                | SeqOp::PopBack => sequence,
-                            }
-                        }
-                        _ => unknown(),
-                    }
-                }
-                // ADR 0119 V6: an item a set gives back carries its position's refinements,
-                // as an element of a list does (ADR 0103 rule 6).
-                Prim::Set(op) => {
-                    let receiver = args.first().map(|set| self.atom(set, ctx).ty);
-                    match (op, receiver) {
-                        (
-                            SetOp::First | SetOp::Last | SetOp::Between | SetOp::Items,
-                            Some(Type::Base {
-                                base: Base::Named { module, name, args },
-                                ..
-                            }),
-                        ) if is_collection(&module, &name) && name == "Set" && args.len() == 1 => {
-                            let wrapper = match op {
-                                SetOp::First | SetOp::Last => "Option",
-                                _ => "List",
-                            };
-                            Type::Base {
-                                base: Base::Named {
-                                    module: una_core::PRELUDE_MODULE.to_owned(),
-                                    name: wrapper.to_owned(),
-                                    args,
-                                },
-                                refinements: Vec::new(),
-                                label: type_label(binder).clone(),
-                            }
-                        }
-                        // A set that an update or a set operation gives holds the receiver's
-                        // items, and the items `add`, `with` and `union` store, each a flow
-                        // site of its own: its type is the receiver's, as a map's `with` is.
-                        (
-                            SetOp::With
-                            | SetOp::Without
-                            | SetOp::Union
-                            | SetOp::Intersection
-                            | SetOp::Difference,
-                            Some(Type::Base {
-                                base: base @ Base::Named { .. },
-                                ..
-                            }),
-                        ) if matches!(
-                            &base,
-                            Base::Named { module, name, args }
-                                if is_collection(module, name) && name == "Set" && args.len() == 1
-                        ) =>
-                        {
-                            Type::Base {
-                                base,
-                                refinements: Vec::new(),
-                                label: type_label(binder).clone(),
-                            }
-                        }
-                        _ => unknown(),
-                    }
-                }
-                // ADR 0119 V6: what a hash map or a hash set gives back carries its position's
-                // refinements, as for a map (ADR 0103 rule 6), and an update or a set operation
-                // gives a table of the receiver's type, each stored key, value and item a flow
-                // site of its own.
-                Prim::HashMap(op) => {
-                    let receiver = args.first().map(|map| self.atom(map, ctx).ty);
-                    match receiver {
-                        Some(Type::Base {
-                            base: base @ Base::Named { .. },
-                            ..
-                        }) if matches!(
-                            &base,
-                            Base::Named { module, name, args }
-                                if is_collection(module, name) && name == "HashMap" && args.len() == 2
-                        ) =>
-                        {
-                            let Base::Named { args: kv, .. } = &base else {
-                                return Some(unknown());
-                            };
-                            let Ok([key, value]) = <[Type; 2]>::try_from(kv.clone()) else {
-                                return Some(unknown());
-                            };
-                            let named = |name: &str, args: Vec<Type>| Type::Base {
-                                base: Base::Named {
-                                    module: una_core::PRELUDE_MODULE.to_owned(),
-                                    name: name.to_owned(),
-                                    args,
-                                },
-                                refinements: Vec::new(),
-                                label: type_label(binder).clone(),
-                            };
-                            match op {
-                                HashMapOp::Has | HashMapOp::SameEntries => unknown(),
-                                HashMapOp::Get => named("Option", vec![value]),
-                                HashMapOp::With | HashMapOp::Without => Type::Base {
-                                    base,
-                                    refinements: Vec::new(),
-                                    label: type_label(binder).clone(),
-                                },
-                                HashMapOp::Keys => named("List", vec![key]),
-                                HashMapOp::Values => named("List", vec![value]),
-                                HashMapOp::Entries => {
-                                    named("List", vec![named("Entry", vec![key, value])])
-                                }
-                            }
-                        }
-                        _ => unknown(),
-                    }
-                }
-                Prim::HashSet(op) => {
-                    let receiver = args.first().map(|set| self.atom(set, ctx).ty);
-                    match (op, receiver) {
-                        (
-                            HashSetOp::Items,
-                            Some(Type::Base {
-                                base: Base::Named { module, name, args },
-                                ..
-                            }),
-                        ) if is_collection(&module, &name)
-                            && name == "HashSet"
-                            && args.len() == 1 =>
-                        {
-                            Type::Base {
-                                base: Base::Named {
-                                    module: una_core::PRELUDE_MODULE.to_owned(),
-                                    name: "List".to_owned(),
-                                    args,
-                                },
-                                refinements: Vec::new(),
-                                label: type_label(binder).clone(),
-                            }
-                        }
-                        (
-                            HashSetOp::With
-                            | HashSetOp::Without
-                            | HashSetOp::Union
-                            | HashSetOp::Intersection
-                            | HashSetOp::Difference,
-                            Some(Type::Base {
-                                base: base @ Base::Named { .. },
-                                ..
-                            }),
-                        ) if matches!(
-                            &base,
-                            Base::Named { module, name, args }
-                                if is_collection(module, name) && name == "HashSet" && args.len() == 1
-                        ) =>
-                        {
-                            Type::Base {
-                                base,
-                                refinements: Vec::new(),
-                                label: type_label(binder).clone(),
-                            }
-                        }
-                        _ => unknown(),
-                    }
-                }
-            }),
-            Rhs::Call {
-                function,
-                type_args,
-                ..
-            } => {
-                let key = (function.module.as_str(), function.name.as_str());
-                Some(match self.index.contracts.get(&key) {
-                    Some(contract) => substitute(contract.result, contract.type_params, type_args),
-                    // A predicate: `Bool`.
-                    None => unknown(),
-                })
-            }
-            Rhs::Apply { callee, .. } => Some(match self.atom(callee, ctx).ty {
-                Type::Fn { result, .. } => (*result).clone(),
-                Type::Base { .. } => unknown(),
-            }),
-            Rhs::Op {
-                capability_path,
-                op,
-                ..
-            } => Some(
-                self.index
-                    .operation(capability_path, op)
-                    .map_or_else(unknown, |signature| signature.result.clone()),
-            ),
-            Rhs::Field { value, index, .. } => {
-                let record = self.atom(value, ctx);
-                Some(
-                    self.index
-                        .field_type(&record.ty, 0, *index)
-                        .unwrap_or_else(unknown),
-                )
-            }
-            // `checked(a, φ, …)` is `a`: the predicate says nothing of its nested positions.
-            Rhs::Checked { value, .. } => Some(self.atom(value, ctx).ty),
-            // A policy's result has its `to` type.
-            Rhs::Declassify { policy, .. } => {
-                let key = (policy.module.as_str(), policy.name.as_str());
-                Some(
-                    self.index
-                        .policies
-                        .get(&key)
-                        .map_or_else(unknown, |(_, to)| (*to).clone()),
-                )
-            }
-            // Own flows: each field into the instantiated field type (`fields`), each element
-            // into the element type (rule 3), and a lambda's own type against the binder's
-            // (`fn_flow`, ADR 0037).
-            Rhs::Construct { .. } | Rhs::List(_) | Rhs::Lambda { .. } => None,
-        }
-    }
-
-    /// A value flowing into `target`: one `refinement` obligation per refinement, at the
-    /// value (`spec/12 §3`), and for a function value, the obligations of its function type
-    /// (ADR 0037 rule 2).
-    fn refinement_sites(&mut self, target: &Type, value: &Tv, span: Span, ctx: &Ctx) {
-        if contains_fn(target) {
-            let who = self.who(value);
-            self.fn_flow(&value.ty, target, &who, span, ctx);
-        }
-        self.refined_flow(target, value, span, ctx);
-    }
-
-    /// [`Walker::refinement_sites`] without the flows of function types: one obligation per
-    /// refinement of `target`, and those of its nested positions (ADR 0103 rule 4).
-    fn refined_flow(&mut self, target: &Type, value: &Tv, span: Span, ctx: &Ctx) {
-        let value_text = self.text(span);
-        // ADR 0103 rule 4: the nested positions of the target, by variance.
-        self.nested_flows(&value.ty, target, span, &value_text);
-        for refinement in refinements(target) {
-            let env = Env {
-                vars: &|_| None,
-                it: Some(value.clone()),
-                result: None,
-            };
-            let goal = self.term(&refinement.clause.term, &env);
-            let text = instantiate(&refinement.clause, &value_text);
-            self.site(
-                ObligationKind::Refinement,
-                ctx,
-                goal.map(|g| g.f),
-                text,
-                span,
-                refinement
-                    .clause
-                    .span
-                    .map(|span| (span, clause_role(refinement))),
-            );
-        }
-    }
-
     // ----- function types (ADR 0037) -----
 
-    /// The values of the normal return paths `leaves` flowing into `target`, a declared result
-    /// or a binder: their nested positions (ADR 0103 rule 4), and when `target` holds a
-    /// function type, its flows (ADR 0037 rule 2), at each returned expression, or at `at`,
-    /// the expression a binder is bound to. With `joined`, the bound expression is a join whose
-    /// function-type flows sit at each completing branch, from edition `0.3` (ADR 0103,
-    /// amendment of 2026-12-20, item 1). The top refinements of `target` are the caller's.
-    fn returned_functions(
-        &mut self,
-        entry: &Ctx,
-        leaves: &[Leaf],
-        target: &Type,
-        at: Option<Span>,
-        joined: bool,
-    ) {
-        // Each path at its own value, as a function's returns are, a bound expression's too.
-        // A path with no value is never skipped (#2858).
-        for leaf in leaves {
-            let Some(value) = &leaf.value else {
-                self.valueless_flows(entry, leaf, target, at, false);
-                continue;
-            };
-            let what = self.text(leaf.span);
-            self.nested_flows(&value.ty, target, leaf.span, &what);
-        }
-        if !contains_fn(target) {
-            return;
-        }
-        for leaf in leaves {
-            let Some(value) = &leaf.value else {
-                continue;
-            };
-            let mut ctx = entry.clone();
-            ctx.hyps = leaf.hyps.clone();
-            let who = self.who(value);
-            // ADR 0103, amendment of 2026-12-20, item 1: at a join, "the value's span" of
-            // `spec/12 §3` is the completing branch's, from edition `0.3`; editions `0.1` and
-            // `0.2` keep the bound expression's.
-            let site = if joined {
-                leaf.span
-            } else {
-                at.unwrap_or(leaf.span)
-            };
-            self.fn_flow(&value.ty, target, &who, site, &ctx);
-        }
-    }
-
-    /// The values of `leaf`, a path with no value, flowing into `target` (`spec/12 §3`, #2858):
-    /// an `attempt`'s through the `Ok` position ([`Walker::attempt_flows`]), a loop's at the
-    /// types of its state; a `together for` or `first of` whose own rule checked them gives
-    /// none. Any other is refused when `target` holds a refinement, a function type's
-    /// included. With `top`, the top refinements of `target` are this flow's, which a path
-    /// with no value cannot state; without it they are the caller's, over the path's facts.
-    fn valueless_flows(
-        &mut self,
-        entry: &Ctx,
-        leaf: &Leaf,
-        target: &Type,
-        at: Option<Span>,
-        top: bool,
-    ) {
-        if let Cover::Checked = leaf.cover {
-            return;
-        }
-        let mut ctx = entry.clone();
-        ctx.hyps = leaf.hyps.clone();
-        ctx.divisions = leaf.divisions.clone();
-        let what = self.text(leaf.span);
-        if top && !refinements(target).is_empty() {
-            self.unchecked_flow(&ctx, "", &what, target, leaf.span);
-        }
-        match &leaf.cover {
-            Cover::Attempt => self.attempt_flows(&ctx, leaf, target, at, "", &what),
-            Cover::Typed(ty) => self.nested_flows(ty, target, leaf.span, &what),
-            Cover::Checked => {}
-            Cover::Value | Cover::Unchecked => {
-                if may_differ(target) {
-                    self.unchecked_flow(&ctx, "", &what, target, leaf.span);
-                }
-            }
-        }
-    }
-
-    /// The values of an `attempt` flowing into `target` (`spec/06 §5`, `spec/12 §3`, #2858).
-    /// Each normal return of the attempted call is an `Ok` value, so it flows into the `Ok`
-    /// position of `target`, `arg 1`: its nested positions by [`Walker::nested_flows`], the top
-    /// refinements of the position under the facts of its return path, among them the callee's
-    /// `ensures` and the refinements of its declared result, and a function value by
-    /// [`Walker::fn_flow`] (ADR 0037 rule 2), at `at` or at the `attempt`. A failure carries
-    /// no value of the callee's, so a refinement at the `Err` position is refused, as is a
-    /// target that is not a `Result`. `path` is the position of `target` in the flow's type.
-    fn attempt_flows(
-        &mut self,
-        ctx: &Ctx,
-        leaf: &Leaf,
-        target: &Type,
-        at: Option<Span>,
-        path: &str,
-        what: &str,
-    ) {
-        let (ok, err) = match target {
-            Type::Base {
-                base: Base::Named { module, name, args },
-                ..
-            } if name == "Result" && self.index.prelude_kind(module, name) => {
-                match args.as_slice() {
-                    [ok, err] => (ok, err),
-                    _ => {
-                        self.unchecked_flow(ctx, path, what, target, leaf.span);
-                        return;
-                    }
-                }
-            }
-            _ => {
-                if may_differ(target) {
-                    self.unchecked_flow(ctx, path, what, target, leaf.span);
-                }
-                return;
-            }
+    /// The types `value` can have, one per path that gives it ([`Walker::paths`]), or its own.
+    /// Every path's value has one of them, so a target that each flows into holds of `value`.
+    fn origins(&self, value: &Tv) -> Vec<Kept> {
+        let paths = match &value.f {
+            F::Const(constant) => self.paths.get(&(constant.name.clone(), None)),
+            _ => None,
         };
-        // The failure's type is the callee's `fails`, the same as `err` but for refinements,
-        // which tier 1 does not follow: a refinement of `err`, or a position where the
-        // failure's own refinements would count (a function type, a type argument that is not
-        // covariant), is refused.
-        let mut found = Vec::new();
-        self.index
-            .flow_kinds
-            .nested_positions(err, err, Variance::Covariant, "", &mut found);
-        if has_refinements(err)
-            || contains_fn(err)
-            || found
+        paths
+            .cloned()
+            .unwrap_or_else(|| vec![Kept::origin(value.ty.clone())])
+    }
+
+    /// The types of [`Walker::origins`].
+    fn sources(&self, value: &Tv) -> Vec<Type> {
+        self.origins(value)
+            .iter()
+            .map(|origin| origin.ty().clone())
+            .collect()
+    }
+
+    /// What is kept for the component `index` of the tuple `value`, one per path that gives it,
+    /// once the whole has flowed into a binder that keeps `whole`: the component of each type
+    /// the tuple is proved at, and otherwise the component's own origins.
+    fn component_kept(&self, value: &Tv, index: usize, whole: &[Kept]) -> Vec<Kept> {
+        if !whole.is_empty() && whole.iter().all(Kept::proved) {
+            return whole
                 .iter()
-                .any(|position| position.variance != Variance::Covariant)
-        {
-            self.unchecked_flow(ctx, &position(path, "arg 2"), what, err, leaf.span);
-        }
-        let ok_path = position(path, "arg 1");
-        for returned in &leaf.returns {
-            let mut path_ctx = ctx.clone();
-            path_ctx.hyps = returned.hyps.clone();
-            path_ctx.divisions = returned.divisions.clone();
-            let Some(value) = &returned.value else {
-                // A returned `attempt`: its values one position deeper, with no value to
-                // state the top refinements of `ok` of. Any other is unchecked.
-                if let Cover::Attempt = returned.cover {
-                    if !refinements(ok).is_empty() {
-                        self.unchecked_flow(&path_ctx, &ok_path, what, ok, leaf.span);
-                    }
-                    self.attempt_flows(&path_ctx, returned, ok, at, &ok_path, what);
-                } else {
-                    self.unchecked_flow(&path_ctx, &ok_path, what, ok, leaf.span);
-                }
-                continue;
-            };
-            // The refinements of either side count: a contravariant or invariant position
-            // proves the value's, as `fn(Pos) -> Int` into `fn(Int) -> Int` does.
-            if !has_refinements(ok) && !has_refinements(&value.ty) {
-                continue;
-            }
-            self.nested_flows_at(&value.ty, ok, &ok_path, leaf.span, what);
-            let shown_binder: String = ok_path
-                .chars()
-                .map(|c| if c == ' ' || c == '.' { '_' } else { c })
+                .filter_map(|kept| kept.component(index))
                 .collect();
-            for refinement in refinements(ok) {
-                let shown = instantiate(&refinement.clause, &shown_binder);
-                // The value is the callee's: the repair is in its type or its contract.
-                let repair = format!(
-                    "give the function called by `{what}` a result type with the refinement `{}`, or an `ensures` clause that implies it",
-                    refinement.name
-                );
-                self.flow_obligation(
-                    &path_ctx,
-                    refinement,
-                    value,
-                    format!("{ok_path} of {what}: {shown}"),
-                    leaf.span,
-                    repair,
-                );
-            }
-            if contains_fn(ok) || contains_fn(&value.ty) {
-                let who = self.who(value);
-                self.fn_flow(&value.ty, ok, &who, at.unwrap_or(leaf.span), &path_ctx);
-            }
         }
+        let paths = match &value.f {
+            F::Const(constant) => self.paths.get(&(constant.name.clone(), Some(index))),
+            _ => None,
+        };
+        paths.cloned().unwrap_or_else(|| {
+            let component = projection(value, index).map(|component| Kept::origin(component.ty));
+            component.into_iter().collect()
+        })
     }
 
-    /// A value that no rule of tier 1 checks flowing into `target`, which holds a refinement,
-    /// a function type or a type argument (#2858): outside the encoding, so unknown by
-    /// construction (U5002), never proven and never skipped. No query is sent, and its one
-    /// repair is a binder at a type tier 1 checks.
-    fn unchecked_flow(&mut self, ctx: &Ctx, path: &str, what: &str, target: &Type, span: Span) {
-        let at = if path.is_empty() {
-            what.to_owned()
-        } else {
-            format!("{path} of {what}")
-        };
-        let shown = show_type(target);
-        let text = format!("the values of {at} have the type {shown}");
-        let mut place = self.place(ObligationKind::Refinement, None);
-        place.unknown = Some(format!(
-            "tier 1 cannot follow the values of this expression into `{shown}`"
-        ));
-        place.flow = Some(format!(
-            "bind the value with an annotated `const` first, at its own type, and let that binder flow into `{shown}`"
-        ));
-        self.push(
-            ObligationKind::Refinement,
-            text,
-            span,
-            None,
-            Vec::new(),
-            self.shown_hypotheses(&ctx.hyps),
-            vec![F::Bool(false)],
-            ctx,
-            place,
-            vec![ctx.divisions.to_vec()],
-        );
-    }
-
-    /// The fields of a constructed value of type `owner` that hold function types, at the
-    /// kind's type arguments, the prelude's `Some`, `Ok` and `Err` included (ADR 0037 rule 2).
-    /// The fields of a kind without type arguments are [`Walker::fields`]'s.
-    fn field_functions(
-        &mut self,
-        owner: &Type,
-        ctor: &Ctor,
-        args: &[Atom],
-        arg_spans: &[Span],
-        ctx: &Ctx,
-    ) {
-        let generic = match owner {
-            Type::Base {
-                base: Base::Named { module, name, args },
-                ..
-            } => self.index.prelude_kind(module, name) || !args.is_empty(),
-            Type::Base { .. } | Type::Fn { .. } => false,
-        };
-        if !generic {
+    /// Keeps `kept` as the types that the paths of the temporary `name`, or of its component
+    /// `index`, give it. With none, or only its own type `own`, it has `own` alone: a flow from
+    /// it is never left without a source. In editions `0.1` and `0.2` it has `own` beside them,
+    /// so the whole value flows too: those editions refuse a join whose own type does not carry
+    /// what its target states, though each branch does (ADR 0103, amendment of 2026-12-08).
+    fn keep_paths(&mut self, name: &str, index: Option<usize>, own: &Type, mut kept: Vec<Kept>) {
+        let key = (name.to_owned(), index);
+        if kept.iter().all(|kept| kept.ty() == own) {
+            self.paths.remove(&key);
             return;
         }
-        for (index, (atom, span)) in args.iter().zip(arg_spans).enumerate() {
-            let Some(field) = self.index.field_type(owner, ctor.index, index) else {
-                continue;
-            };
-            if contains_fn(&field) {
-                let value = self.atom(atom, ctx);
-                let who = self.who(&value);
-                self.fn_flow(&value.ty, &field, &who, *span, ctx);
+        if self.index.whole_joins.contains(self.module) && !kept.iter().any(|kept| kept.ty() == own)
+        {
+            kept.push(Kept::origin(own.clone()));
+        }
+        self.paths.insert(key, kept);
+    }
+
+    /// Records the types that the paths `leaves` give the temporary `name` of type `ty`, where
+    /// `flowed` is what each path's flow into it keeps. A path that has no value to type leaves
+    /// the temporary at `ty`: its flow is refused or proved by a rule of its own. Linear in the
+    /// paths and the components, but for the comparison of the types.
+    fn record_paths(&mut self, name: &str, ty: &Type, leaves: &[Leaf], flowed: &[Vec<Kept>]) {
+        for (index, own) in places(ty) {
+            let mut types: Vec<Kept> = Vec::new();
+            let mut typed = true;
+            for (leaf, whole) in leaves.iter().zip(flowed) {
+                let kept = match (&leaf.value, index) {
+                    (Some(value), Some(index)) => self.component_kept(value, index, whole),
+                    (Some(_), None) => whole.clone(),
+                    (None, _) => Vec::new(),
+                };
+                typed &= !kept.is_empty();
+                for one in kept {
+                    if !types.contains(&one) {
+                        types.push(one);
+                    }
+                }
             }
+            if !typed {
+                types.clear();
+            }
+            self.keep_paths(name, index, own, types);
         }
     }
 
@@ -4515,284 +4045,6 @@ impl<'p, 'i> Walker<'p, 'i> {
     fn fresh_binder(&mut self, name: &str) -> Name {
         self.fresh += 1;
         format!("{name}%f{}", self.fresh)
-    }
-
-    /// A value of type `source` flowing into `target` at its nested positions (ADR 0103 rule
-    /// 4): at each refined position of `target` that `source` reaches, one `refinement`
-    /// obligation per refinement that the same position of `source` does not carry, over a
-    /// fresh binder that holds the refinements of `source` there. Covariant positions prove
-    /// the target's refinements, contravariant ones the source's, invariant ones both. The
-    /// obligations are closed: a kind's refinement speaks only of `it`, so no hypothesis of the
-    /// path context is needed, and the same pair of refinements gives the same query wherever
-    /// it is compared. The top position is [`Walker::refinement_sites`]'s, and the parameters
-    /// and result of a function type are [`Walker::fn_flow`]'s. Linear in the size of the
-    /// types.
-    fn nested_flows(&mut self, source: &Type, target: &Type, span: Span, what: &str) {
-        self.nested_flows_at(source, target, "", span, &format!("`{what}`"));
-    }
-
-    /// [`Walker::nested_flows`] of a value at the position `path` of the flow's type, as the
-    /// `Ok` value of an `attempt` (#2858). `subject` names the value as the goal shows it.
-    fn nested_flows_at(
-        &mut self,
-        source: &Type,
-        target: &Type,
-        path: &str,
-        span: Span,
-        subject: &str,
-    ) {
-        let mut found = Vec::new();
-        self.index.flow_kinds.nested_positions(
-            source,
-            target,
-            Variance::Covariant,
-            path,
-            &mut found,
-        );
-        for position in found {
-            if position.variance != Variance::Contravariant {
-                self.nested_obligations(
-                    &position.from,
-                    &position.to,
-                    &position.path,
-                    span,
-                    subject,
-                );
-            }
-            if position.variance != Variance::Covariant {
-                self.nested_obligations(
-                    &position.to,
-                    &position.from,
-                    &position.path,
-                    span,
-                    subject,
-                );
-            }
-        }
-    }
-
-    /// The obligations of one nested position: each refinement of `to` that `from` does not
-    /// carry, as the same formula, holds of a fresh binder that holds those of `from`.
-    fn nested_obligations(
-        &mut self,
-        from: &Type,
-        to: &Type,
-        path: &str,
-        span: Span,
-        subject: &str,
-    ) {
-        let missing: Vec<Refinement> = una_core::flow::missing(from, to)
-            .into_iter()
-            .cloned()
-            .collect();
-        if missing.is_empty() {
-            return;
-        }
-        let shown_binder: String = path
-            .chars()
-            .map(|c| if c == ' ' || c == '.' { '_' } else { c })
-            .collect();
-        let mut closed = Ctx::default();
-        let binder = self.fresh_binder(&shown_binder);
-        let value = self.flow_binder(&mut closed, &binder, from);
-        for goal in &missing {
-            let shown = instantiate(&goal.clause, &shown_binder);
-            // The repair does not quote the value: its text may name an escape, as
-            // `checked(…)` does, which an unmarked repair must never propose.
-            let repair = format!(
-                "build this value at the refined type, or give its {path} the refinement `{}`",
-                goal.name
-            );
-            self.flow_obligation(
-                &closed,
-                goal,
-                &value,
-                format!("{path} of {subject}: {shown}"),
-                span,
-                repair,
-            );
-        }
-    }
-
-    /// A value of type `source` flowing into `target` (ADR 0037 rule 2, S-Fun): for function
-    /// types, one `refinement` obligation per refinement of a parameter of `source` that the
-    /// same parameter of `target` does not carry (contravariant), and per refinement of the
-    /// result of `target` that the result of `source` does not carry (covariant), at `span`,
-    /// under the path context `ctx`. Function types nested in parameters, results and type
-    /// arguments are compared the same way. The binders are fresh (rule 9).
-    /// D-153: one obligation per refinement the target position lacks, as for
-    /// any flow, and a refinement is carried when the same refined kind or range is.
-    /// D-154: a position nested in a parameter or result is named after it
-    /// (`parameter arg1 of parameter g of takes_fn`), and a value that is neither a named
-    /// function nor a lambda by its source text.
-    fn fn_flow(&mut self, source: &Type, target: &Type, who: &Who, span: Span, ctx: &Ctx) {
-        match (source, target) {
-            (
-                Type::Fn {
-                    params: from,
-                    result: from_result,
-                    ..
-                },
-                Type::Fn {
-                    params: to,
-                    result: to_result,
-                    ..
-                },
-            ) if from.len() == to.len() => {
-                let names: Vec<String> = (0..from.len())
-                    .map(|index| {
-                        who.params
-                            .get(index)
-                            .cloned()
-                            .unwrap_or_else(|| format!("arg{}", index + 1))
-                    })
-                    .collect();
-                let binders: Vec<Name> = names.iter().map(|n| self.fresh_binder(n)).collect();
-                // Parameters: the hypotheses are the target's, the goals the source's.
-                for (index, ((a, b), (name, binder))) in from
-                    .iter()
-                    .zip(to)
-                    .zip(names.iter().zip(&binders))
-                    .enumerate()
-                {
-                    let mut at = ctx.clone();
-                    let value = self.flow_binder(&mut at, binder, b);
-                    let position = format!("parameter {name} of {}", who.name);
-                    for goal in refinements(a) {
-                        if refinements(b).contains(goal) {
-                            continue;
-                        }
-                        let shown = instantiate(&goal.clause, name);
-                        let repair = format!(
-                            "strengthen parameter {} of `{}` to a refined kind that implies `{shown}`",
-                            index + 1,
-                            show_type(target)
-                        );
-                        self.flow_obligation(
-                            &at,
-                            goal,
-                            &value,
-                            format!("{position}: {shown}"),
-                            span,
-                            repair,
-                        );
-                    }
-                    let nested = Who {
-                        name: position,
-                        params: Vec::new(),
-                    };
-                    self.fn_flow(b, a, &nested, span, ctx);
-                }
-                // The result: the hypotheses are the target's parameters and the source's
-                // result, the goals the target's result.
-                let mut at = ctx.clone();
-                for (binder, b) in binders.iter().zip(to) {
-                    self.flow_binder(&mut at, binder, b);
-                }
-                let result_binder = self.fresh_binder("result");
-                let value = self.flow_binder(&mut at, &result_binder, from_result);
-                let position = format!("result of {}", who.name);
-                for goal in refinements(to_result) {
-                    if refinements(from_result).contains(goal) {
-                        continue;
-                    }
-                    let shown = instantiate(&goal.clause, "result");
-                    // D-151: rule 6 names the expected type's position for a
-                    // parameter; for the result, the position to strengthen is the value's.
-                    let repair = format!(
-                        "strengthen the result of `{}` to a refined kind that implies `{shown}`",
-                        show_type(source)
-                    );
-                    self.flow_obligation(
-                        &at,
-                        goal,
-                        &value,
-                        format!("{position}: {shown}"),
-                        span,
-                        repair,
-                    );
-                }
-                let nested = Who {
-                    name: position,
-                    params: Vec::new(),
-                };
-                self.fn_flow(from_result, to_result, &nested, span, ctx);
-            }
-            (
-                Type::Base {
-                    base:
-                        Base::Named {
-                            module,
-                            name,
-                            args: from,
-                        },
-                    ..
-                },
-                Type::Base {
-                    base:
-                        Base::Named {
-                            module: to_module,
-                            name: to_name,
-                            args: to,
-                        },
-                    ..
-                },
-            ) if module == to_module && name == to_name && from.len() == to.len() => {
-                for (a, b) in from.iter().zip(to) {
-                    self.fn_flow(a, b, who, span, ctx);
-                }
-            }
-            _ => {}
-        }
-    }
-
-    /// Brings the fresh binder `binder` of type `ty` into `ctx`, with its refinements as
-    /// hypotheses, and returns its value.
-    fn flow_binder(&mut self, ctx: &mut Ctx, binder: &str, ty: &Type) -> Tv {
-        std::rc::Rc::make_mut(&mut ctx.types).insert(binder.to_owned(), ty.clone());
-        let value = own(ctx, binder);
-        self.assume_refinements(ctx, &value);
-        value
-    }
-
-    /// One obligation of a function-type flow: `goal` holds of `value` under `ctx`, with the
-    /// repair of ADR 0037 rule 6 only.
-    fn flow_obligation(
-        &mut self,
-        ctx: &Ctx,
-        goal: &Refinement,
-        value: &Tv,
-        text: String,
-        span: Span,
-        repair: String,
-    ) {
-        let env = Env {
-            vars: &|_| None,
-            it: Some(value.clone()),
-            result: None,
-        };
-        let formula = self.term(&goal.clause.term, &env).map(|g| g.f);
-        let mut assertions: Vec<F> = ctx.hyps.iter().map(|h| h.f.clone()).collect();
-        let mut place = self.place(ObligationKind::Refinement, formula.as_ref());
-        place.parameter = None;
-        place.over_parameters = false;
-        place.ground = false;
-        place.flow = Some(repair);
-        assertions.push(F::not(formula.unwrap_or(F::Bool(false))));
-        let hypotheses = self.shown_hypotheses(&ctx.hyps);
-        let related = goal.clause.span.map(|span| (span, clause_role(goal)));
-        self.push(
-            ObligationKind::Refinement,
-            text,
-            span,
-            related,
-            Vec::new(),
-            hypotheses,
-            assertions,
-            ctx,
-            place,
-            vec![ctx.divisions.to_vec()],
-        );
     }
 
     /// The paths of a lambda's body flowing into the result its binder expects (`spec/12 §3`,
@@ -4896,13 +4148,11 @@ impl<'p, 'i> Walker<'p, 'i> {
         else {
             return None;
         };
+        if !self.index.looks_into(module, name) {
+            return None;
+        }
         let names = self.index.variant_names(module, name);
-        let record = self
-            .index
-            .kinds
-            .get(&(module.as_str(), name.as_str()))
-            .is_some_and(|kind| kind.record);
-        if names.is_empty() || record {
+        if names.is_empty() || self.index.is_record(module, name) {
             return None;
         }
         Some(tag_of(&value.f, module, name, names.len()))
@@ -4920,10 +4170,13 @@ impl<'p, 'i> Walker<'p, 'i> {
         else {
             return None;
         };
+        if !self.index.looks_into(module, name) {
+            return None;
+        }
         let field_ty = self.index.field_type(&value.ty, variant, index)?;
         let sort = value.f.sort();
         let symbol = if self.index.prelude_kind(module, name) {
-            let field = prelude_variants(name)
+            let (field, _) = una_core::prelude_variants(name)
                 .and_then(|variants| variants.get(variant))
                 .and_then(|(_, fields)| fields.get(index))?;
             format!("i!f!{field}!{sort}")
@@ -7589,7 +6842,9 @@ impl<'p, 'i> Walker<'p, 'i> {
             caps.push((usage.cap.clone(), Some(usage.cap.clone())));
             for (op, clause) in &usage.conds {
                 self.conditions
-                    .insert((usage.cap.clone(), op.clone()), clause);
+                    .entry((usage.cap.clone(), op.clone()))
+                    .or_default()
+                    .push(clause);
             }
         }
     }
@@ -7611,11 +6866,13 @@ impl<'p, 'i> Walker<'p, 'i> {
             return;
         };
         for op in ops {
-            let Some(clause) = self.conditions.get(&(binding.clone(), op.clone())).copied() else {
+            let Some(clauses) = self.conditions.get(&(binding.clone(), op.clone())).cloned() else {
                 continue;
             };
             let premise = promised(self, op);
-            self.condition_site(ctx, &binding, op, clause, premise, span, at);
+            for clause in clauses {
+                self.condition_site(ctx, &binding, op, clause, premise.clone(), span, at);
+            }
         }
     }
 
@@ -7726,7 +6983,10 @@ impl<'p, 'i> Walker<'p, 'i> {
         place.effect = Some(Effect {
             operation: format!("@{}.{}", lock.cap, lock.op),
             condition: lock.lock.text.clone(),
-            at: EffectAt::Lock(name.to_owned()),
+            at: EffectAt::Lock {
+                function: name.to_owned(),
+                once: lock.once,
+            },
             edit,
         });
         assertions.push(F::not(goal.unwrap_or(F::Bool(false))));
@@ -7755,7 +7015,11 @@ impl<'p, 'i> Walker<'p, 'i> {
         let all: Vec<(Name, String, &'p Clause)> = self
             .conditions
             .iter()
-            .map(|((binding, op), clause)| (binding.clone(), op.clone(), *clause))
+            .flat_map(|((binding, op), clauses)| {
+                clauses
+                    .iter()
+                    .map(move |clause| (binding.clone(), op.clone(), *clause))
+            })
             .collect();
         for (binding, op, clause) in all {
             self.condition_site(ctx, &binding, &op, clause, None, span, at);
@@ -7817,14 +7081,19 @@ impl<'p, 'i> Walker<'p, 'i> {
             .collect();
         for usage in uses {
             let promised = |walker: &mut Self, op: &str| -> Option<Option<F>> {
-                let (_, clause) = usage.conds.iter().find(|(o, _)| o == op)?;
                 let vars = |name: &str| by_name.get(name).cloned();
                 let env = Env {
                     vars: &vars,
                     it: None,
                     result: None,
                 };
-                Some(walker.term(&clause.term, &env).map(|tv| tv.f))
+                let written = usage
+                    .conds
+                    .iter()
+                    .filter(|(o, _)| o == op)
+                    .map(|(_, clause)| walker.term(&clause.term, &env).map(|tv| tv.f))
+                    .collect();
+                promise(written)
             };
             self.effect_sites(ctx, &usage.cap, &usage.ops, &promised, span, at);
         }
@@ -7956,8 +7225,10 @@ impl<'p, 'i> Walker<'p, 'i> {
         // check's, which has no hypothesis; generating it again at each reference would only
         // repeat it. O(log c) for c constants.
         if !self.in_constant && inside_constant_value(&self.constant_values, source) {
+            self.left_out += 1;
             return;
         }
+        let bound = |name: &str| ctx.types.contains_key(name);
         // ADR 0114 rule 8.3: an obligation's query keeps the `F64` hypotheses of its cone; the
         // full query decides a refutation that is not final.
         let (assertions, sliced) = slice_floats(assertions, &self.let_defs);
@@ -7967,18 +7238,25 @@ impl<'p, 'i> Walker<'p, 'i> {
                     assertions: full,
                     definitions: BTreeMap::new(),
                 };
-                let (facts, _) = self.ground_facts(&full);
-                let (cone_facts, _) = self.ground_facts(&Query {
+                let facts = self.ground_facts(&mut full, &bound);
+                let mut cone = Query {
                     assertions: assertions.clone(),
                     definitions: BTreeMap::new(),
-                });
+                };
+                let cone_facts = self.ground_facts(&mut cone, &bound);
                 // A ground fact of a dropped term counts as a dropped constraint (rule 8.5): the
                 // refutation is final only when every fact of the full query is one of the
-                // cone query's.
-                let cone_facts: BTreeSet<&F> = cone_facts.iter().collect();
-                let refutation_final =
-                    refutation_final && facts.iter().all(|fact| cone_facts.contains(fact));
-                let mut all = facts;
+                // cone query's. The paths need no comparison: the cone keeps the paths of the
+                // query whole and leaves out only assertions beside them, so a fact is on the
+                // same path in both.
+                let everywhere: BTreeSet<&F> = cone_facts.everywhere.iter().collect();
+                let refutation_final = refutation_final
+                    && facts.everywhere.iter().all(|f| everywhere.contains(f))
+                    && facts
+                        .inside
+                        .iter()
+                        .all(|f| everywhere.contains(f) || cone_facts.inside.contains(f));
+                let mut all = facts.everywhere;
                 all.append(&mut full.assertions);
                 full.assertions = all;
                 self.add_definitions(&mut full);
@@ -7990,9 +7268,11 @@ impl<'p, 'i> Walker<'p, 'i> {
             assertions,
             definitions: BTreeMap::new(),
         };
-        let (facts, listed) = self.ground_facts(&query);
-        if !facts.is_empty() {
-            let mut all = facts;
+        let GroundFacts {
+            everywhere, listed, ..
+        } = self.ground_facts(&mut query, &bound);
+        if !everywhere.is_empty() {
+            let mut all = everywhere;
             all.append(&mut query.assertions);
             query.assertions = all;
         }
@@ -8147,6 +7427,7 @@ impl<'p, 'i> Walker<'p, 'i> {
         self.loop_collections.clear();
         self.loop_results.clear();
         self.unpinned.clear();
+        self.paths.clear();
     }
 
     /// A binder computed from values a loop made fresh depends on them too (ADR 0071 D3).
@@ -8301,11 +7582,21 @@ impl<'p, 'i> Walker<'p, 'i> {
         }
     }
 
-    /// The facts about the terms of a query that no quantifier states (`spec/12 §2, §4`): lengths are at least 0, tags are in range, and fields satisfy their
-    /// declared refinements.
-    fn ground_facts(&mut self, query: &Query) -> (Vec<F>, Vec<F>) {
-        let mut facts: Vec<F> = Vec::new();
-        let mut listed: Vec<F> = Vec::new();
+    /// The facts about the terms of a query that no quantifier states (`spec/12 §2, §4`):
+    /// lengths are at least 0, tags are in range, and fields satisfy their declared refinements.
+    ///
+    /// Every fact but the last holds of any value of its terms. A field satisfies its refinement
+    /// where it has a value: under the conditions of the functions between the field and its
+    /// binders ([`has_value`]: the tag of each variant, the range of each element), and on the
+    /// paths that have the binders. `bound` says which binders the
+    /// context of the obligation has. The facts of a path are put in the assertions of `query`,
+    /// beside its hypotheses ([`Facts::place`]); the others are given back.
+    fn ground_facts(&mut self, query: &mut Query, bound: &dyn Fn(&str) -> bool) -> GroundFacts {
+        // Each fact, with the field term it is a refinement of.
+        let mut facts: Vec<(Option<F>, F)> = Vec::new();
+        let mut placing = Facts::default();
+        // Each fact that a diagnostic lists, with its field term.
+        let mut listed: Vec<(F, F)> = Vec::new();
         let mut seen: BTreeSet<F> = BTreeSet::new();
         let mut pending: Vec<F> = query.applications().into_iter().collect();
         // The frames and set relations of ADR 0119 V3 and V4, at the key terms of the query:
@@ -8316,7 +7607,7 @@ impl<'p, 'i> Walker<'p, 'i> {
                 definitions: BTreeMap::new(),
             };
             pending.extend(probe.applications());
-            facts.push(fact);
+            facts.push((None, fact));
         }
         // The extensionality of the record kinds that `==` compares (#3036): the field terms
         // it adds get their own ground facts below, which a diagnostic does not list, as they
@@ -8329,12 +7620,12 @@ impl<'p, 'i> Walker<'p, 'i> {
                 definitions: BTreeMap::new(),
             };
             for term in probe.applications() {
-                if !known.contains(&term) {
-                    unlisted.insert(term.clone());
+                if !known.contains(&term) && unlisted.insert(term.clone()) {
+                    placing.add_under(&term, &known);
                 }
                 pending.push(term);
             }
-            facts.push(fact);
+            facts.push((None, fact));
         }
         let mut rounds = 0;
         while !pending.is_empty() && rounds < 6 {
@@ -8408,7 +7699,7 @@ impl<'p, 'i> Walker<'p, 'i> {
                             kind,
                             variant,
                             index,
-                            variants,
+                            ..
                         } => {
                             let declared = self
                                 .index
@@ -8417,12 +7708,15 @@ impl<'p, 'i> Walker<'p, 'i> {
                                 .and_then(|k| k.variants.get(*variant))
                                 .and_then(|v| v.fields.get(*index))
                                 .map(|(_, ty)| ty.clone());
-                            if let Some(declared) = declared {
+                            // A term of a function with no known condition keeps its facts
+                            // out of the query.
+                            if let Some(declared) = declared
+                                && let Some(guards) = value_conditions(&term)
+                            {
                                 let value = Tv {
                                     f: term.clone(),
                                     ty: declared.clone(),
                                 };
-                                let owner = args.first().cloned();
                                 for refinement in refinements(&declared) {
                                     let env = Env {
                                         vars: &|_| None,
@@ -8433,22 +7727,17 @@ impl<'p, 'i> Walker<'p, 'i> {
                                     else {
                                         continue;
                                     };
-                                    if *variants <= 1 && !unlisted.contains(&term) {
-                                        listed.push(fact.f.clone());
-                                    }
-                                    let fact = match (&owner, *variants > 1) {
-                                        (Some(owner), true) => {
-                                            let tag = tag_of(owner, module, kind, *variants);
-                                            F::op(
-                                                "=>",
-                                                vec![
-                                                    F::eq(tag, F::Int(variant.to_string())),
-                                                    fact.f,
-                                                ],
-                                            )
+                                    let fact = if guards.is_empty() {
+                                        // A hypothesis with a condition is not listed as
+                                        // one without.
+                                        if !unlisted.contains(&term) {
+                                            listed.push((term.clone(), fact.f.clone()));
                                         }
-                                        _ => fact.f,
+                                        fact.f
+                                    } else {
+                                        F::op("=>", vec![F::and(guards.clone()), fact.f])
                                     };
+                                    placing.add(&term, fact.clone());
                                     new.push(fact);
                                 }
                             }
@@ -8485,22 +7774,44 @@ impl<'p, 'i> Walker<'p, 'i> {
                     }
                     _ => {}
                 }
+                let field = matches!(&term, F::App { fun, .. }
+                    if matches!(fun.role, FunRole::Field { .. }));
                 for fact in new {
                     let probe = Query {
                         assertions: vec![fact.clone()],
                         definitions: BTreeMap::new(),
                     };
                     next.extend(probe.applications());
-                    facts.push(fact);
+                    facts.push((field.then(|| term.clone()), fact));
                 }
             }
             pending = next;
         }
+        let mut inside = BTreeSet::new();
+        if !placing.is_empty() {
+            let placed = placing.place(&query.assertions, bound);
+            facts.retain(|(field, _)| {
+                field
+                    .as_ref()
+                    .is_none_or(|field| placed.everywhere.contains(field))
+            });
+            // A fact with no place in the query is no hypothesis of it.
+            listed.retain(|(field, fact)| {
+                placed.everywhere.contains(field) || placed.inside.contains(fact)
+            });
+            query.assertions = placed.assertions;
+            inside = placed.inside;
+        }
+        let mut everywhere: Vec<F> = facts.into_iter().map(|(_, fact)| fact).collect();
         // ADR 0033, amendment of 2026-11-28: the sign of each product of two values that the
         // query's assertions apply, these facts included.
-        let signs = product_signs(facts.iter().chain(&query.assertions));
-        facts.extend(signs);
-        (facts, listed)
+        let signs = product_signs(everywhere.iter().chain(&query.assertions));
+        everywhere.extend(signs);
+        GroundFacts {
+            everywhere,
+            inside,
+            listed: listed.into_iter().map(|(_, fact)| fact).collect(),
+        }
     }
 
     /// Adds the definitions of the reflect predicates the query uses, and of those they use.
@@ -9234,6 +8545,114 @@ fn variant_guards(term: &F) -> Vec<(F, usize)> {
     guards
 }
 
+/// What a callee promises of an operation with the conditions `written` on it, each `None` when
+/// it is outside the encoding (ADR 0092 rule 3): nothing (`None`) where it writes none, and
+/// otherwise the conjunction of those within the encoding, `Some(None)` where none is. Its body
+/// is held to every one, and a condition left out only strengthens the caller's goal.
+fn promise(written: Vec<Option<F>>) -> Option<Option<F>> {
+    if written.is_empty() {
+        return None;
+    }
+    let known: Vec<F> = written.into_iter().flatten().collect();
+    Some((!known.is_empty()).then(|| F::and(known)))
+}
+
+/// The conditions under which `term` has a value, given that its binders have one: those of each
+/// function in it ([`has_value`]), innermost first. `None` when one of its functions has no known
+/// condition, so that no fact may rest on the term. The functions of the term are read once each,
+/// and each condition repeats the arguments of its function.
+fn value_conditions(term: &F) -> Option<Vec<F>> {
+    let mut terms = Vec::new();
+    term.visit(&mut terms);
+    let mut conditions = Vec::new();
+    for term in terms {
+        if let F::App { fun, args } = term {
+            conditions.extend(has_value(fun, args)?);
+        }
+    }
+    Some(conditions)
+}
+
+/// The conditions under which the function `fun` has a value at `args`, given that they have one;
+/// none for a function that always has. The query applies a function at any arguments, so a term
+/// can stand for no value of the run: the field of a variant that its owner does not hold, an
+/// element outside its range, or the stack under an empty one. A read that gives an `Option`
+/// always has a value, and so has a function to integers, truth values or floats, whose every
+/// element is one. `None` for a function that this list does not have.
+fn has_value(fun: &SmtFun, args: &[F]) -> Option<Vec<F>> {
+    let below = |index: &F, bound: F| {
+        F::and(vec![
+            F::op("<=", vec![F::Int("0".to_owned()), index.clone()]),
+            F::op("<", vec![index.clone(), bound]),
+        ])
+    };
+    match &fun.role {
+        FunRole::Field {
+            module,
+            kind,
+            variant,
+            variants,
+            ..
+        } => {
+            let owner = args.first()?;
+            if *variants <= 1 {
+                return Some(Vec::new());
+            }
+            Some(vec![F::eq(
+                tag_of(owner, module, kind, *variants),
+                F::Int(variant.to_string()),
+            )])
+        }
+        FunRole::Element => {
+            let (value, indices) = args.split_first()?;
+            let sort = value.sort();
+            match indices {
+                [index] if sort.starts_with(ARRAY) => Some(vec![below(index, len_of(value))]),
+                [row, column] if sort.starts_with(MATRIX) => Some(vec![
+                    below(row, shape_of(value, ShapeFun::Rows)),
+                    below(column, shape_of(value, ShapeFun::Columns)),
+                ]),
+                _ if sort.starts_with(TENSOR) => {
+                    let rank = F::Int(indices.len().to_string());
+                    let mut conditions = vec![F::eq(shape_of(value, ShapeFun::Rank), rank)];
+                    for (axis, index) in indices.iter().enumerate() {
+                        let axis = F::Int(axis.to_string());
+                        conditions.push(below(index, dim_of(value, &axis)));
+                    }
+                    Some(conditions)
+                }
+                _ => None,
+            }
+        }
+        FunRole::Collection if fun.name.starts_with("i!below!") => {
+            let stack = args.first()?;
+            Some(vec![F::op(
+                ">=",
+                vec![len_of(stack), F::Int("1".to_owned())],
+            )])
+        }
+        FunRole::Get | FunRole::Peek => Some(Vec::new()),
+        // A component of a tuple, which every tuple has.
+        FunRole::Other if fun.name.starts_with("i!t!") => Some(Vec::new()),
+        FunRole::Len
+        | FunRole::Shape
+        | FunRole::Tag { .. }
+        | FunRole::Has
+        | FunRole::Collection
+        | FunRole::Frame { .. }
+        | FunRole::Combine { .. }
+        | FunRole::Predicate
+        | FunRole::Mul
+        | FunRole::Other => {
+            let total = fun.result == "Int"
+                || fun.result == "Bool"
+                || fun.result == Fmt::F64.sort()
+                || fun.result == Fmt::F32.sort();
+            total.then(Vec::new)
+        }
+    }
+}
+
 /// The rebind number of the binder a shown term reads: `x%3` is 3, `x` 0. Core numbers the
 /// binders of one name in source order, so along one path the latest binding has the highest
 /// number (`spec/12 §7`: a rebound binding shows its latest value).
@@ -9687,6 +9106,22 @@ fn nonzero_literal(f: &F) -> bool {
         F::Int(digits) => digits.trim_start_matches('-') != "0",
         F::Op { op: "-", args } => matches!(args.as_slice(), [inner] if nonzero_literal(inner)),
         _ => false,
+    }
+}
+
+/// The places of a value of type `ty` that a path gives a type of its own: each component of a
+/// tuple, by its index, or the whole value.
+fn places(ty: &Type) -> Vec<(Option<usize>, &Type)> {
+    match ty {
+        Type::Base {
+            base: Base::Tuple(components),
+            ..
+        } => components
+            .iter()
+            .enumerate()
+            .map(|(index, component)| (Some(index), component))
+            .collect(),
+        Type::Base { .. } | Type::Fn { .. } => vec![(None, ty)],
     }
 }
 
@@ -10260,16 +9695,110 @@ fn conjuncts(f: &F) -> Vec<&F> {
     }
 }
 
-/// Whether a type holds a function type, at its top or in a type argument (ADR 0037).
-fn contains_fn(ty: &Type) -> bool {
-    match ty {
-        Type::Fn { .. } => true,
-        Type::Base {
-            base: Base::Named { args, .. },
-            ..
-        } => args.iter().any(contains_fn),
-        Type::Base { .. } => false,
+/// The refinements of `ty` that the value of some path of `leaves`, or its component `index`,
+/// does not carry by its own type, so that a binder at `ty` has to prove them (`spec/12 §3`). A
+/// path with no value carries only what its [`Cover`] checked. O(leaves × refinements).
+fn uncarried(leaves: &[Leaf], index: Option<usize>, ty: &Type) -> Vec<Refinement> {
+    if refinements(ty).is_empty() {
+        return Vec::new();
     }
+    let at = |held: &Type| match (index, held) {
+        (None, _) => Some(held.clone()),
+        (
+            Some(index),
+            Type::Base {
+                base: Base::Tuple(components),
+                ..
+            },
+        ) => components.get(index).cloned(),
+        (Some(_), Type::Base { .. } | Type::Fn { .. }) => None,
+    };
+    let held: Vec<Option<Type>> = leaves
+        .iter()
+        .filter_map(|leaf| match (&leaf.value, &leaf.cover) {
+            (Some(value), _) => Some(at(&value.ty)),
+            (None, Cover::Typed(held)) => Some(at(held)),
+            (None, Cover::Checked) => None,
+            (None, Cover::Value | Cover::Attempt | Cover::Unchecked) => Some(None),
+        })
+        .collect();
+    refinements(ty)
+        .iter()
+        .filter(|goal| {
+            held.iter().any(|held| {
+                held.as_ref().is_none_or(|held| {
+                    !refinements(held)
+                        .iter()
+                        .any(|own| own.clause.term == goal.clause.term)
+                })
+            })
+        })
+        .cloned()
+        .collect()
+}
+
+/// The binders of the tuples `(params..., result)` that `fun` returns at the end of its paths
+/// (`spec/17 §4`), empty when its result is no tuple. A tuple that is also taken apart is left
+/// out, since its components' refinements are then assumed before the return. Any path not
+/// followed here only adds an obligation. Linear in the body.
+fn returned_tuples(fun: &Fun) -> BTreeSet<&str> {
+    let mut returned = BTreeSet::new();
+    if !matches!(
+        &fun.result,
+        Type::Base {
+            base: Base::Tuple(_),
+            ..
+        }
+    ) {
+        return returned;
+    }
+    let mut taken = BTreeSet::new();
+    let mut pending = vec![&fun.body];
+    while let Some(expr) = pending.pop() {
+        match expr {
+            Expr::Atom {
+                atom: Atom::Var(name),
+                ..
+            } => {
+                returned.insert(name.as_str());
+            }
+            Expr::LetTuple { value, body, .. } => {
+                if let Atom::Var(name) = value {
+                    taken.insert(name.as_str());
+                }
+                pending.push(body);
+            }
+            Expr::Let { body, .. } | Expr::With { body, .. } | Expr::Quiet { body, .. } => {
+                pending.push(body);
+            }
+            Expr::If {
+                then, otherwise, ..
+            } => pending.extend([then.as_ref(), otherwise.as_ref()]),
+            Expr::Case {
+                arms, otherwise, ..
+            } => {
+                pending.extend(arms.iter().map(|arm| &arm.body));
+                pending.extend(otherwise.as_deref());
+            }
+            Expr::Handle { body, handler, .. } => {
+                pending.extend([body.as_ref(), handler.as_ref()]);
+            }
+            Expr::Atom { .. }
+            | Expr::Loop { .. }
+            | Expr::Exit { .. }
+            | Expr::Together { .. }
+            | Expr::TogetherFor { .. }
+            | Expr::FirstOf { .. }
+            | Expr::Tasks { .. }
+            | Expr::Start { .. }
+            | Expr::Fail { .. }
+            | Expr::Attempt { .. }
+            | Expr::Within { .. }
+            | Expr::Unreachable { .. } => {}
+        }
+    }
+    returned.retain(|name| !taken.contains(name));
+    returned
 }
 
 /// A type as Una writes it, for repairs: a refined position by its kind or range.
@@ -10333,27 +9862,6 @@ fn position(path: &str, own: &str) -> String {
         own.to_owned()
     } else {
         format!("{path}.{own}")
-    }
-}
-
-/// Whether a value of a type no rule follows may differ from `ty` at a position a flow compares:
-/// a refinement, a function type, whose parameters are contravariant, or a type argument,
-/// where the value's own refinements may count (#2858). A path with no value into such a type
-/// is refused.
-fn may_differ(ty: &Type) -> bool {
-    match ty {
-        Type::Base {
-            base: Base::Named { args, .. },
-            refinements,
-            ..
-        } => !refinements.is_empty() || !args.is_empty(),
-        Type::Base {
-            base: Base::Tuple(types),
-            refinements,
-            ..
-        } => !refinements.is_empty() || !types.is_empty(),
-        Type::Base { refinements, .. } => !refinements.is_empty(),
-        Type::Fn { .. } => true,
     }
 }
 
@@ -10632,6 +10140,66 @@ mod tests {
             refinements: Vec::new(),
             label: una_core::Label::public(),
         }
+    }
+
+    #[test]
+    fn the_walks_of_a_type_reach_the_components_of_a_tuple() {
+        // `spec/17 §4`: `(params..., result)` holds the declared result's nested positions.
+        let list = |element: Type| {
+            base(Base::Named {
+                module: una_core::PRELUDE_MODULE.to_owned(),
+                name: "List".to_owned(),
+                args: vec![element],
+            })
+        };
+        let pos = Type::Base {
+            base: Base::Int,
+            refinements: vec![Refinement {
+                name: "Pos".to_owned(),
+                clause: Clause {
+                    term: Term::Bool(true),
+                    text: "true".to_owned(),
+                    span: None,
+                },
+            }],
+            label: una_core::Label::public(),
+        };
+        let function = Type::Fn {
+            params: vec![base(Base::Int)],
+            result: Box::new(base(Base::Int)),
+            uses: Vec::new(),
+            fails: None,
+            label: una_core::Label::public(),
+        };
+        let held = |ty: Type| base(Base::Tuple(vec![base(Base::Int), ty]));
+        assert!(states_refinement(&held(list(pos.clone()))));
+        assert!(!states_refinement(&held(list(base(Base::Int)))));
+        assert!(!states_refinement(&held(list(function))));
+        assert_eq!(
+            unrefined(&held(list(pos.clone()))),
+            held(list(base(Base::Int)))
+        );
+        assert_eq!(
+            substitute(
+                &held(list(base(Base::Param("T".to_owned())))),
+                &["T".to_owned()],
+                std::slice::from_ref(&pos),
+            ),
+            held(list(pos.clone()))
+        );
+    }
+
+    #[test]
+    fn a_callee_promises_every_condition_that_it_writes_on_an_operation() {
+        let (a, b) = (F::Bool(false), F::Bool(true));
+        assert_eq!(promise(Vec::new()), None);
+        assert_eq!(promise(vec![None]), Some(None));
+        assert_eq!(promise(vec![Some(a.clone())]), Some(Some(a.clone())));
+        assert_eq!(promise(vec![Some(a.clone()), None]), Some(Some(a.clone())));
+        assert_eq!(
+            promise(vec![Some(a.clone()), Some(b.clone())]),
+            Some(Some(F::op("and", vec![a, b])))
+        );
     }
 
     #[test]
@@ -11229,6 +10797,397 @@ mod tests {
         assert!(
             obligations.iter().all(|o| o.site.unknown.is_none()),
             "{obligations:?}"
+        );
+    }
+
+    /// `Int` with the refinement `it > 0`.
+    fn positive_int(span: Span) -> Type {
+        Type::Base {
+            base: Base::Int,
+            refinements: vec![Refinement {
+                name: "Pos".to_owned(),
+                clause: Clause {
+                    term: Term::Binary {
+                        op: BinOp::Gt,
+                        left: Box::new(Term::It),
+                        right: Box::new(Term::Int("0".to_owned())),
+                    },
+                    text: "it > 0".to_owned(),
+                    span: Some(span),
+                },
+            }],
+            label: una_core::Label::public(),
+        }
+    }
+
+    /// The kind `name` of the module `m` at `args`.
+    fn kind_at(name: &str, args: Vec<Type>) -> Type {
+        base_type(Base::Named {
+            module: "m".to_owned(),
+            name: name.to_owned(),
+            args,
+        })
+    }
+
+    /// A program whose function `f` binds the result of `called(<atom>)`. With `declared`,
+    /// `called` has one parameter of that type, and the call is the handler of a failure, so
+    /// that `error` is a value with no type; without it, no declaration is called `called`.
+    /// Its kinds are `Tree[T]`, which holds a list of itself, `Sink[T]`, whose field is a
+    /// function of `T`, and `Holder`, whose field is a function.
+    fn call_program(declared: Option<Type>, atom: Atom, span: Span) -> Program {
+        let int = || base_type(Base::Int);
+        let param = || base_type(Base::Param("T".to_owned()));
+        let function = |of: Type| Type::Fn {
+            params: vec![of],
+            result: Box::new(int()),
+            uses: Vec::new(),
+            fails: None,
+            label: una_core::Label::public(),
+        };
+        let data = |name: &str, params: Vec<String>, fields: Vec<(String, Type)>| Decl::Data {
+            name: name.to_owned(),
+            params,
+            variants: vec![DataVariant {
+                name: name.to_owned(),
+                fields,
+            }],
+            record: true,
+        };
+        let t = || vec!["T".to_owned()];
+        let trees = base_type(Base::Named {
+            module: una_core::PRELUDE_MODULE.to_owned(),
+            name: "List".to_owned(),
+            args: vec![kind_at("Tree", vec![param()])],
+        });
+        let mut decls = vec![
+            data(
+                "Tree",
+                t(),
+                vec![("item".to_owned(), param()), ("kids".to_owned(), trees)],
+            ),
+            data("Sink", t(), vec![("take".to_owned(), function(param()))]),
+            data(
+                "Holder",
+                Vec::new(),
+                vec![("take".to_owned(), function(int()))],
+            ),
+        ];
+        let returned = |atom: Atom| Expr::Atom { atom, span };
+        let call = Expr::Let {
+            name: "r".to_owned(),
+            ty: int(),
+            value: Box::new(Bound::Rhs(Rhs::Call {
+                function: una_core::Path {
+                    module: "m".to_owned(),
+                    name: "called".to_owned(),
+                },
+                type_args: Vec::new(),
+                args: vec![atom],
+                arg_spans: vec![span],
+                span,
+            })),
+            body: Box::new(returned(Atom::Var("r".to_owned()))),
+            span,
+            written: false,
+        };
+        let fun = |name: &str, params: Vec<(String, Type)>, body: Expr| {
+            Decl::Fun(Box::new(Fun {
+                name: name.to_owned(),
+                type_params: Vec::new(),
+                constraints: Vec::new(),
+                params,
+                result: int(),
+                edits: 0,
+                uses: Vec::new(),
+                uses_of: Vec::new(),
+                locks: Vec::new(),
+                fails: None,
+                error: None,
+                requires: Vec::new(),
+                ensures: Vec::new(),
+                body,
+                span,
+                public: true,
+            }))
+        };
+        let one = || returned(Atom::Int("1".to_owned()));
+        let body = match declared {
+            Some(ty) => {
+                decls.push(fun("called", vec![("e".to_owned(), ty)], one()));
+                Expr::Handle {
+                    body: Box::new(one()),
+                    error: "error".to_owned(),
+                    handler: Box::new(call),
+                }
+            }
+            None => call,
+        };
+        decls.push(fun("f", Vec::new(), body));
+        Program {
+            modules: vec![una_core::Module {
+                path: "m".to_owned(),
+                decls,
+                examples: Vec::new(),
+                constants: Vec::new(),
+                ..una_core::Module::default()
+            }],
+            ..Program::default()
+        }
+    }
+
+    /// A program whose function `f(n, each)`, with `uses of each`, writes the conditions `n > 10`
+    /// and `n > 0` on the operation `write` of `@log`, and performs it, calls `g(n)`, which
+    /// writes the same two, and calls `each(n)`, at `places` in that order.
+    fn two_condition_program(places: [Span; 3]) -> Program {
+        let int = || base_type(Base::Int);
+        let [performed, called, applied] = places;
+        let path = |name: &str| una_core::Path {
+            module: "m".to_owned(),
+            name: name.to_owned(),
+        };
+        let above = |least: &str| Clause {
+            term: Term::Binary {
+                op: BinOp::Gt,
+                left: Box::new(Term::Var("n".to_owned())),
+                right: Box::new(Term::Int(least.to_owned())),
+            },
+            text: format!("n > {least}"),
+            span: None,
+        };
+        let uses = || {
+            vec![Use {
+                cap: "log".to_owned(),
+                capability: "Log".to_owned(),
+                ops: vec!["write".to_owned()],
+                gives: Vec::new(),
+                conds: vec![
+                    ("write".to_owned(), above("10")),
+                    ("write".to_owned(), above("0")),
+                ],
+            }]
+        };
+        let n = || vec![Atom::Var("n".to_owned())];
+        let bind = |name: &str, value: Rhs, span: Span, body: Expr| Expr::Let {
+            name: name.to_owned(),
+            ty: int(),
+            value: Box::new(Bound::Rhs(value)),
+            body: Box::new(body),
+            span,
+            written: false,
+        };
+        let one = || Expr::Atom {
+            atom: Atom::Int("1".to_owned()),
+            span: performed,
+        };
+        let body = bind(
+            "a",
+            Rhs::Op {
+                cap: "log".to_owned(),
+                capability: "Log".to_owned(),
+                capability_path: path("Log"),
+                op: "write".to_owned(),
+                args: n(),
+                arg_spans: vec![performed],
+                labels: vec![una_core::Label::public()],
+                outcome: una_core::Label::public(),
+                span: performed,
+            },
+            performed,
+            bind(
+                "b",
+                Rhs::Call {
+                    function: path("g"),
+                    type_args: Vec::new(),
+                    args: n(),
+                    arg_spans: vec![called],
+                    span: called,
+                },
+                called,
+                bind(
+                    "c",
+                    Rhs::Apply {
+                        callee: Atom::Var("each".to_owned()),
+                        args: n(),
+                        arg_spans: vec![applied],
+                        span: applied,
+                    },
+                    applied,
+                    one(),
+                ),
+            ),
+        );
+        let each = Type::Fn {
+            params: vec![int()],
+            result: Box::new(int()),
+            uses: Vec::new(),
+            fails: None,
+            label: una_core::Label::public(),
+        };
+        let fun = |name: &str, params: Vec<(String, Type)>, uses_of: Vec<String>, body: Expr| {
+            Decl::Fun(Box::new(Fun {
+                name: name.to_owned(),
+                type_params: Vec::new(),
+                constraints: Vec::new(),
+                params,
+                result: int(),
+                edits: 0,
+                uses: uses(),
+                uses_of,
+                locks: Vec::new(),
+                fails: None,
+                error: None,
+                requires: Vec::new(),
+                ensures: Vec::new(),
+                body,
+                span: performed,
+                public: true,
+            }))
+        };
+        let count = || ("n".to_owned(), int());
+        let write = una_core::CapOp {
+            name: "write".to_owned(),
+            params: vec![("n".to_owned(), int())],
+            result: int(),
+            fails: None,
+            error: None,
+            requires: Vec::new(),
+            ensures: Vec::new(),
+            accepts: None,
+        };
+        let decls = vec![
+            Decl::Cap {
+                name: "Log".to_owned(),
+                ops: vec![write],
+            },
+            fun("g", vec![count()], Vec::new(), one()),
+            fun(
+                "f",
+                vec![count(), ("each".to_owned(), each)],
+                vec!["each".to_owned()],
+                body,
+            ),
+        ];
+        Program {
+            modules: vec![una_core::Module {
+                path: "m".to_owned(),
+                decls,
+                examples: Vec::new(),
+                constants: Vec::new(),
+                ..una_core::Module::default()
+            }],
+            ..Program::default()
+        }
+    }
+
+    #[test]
+    fn a_body_is_held_to_every_condition_that_its_header_writes_on_an_operation() {
+        // The checker refuses such a header (U1002, `spec/05 §9` rule 8). The verifier reads
+        // every condition all the same: at the operation, at a call and at a call of a
+        // `uses of` parameter; and the callee promises both.
+        let mut sources = SourceDb::new();
+        let file = sources.add("m.una", b"module m\n");
+        let places = [0, 1, 2].map(|at| Span::new(file, at, at + 1));
+        let program = two_condition_program(places);
+        let all = super::obligations(&program, &sources, SourceLayout::Joined).unwrap();
+        let charged: Vec<_> = all
+            .iter()
+            .filter(|o| o.kind == ObligationKind::EffectCondition)
+            .collect();
+        for place in places {
+            let mut goals: Vec<&str> = charged
+                .iter()
+                .filter(|o| o.source == place)
+                .map(|o| o.goal.as_str())
+                .collect();
+            goals.sort_unstable();
+            assert_eq!(goals, ["n > 0", "n > 10"], "{place:?}");
+        }
+        assert_eq!(charged.len(), 6);
+        // Each goal at the call follows from the callee's two conditions, so the query of each
+        // holds the other one, which only the premise writes.
+        let [_, called, _] = places;
+        for obligation in charged.iter().filter(|o| o.source == called) {
+            let query = obligation.query.text();
+            for least in ["10", "0"] {
+                assert!(query.contains(&format!(" {least})")), "{least}: {query}");
+            }
+        }
+    }
+
+    /// How many obligations of `program` say that tier 1 cannot follow a value.
+    fn not_followed(program: &Program, sources: &SourceDb) -> usize {
+        super::obligations(program, sources, SourceLayout::Joined)
+            .unwrap()
+            .iter()
+            .filter(|o| {
+                o.site
+                    .unknown
+                    .as_deref()
+                    .is_some_and(|reason| reason.starts_with("tier 1 cannot follow"))
+            })
+            .count()
+    }
+
+    #[test]
+    fn a_value_with_no_type_is_refused_only_where_its_refinements_count() {
+        // `error` has no type in Core. It enters a type whose arguments state nothing, a
+        // recursive kind's and a kind's that holds a function included, and is refused where a
+        // refinement, a function type, an argument that is not covariant or one that is not
+        // known is, at any depth.
+        let mut sources = SourceDb::new();
+        let file = sources.add("m.una", b"module m\n");
+        let span = Span::new(file, 0, 6);
+        let int = || base_type(Base::Int);
+        let tree = |of: Type| kind_at("Tree", vec![of]);
+        let into = |target: Type| {
+            let program = call_program(Some(target), Atom::Var("error".to_owned()), span);
+            not_followed(&program, &sources)
+        };
+        for target in [
+            int(),
+            tree(int()),
+            tree(tree(int())),
+            tree(kind_at("Holder", Vec::new())),
+            base_type(Base::Param("E".to_owned())),
+        ] {
+            assert_eq!(into(target.clone()), 0, "{target:?}");
+        }
+        for target in [
+            tree(positive_int(span)),
+            tree(tree(positive_int(span))),
+            tree(Type::Fn {
+                params: vec![int()],
+                result: Box::new(int()),
+                uses: Vec::new(),
+                fails: None,
+                label: una_core::Label::public(),
+            }),
+            kind_at("Sink", vec![int()]),
+            tree(kind_at("Sink", vec![int()])),
+            // A type parameter or an open type says nothing of what it stands for.
+            tree(base_type(Base::Param("E".to_owned()))),
+            tree(tree(base_type(Base::Unknown))),
+            // A kind that no declaration describes may hold its argument anywhere.
+            kind_at("Missing", vec![int()]),
+        ] {
+            assert_eq!(into(target.clone()), 1, "{target:?}");
+        }
+    }
+
+    #[test]
+    fn a_call_of_a_function_that_is_not_found_stops_the_verification() {
+        // A call whose function no declaration of Core describes: nothing says which types its
+        // arguments enter, nor what it requires, so nothing is reported as verified (U8001).
+        let mut sources = SourceDb::new();
+        let file = sources.add("m.una", b"module m\n");
+        let span = Span::new(file, 0, 6);
+        let program = call_program(None, Atom::Int("1".to_owned()), span);
+        assert_eq!(
+            super::obligations(&program, &sources, SourceLayout::Joined).map(|all| all.len()),
+            Err(Problem::UnresolvedCallee {
+                name: "m.called".to_owned(),
+                what: "function",
+            })
         );
     }
 
@@ -12006,6 +11965,65 @@ mod tests {
     }
 
     #[test]
+    fn every_field_of_the_prelude_s_kinds_has_its_type() {
+        // The verifier reads Core's table of the prelude's kinds, which `una-check` compares
+        // with the prelude's declarations: each field that the table names has a type here.
+        let program = Program::default();
+        let index = Index::new(&program);
+        let argument = |position: usize| match position {
+            0 => base_type(Base::Bool),
+            _ => base_type(Base::Text),
+        };
+        let mut data = Vec::new();
+        for kind in una_core::PRELUDE_ENGINE_KINDS {
+            let ty = Type::Base {
+                base: Base::Named {
+                    module: una_core::PRELUDE_MODULE.to_owned(),
+                    name: kind.to_owned(),
+                    args: vec![argument(0), argument(1)],
+                },
+                refinements: Vec::new(),
+                label: una_core::Label::public(),
+            };
+            let Some(variants) = una_core::prelude_variants(kind) else {
+                assert_eq!(index.field_type(&ty, 0, 0), None, "{kind}");
+                continue;
+            };
+            data.push(kind);
+            for (variant, (name, fields)) in variants.iter().enumerate() {
+                for (position, (field, held)) in fields.iter().enumerate() {
+                    let expected = match held {
+                        una_core::PreludeField::Arg(of) => argument(*of),
+                        una_core::PreludeField::Int => base_type(Base::Int),
+                    };
+                    assert_eq!(
+                        index.field_type(&ty, variant, position),
+                        Some(expected),
+                        "{kind}.{name}.{field}"
+                    );
+                }
+                assert_eq!(
+                    index.field_type(&ty, variant, fields.len()),
+                    None,
+                    "{kind}.{name}"
+                );
+            }
+            assert_eq!(index.is_record("prelude", kind), kind == "Entry", "{kind}");
+        }
+        assert_eq!(
+            data,
+            [
+                "Entry",
+                "Option",
+                "Result",
+                "FileError",
+                "KeyError",
+                "ParseError"
+            ]
+        );
+    }
+
+    #[test]
     fn a_kind_core_does_not_declare_is_recorded_at_every_lookup() {
         // #407: a `Named` that resolves to no declaration, no table of the prelude and no
         // opaque kind of the prelude is recorded at each lookup, never skipped silently.
@@ -12080,6 +12098,75 @@ mod tests {
             }
             assert_eq!(index.unresolved(), Vec::<(String, String)>::new());
         }
+    }
+
+    #[test]
+    fn the_type_parameters_in_a_tuple_are_replaced() {
+        // The result of a generic function with `edit` parameters is a tuple (`spec/17 §4`).
+        let list = |of: Type| {
+            base_type(Base::Named {
+                module: una_core::PRELUDE_MODULE.to_owned(),
+                name: "List".to_owned(),
+                args: vec![of],
+            })
+        };
+        let tuple = |types: Vec<Type>| base_type(Base::Tuple(types));
+        let param = base_type(Base::Param("T".to_owned()));
+        assert_eq!(
+            substitute(
+                &tuple(vec![list(param)]),
+                &["T".to_owned()],
+                &[base_type(Base::Int)]
+            ),
+            tuple(vec![list(base_type(Base::Int))])
+        );
+    }
+
+    #[test]
+    fn every_field_of_a_prelude_kind_has_its_type() {
+        // One table, `una_core::prelude_variants`, gives the fields of the kinds that Core IR
+        // does not declare: each field has a type, and one past the last has none.
+        let program = Program::default();
+        let index = Index::new(&program);
+        let args = vec![base_type(Base::Text), base_type(Base::Bool)];
+        for name in una_core::PRELUDE_ENGINE_KINDS {
+            let ty = Type::Base {
+                base: Base::Named {
+                    module: una_core::PRELUDE_MODULE.to_owned(),
+                    name: name.to_owned(),
+                    args: args.clone(),
+                },
+                refinements: Vec::new(),
+                label: una_core::Label::public(),
+            };
+            let variants = una_core::prelude_variants(name).unwrap_or_default();
+            let names: Vec<&str> = variants.iter().map(|(variant, _)| *variant).collect();
+            assert_eq!(index.variant_names("prelude", name), names, "{name}");
+            for (variant, (_, fields)) in variants.iter().enumerate() {
+                for (position, (field, held)) in fields.iter().enumerate() {
+                    let expected = match held {
+                        PreludeField::Arg(argument) => args[*argument].clone(),
+                        PreludeField::Int => base_type(Base::Int),
+                    };
+                    let found = index.held_type(&ty, variant, position);
+                    assert_eq!(found, Some(expected), "{name}.{field}");
+                }
+                assert_eq!(index.field_type(&ty, variant, fields.len()), None);
+            }
+        }
+        assert!(index.untyped.borrow().is_empty());
+        // The encoding does not look into two of them, whatever the table holds.
+        let unread: Vec<&str> = una_core::PRELUDE_ENGINE_KINDS
+            .into_iter()
+            .filter(|name| !index.looks_into("prelude", name))
+            .collect();
+        assert_eq!(unread, ["Entry", "ParseError"]);
+        // A field that is held and has no type is recorded, whatever its owner.
+        assert_eq!(index.held_type(&base_type(Base::Int), 0, 1), None);
+        assert_eq!(
+            index.untyped.take(),
+            BTreeSet::from([("Int".to_owned(), 0, 1)])
+        );
     }
 
     #[test]
@@ -12329,6 +12416,174 @@ mod tests {
         assert!(!restorable(true, Some(false)));
         assert!(!restorable(false, None));
         assert!(!restorable(false, Some(true)));
+    }
+
+    #[test]
+    fn the_tags_of_a_field_term_name_each_variant_between_it_and_its_binder() {
+        let field = |name: &str, owner: F, variant: usize, variants: usize| F::App {
+            fun: SmtFun {
+                name: name.to_owned(),
+                args: vec![owner.sort()],
+                result: "Rec".to_owned(),
+                role: FunRole::Field {
+                    module: "m".to_owned(),
+                    kind: name.to_owned(),
+                    variant,
+                    index: 0,
+                    variants,
+                },
+            },
+            args: vec![owner],
+        };
+        let o = var("o", "Opt");
+        let some = field("Opt", o.clone(), 0, 2);
+        let rec = field("Pair", some.clone(), 0, 1);
+        let left = field("Side", rec.clone(), 1, 3);
+        // A field of a record adds no test of its own, and keeps the ones of its owners.
+        let of_o = F::eq(tag_of(&o, "m", "Opt", 2), int("0"));
+        let of_rec = F::eq(tag_of(&rec, "m", "Side", 3), int("1"));
+        assert_eq!(value_conditions(&o), Some(Vec::new()));
+        assert_eq!(value_conditions(&some), Some(vec![of_o.clone()]));
+        assert_eq!(value_conditions(&rec), Some(vec![of_o.clone()]));
+        assert_eq!(value_conditions(&left), Some(vec![of_o, of_rec]));
+    }
+
+    /// Every place of this module that builds a function of a query, by its name and its role.
+    /// A new one is added here with its condition in [`has_value`]: whether it has a value at
+    /// every argument, and, if not, where it has one.
+    #[test]
+    fn every_function_of_a_query_has_its_condition_stated() {
+        let source = include_str!("generate.rs");
+        let code = source.split("\n#[cfg(test)]\nmod tests").next().unwrap();
+        let mut lines = code.lines().map(str::trim);
+        let mut built = Vec::new();
+        while let Some(line) = lines.next() {
+            if line == "fun: SmtFun {" {
+                let name = lines.next().unwrap();
+                let role = lines.find_map(|line| line.strip_prefix("role: ")).unwrap();
+                built.push((name.trim_end_matches(','), role.trim_end_matches(',')));
+            }
+        }
+        let expected = [
+            (r#"name: name.to_owned()"#, "FunRole::Predicate"),
+            (r#"name: fmt.beyond().to_owned()"#, "FunRole::Other"),
+            (r#"name: symbol"#, "FunRole::Field {"),
+            (r#"name: "i!contains!i!Text".to_owned()"#, "FunRole::Other"),
+            (r#"name: format!("i!to_int!{sort}")"#, "FunRole::Other"),
+            (r#"name"#, "FunRole::Other"),
+            (r#"name"#, "FunRole::Predicate"),
+            (r#"name: format!("i!tag!{sort}")"#, "FunRole::Tag {"),
+            (r#"name: format!("i!has!{sort}")"#, "FunRole::Has"),
+            (r#"name: format!("i!size!{sort}")"#, "FunRole::Shape"),
+            (r#"name: format!("i!get!{sort}")"#, "FunRole::Get"),
+            (
+                r#"name: format!("i!{}!{sort}", fun.as_str())"#,
+                "FunRole::Shape",
+            ),
+            (r#"name: format!("i!dim!{sort}")"#, "FunRole::Shape"),
+            (r#"name"#, "FunRole::Element"),
+            (r#"name: format!("i!len!{sort}")"#, "FunRole::Len"),
+            (r#"name: format!("i!{read}!{sort}")"#, "FunRole::Peek"),
+            (r#"name: format!("i!below!{sort}")"#, "FunRole::Collection"),
+            (r#"name: format!("i!same!{sort}")"#, "FunRole::Collection"),
+            (
+                r#"name: format!("i!frame!{sort}")"#,
+                "FunRole::Frame { get }",
+            ),
+            (
+                r#"name: format!("i!{}!{sort}", op.as_str())"#,
+                "FunRole::Combine { op, item }",
+            ),
+            (r#"name: format!("i!t!{index}!{sort}")"#, "FunRole::Other"),
+            (r#"name: format!("i!{name}!Int")"#, "if op == BinOp::Mul {"),
+        ];
+        assert_eq!(built, expected);
+        assert_eq!(code.matches("fun: SmtFun {").count(), expected.len());
+    }
+
+    #[test]
+    fn a_function_without_a_value_at_every_argument_states_where_it_has_one() {
+        let apply = |name: &str, role: FunRole, args: Vec<F>, result: &str| F::App {
+            fun: SmtFun {
+                name: name.to_owned(),
+                args: args.iter().map(F::sort).collect(),
+                result: result.to_owned(),
+                role,
+            },
+            args,
+        };
+        let range = |index: &F, bound: F| {
+            F::and(vec![
+                F::op("<=", vec![int("0"), index.clone()]),
+                F::op("<", vec![index.clone(), bound]),
+            ])
+        };
+        let rec = "u!Kind_m_Rec".to_owned();
+        let (i, j) = (var("i", "Int"), var("j", "Int"));
+        // An element has a value in the range of its indices.
+        let array = var("a", &format!("{ARRAY}Rec"));
+        let element = element_of(&[array.clone(), i.clone()], &rec);
+        assert_eq!(
+            value_conditions(&element),
+            Some(vec![range(&i, len_of(&array))])
+        );
+        let matrix = var("m", &format!("{MATRIX}Int"));
+        assert_eq!(
+            value_conditions(&element_of(&[matrix.clone(), i.clone(), j.clone()], &rec)),
+            Some(vec![
+                range(&i, shape_of(&matrix, ShapeFun::Rows)),
+                range(&j, shape_of(&matrix, ShapeFun::Columns)),
+            ])
+        );
+        let tensor = var("t", &format!("{TENSOR}Int"));
+        assert_eq!(
+            value_conditions(&element_of(&[tensor.clone(), i.clone()], &rec)),
+            Some(vec![
+                F::eq(shape_of(&tensor, ShapeFun::Rank), int("1")),
+                range(&i, dim_of(&tensor, &int("0"))),
+            ])
+        );
+        // An element of a value of no dense sort has no known condition.
+        let other = var("o", "u!Kind_m_Other");
+        assert_eq!(
+            value_conditions(&element_of(&[other, i.clone()], &rec)),
+            None
+        );
+        // The stack under another has a value where that one has an item.
+        let stack = var("s", &format!("{STACK}Rec"));
+        assert_eq!(
+            value_conditions(&below_of(&stack)),
+            Some(vec![F::op(">=", vec![len_of(&stack), int("1")])])
+        );
+        // A read that gives an `Option`, and a function to integers, have one everywhere.
+        let option = "u!Option_Rec".to_owned();
+        for total in [
+            get_of(&array, &i, &option),
+            read_of(&stack, "peek", option.clone()),
+            len_of(&array),
+            same_of(&stack, &stack),
+        ] {
+            assert_eq!(value_conditions(&total), Some(Vec::new()));
+        }
+        // A function that the list does not have keeps the facts of its terms out.
+        for role in [FunRole::Other, FunRole::Collection, FunRole::Predicate] {
+            let unknown = apply("i!unknown!Rec", role, vec![array.clone()], &rec);
+            assert_eq!(value_conditions(&unknown), None);
+        }
+        // The condition of an owner is a condition of its field.
+        let field = apply(
+            "n",
+            FunRole::Field {
+                module: "m".to_owned(),
+                kind: "Rec".to_owned(),
+                variant: 0,
+                index: 0,
+                variants: 1,
+            },
+            vec![element.clone()],
+            "Int",
+        );
+        assert_eq!(value_conditions(&field), value_conditions(&element));
     }
 
     fn mul(a: F, b: F) -> F {

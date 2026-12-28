@@ -1,0 +1,107 @@
+-- test: `update` gives up the value that a new entry starts from only when nothing reads it later: in a loop whose `with` binds a capability of that value's name, the value is there again in the next turn, and a public result is the same for every secret when the updated key depends on the secret, and when a branch on the secret keeps the map from before the update, as it is with the value under a name of its own, in both engines (spec/11 §2, spec/07 §3)
+-- spec: spec/11 §2
+-- grant: console
+-- expect: run-output "text: k1y k1y k1y"
+-- expect: run-output "secret key: [1, 1, 1] [1, 1, 1]"
+-- expect: run-output "secret key, apart: [1, 1, 1] [1, 1, 1]"
+-- expect: run-output "map kept: [1, 1, 1] [1, 1, 1]"
+-- expect: run-output "map kept, apart: [1, 1, 1] [1, 1, 1]"
+module entries
+
+capability Source
+  op get(n: Int) -> Int
+
+handler make() for Source
+  op get(n) = n + 1
+
+next(n: Int) -> Int
+  uses @s: Source[get]
+=
+  @s.get(n)
+
+chosen(i: Int, pin: secret Int) -> secret Int = if pin > 1 then i else 0
+
+entry(texts: Map[Int, Text], key: Int) -> Text = texts.get(key: key).or_else(default: "none")
+
+marked(seen: List[Int], xs: List[Int]) -> List[Int]
+=
+  const mark = if xs == [1, 2, 3] then 1 else 0
+  seen.append(item: mark)
+
+texts(n: Int) -> Text
+=
+  const s = "k{n}"
+  var made: Map[Int, Text] = empty_map()
+  var total = 0
+  for i in 0..<3
+    edit made.update(key: i, initial: s, change: fn(text) -> "{text}y")
+    const m = next(i) with @s = make()
+    total = total + m
+  "{entry(made, key: 0)} {entry(made, key: 1)} {entry(made, key: 2)}"
+
+secret_key(pin: secret Int) -> List[Int]
+=
+  const s = [1, 2, 3]
+  var seen: List[Int] = []
+  var made: Map[secret Int, List[Int]] = empty_map()
+  var total = 0
+  for i in 0..<3
+    seen = marked(seen, xs: s)
+    edit made.update(key: chosen(i, pin: pin), initial: s, change: fn(xs) -> xs.append(item: 5))
+    const m = next(i) with @s = make()
+    total = total + m
+  seen
+
+secret_key_apart(pin: secret Int) -> List[Int]
+=
+  const start = [1, 2, 3]
+  var seen: List[Int] = []
+  var made: Map[secret Int, List[Int]] = empty_map()
+  var total = 0
+  for i in 0..<3
+    seen = marked(seen, xs: start)
+    edit made.update(key: chosen(i, pin: pin), initial: start, change: fn(xs) -> xs.append(item: 5))
+    const m = next(i) with @s = make()
+    total = total + m
+  seen
+
+map_kept(pin: secret Int) -> List[Int]
+=
+  const s = [1, 2, 3]
+  var seen: List[Int] = []
+  var made: Map[Int, List[Int]] = empty_map()
+  var kept: secret Map[Int, List[Int]] = empty_map()
+  var total = 0
+  for i in 0..<3
+    seen = marked(seen, xs: s)
+    if pin > 1
+      kept = made
+    edit made.update(key: i, initial: s, change: fn(xs) -> [5])
+    const m = next(i) with @s = make()
+    total = total + m
+  seen
+
+map_kept_apart(pin: secret Int) -> List[Int]
+=
+  const start = [1, 2, 3]
+  var seen: List[Int] = []
+  var made: Map[Int, List[Int]] = empty_map()
+  var kept: secret Map[Int, List[Int]] = empty_map()
+  var total = 0
+  for i in 0..<3
+    seen = marked(seen, xs: start)
+    if pin > 1
+      kept = made
+    edit made.update(key: i, initial: start, change: fn(xs) -> [5])
+    const m = next(i) with @s = make()
+    total = total + m
+  seen
+
+pub main() -> Unit
+  uses @console: Console[print]
+=
+  @console.print("text: {texts(1)}")
+  @console.print("secret key: {secret_key(0)} {secret_key(5)}")
+  @console.print("secret key, apart: {secret_key_apart(0)} {secret_key_apart(5)}")
+  @console.print("map kept: {map_kept(0)} {map_kept(5)}")
+  @console.print("map kept, apart: {map_kept_apart(0)} {map_kept_apart(5)}")

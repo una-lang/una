@@ -1,0 +1,47 @@
+-- test: a failure under a type parameter is refused where it is written, so its payload never gives a value a refinement that nothing proved; under the kind it has, the binding is refused
+-- spec: spec/04 §2
+-- expect: error U2002 at src/fails_proof.una:13:9
+-- expect: error U2001 at src/fails_proof.una:44:18
+module fails_proof
+
+pub kind Low = Below(n: Int) | Nothing
+
+pub kind Held = Up(p: Int in 1..9) | Empty
+
+lose[E](x: Int, hint: E) -> Int
+  -- The failure carries any `Int`, and `E` says nothing about it.
+  fails E
+=
+  if x < 0
+    fail Below(n: x)
+  x
+
+pub claim(x: Int) -> Int
+  ensures result > 0
+=
+  const r = attempt lose(x, hint: 1)
+  const h: Held = when r
+    is Ok(v) -> Empty
+    is Err(e) -> e
+  when h
+    is Up(p) -> p
+    is Empty -> 1
+
+lose_named(x: Int) -> Int
+  fails Low
+=
+  if x < 0
+    fail Below(n: x)
+  x
+
+pub claim_named(x: Int) -> Int
+  ensures result > 0
+=
+  const r = attempt lose_named(x)
+  const h: Held = when r
+    is Ok(v) -> Empty
+    -- `e` is a `Low`.
+    is Err(e) -> e
+  when h
+    is Up(p) -> p
+    is Empty -> 1

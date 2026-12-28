@@ -1,0 +1,48 @@
+-- test: a text bound before a `for ever`, and read of all later code only by its `on stop` block, keeps its value there while the body appends to another binding of it beside a `first of`, in both engines; one branch always fails, so the winner does not depend on timing, and the program starts no task, since the losing branch may end canceled or failed under the real clock (spec/26 §5, spec/27 §6)
+-- spec: spec/26 §5
+-- grant: console
+-- expect: run-output "abc!yg"
+-- expect: run-output "abc!yyg"
+-- expect: run-output "first of: abc! abc!yy"
+module kept
+
+pub kind Broken = | Snapped
+
+grow(t: Text) -> Text = "{t}g"
+
+--- Fails at `n` 1, so the other branch of a race gives the value.
+risky(t: Text, n: Int) -> Text
+  fails Broken
+=
+  if n == 1
+    fail Snapped
+  "{t}r"
+
+--- The body appends, then a `first of` races on what it made.
+beside_first_of(word: Text) -> Unit
+  uses @console: Console[print]
+  fails Broken
+  diverges
+=
+  const first = "{word}!"
+  var t = first
+  var n = 0
+  for ever
+    stop when n == 2
+    n = n + 1
+    t = "{t}y"
+    const won = first of
+      risky(t, n: 1)
+        if error pass
+      grow(t)
+    @console.print(won)
+  on stop
+    @console.print("first of: {first} {t}")
+  unit
+
+pub main() -> Unit
+  uses @console: Console[print]
+  diverges
+=
+  beside_first_of("abc")
+    if error use unit

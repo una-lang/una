@@ -431,6 +431,12 @@ pub(crate) struct Env<'a> {
     /// Whether a check of pass 1 changed a solution of `edit_labels`, and one that changed.
     pub(crate) edit_labels_changed: bool,
     pub(crate) edit_labels_changed_name: Option<String>,
+    /// Whether the checks read site labels: a label of [`Self::within_timing`] or
+    /// [`Self::clock_timing`], or [`Self::file_state`], is above `public`. Pass 1 then solves no
+    /// label variable: a solution counts no site label of its own body, so a flow that brings
+    /// one to a position without an annotation is U4001 in pass 2
+    /// (`docs/plan/0117-s2-design.md` §3).
+    pub(crate) site_labels_read: bool,
     /// The binding of each label variable, for a diagnostic that names it.
     pub(crate) edit_label_spans: BTreeMap<String, Span>,
     /// Whether pass 1 met a call of the host operation `Files.write`, so that pass 2 is
@@ -448,6 +454,17 @@ pub(crate) struct Env<'a> {
     /// loop that holds one, with the call that raises it (ADR 0117 amendment of 2026-12-11,
     /// B.3): what the probe of pass 2 found, read by the checks of pass 2.
     pub(crate) depth_floor: BTreeMap<Span, (Label, Span)>,
+    /// The depth floor from the entry of each argument that a standard function may call again,
+    /// with the call that raises it (ADR 0117 amendment of 2026-12-24), found and read as
+    /// `depth_floor` is.
+    pub(crate) depth_entry: BTreeMap<Span, (Label, Span)>,
+    /// What the `via` of each policy call of unbounded depth in a started task can hold, as the
+    /// probe of pass 2 found it, for [`super::depth::confirm`].
+    pub(crate) depth_held: BTreeMap<Span, Label>,
+    /// The depth floor of the `start`s of each `tasks` statement, by the span of its block, with
+    /// a call of the block that raises it (ADR 0117 amendment of 2026-12-24, T), found and read
+    /// as `depth_floor` is.
+    pub(crate) depth_block: BTreeMap<Span, (Label, Span)>,
     /// `D`, the longest static chain of calls of a started task (ADR 0117 amendment of
     /// 2026-12-11, C): 0 when the package runs no started task.
     pub(crate) task_chain: usize,
@@ -457,7 +474,10 @@ pub(crate) struct Env<'a> {
     pub(crate) clock_timing: BTreeMap<Span, Label>,
     /// The residue label `L_res` (ADR 0116 P9) that the probe of pass 2 found, already joined
     /// into [`Self::within_timing`], with its sources, which the messages of pass 2 name.
-    pub(crate) residue: super::timing::Residue,
+    pub(crate) residue: super::residue::Residue,
+    /// The code whose `τ_conc` a `via` raises ([`super::timing::raised_by_vias`]), as the last
+    /// probe of pass 2 found it, which the messages of pass 2 name.
+    pub(crate) raised_by_vias: BTreeMap<super::timing::Caller, (Label, String)>,
     /// What a check of pass 2 records for the file-state label: each `Files.write`, with the
     /// labels of its path and the program counter, and the code it is in; each direct call
     /// of a function, with the program counter; the functions used as values, which a caller
@@ -485,6 +505,14 @@ pub(crate) struct Env<'a> {
     pub(crate) summaries: BTreeMap<usize, Summary>,
     /// Whether a summary grew in the current round of their least fixpoint.
     pub(crate) summaries_grew: bool,
+    /// Whether the body that pass 2 checks gave its result, or an `of` parameter, a label that
+    /// its settled summary lacks: an internal error at its end ([`Checker::grow`]).
+    ///
+    /// [`Checker::grow`]: super::check::Checker
+    pub(crate) summary_exceeded: bool,
+    /// Whether the headers of private functions are inferred. Pass 1 then takes them as it takes
+    /// written ones ([`Env::forget_labels`]).
+    pub(crate) headers_known: bool,
     /// For a parameter that an `of` clause names, by function and parameter index: the type
     /// parameters whose decisions reach a call of it in the body, which its callers' arguments
     /// run under (ADR 0067 amendment, #234). Grown with the summaries.
@@ -683,14 +711,19 @@ impl<'a> Env<'a> {
             edit_labels_seen: false,
             edit_labels_changed: false,
             edit_labels_changed_name: None,
+            site_labels_read: false,
             edit_label_spans: BTreeMap::new(),
             files_written: false,
             file_state: Label::public(),
             within_timing: BTreeMap::new(),
             depth_floor: BTreeMap::new(),
+            depth_entry: BTreeMap::new(),
+            depth_held: BTreeMap::new(),
+            depth_block: BTreeMap::new(),
             task_chain: 0,
             clock_timing: BTreeMap::new(),
-            residue: super::timing::Residue::none(),
+            residue: super::residue::Residue::none(),
+            raised_by_vias: BTreeMap::new(),
             file_writes: Vec::new(),
             file_calls: Vec::new(),
             file_escaped: BTreeSet::new(),
@@ -701,6 +734,8 @@ impl<'a> Env<'a> {
             profile,
             summaries: BTreeMap::new(),
             summaries_grew: false,
+            summary_exceeded: false,
+            headers_known: false,
             of_raises: BTreeMap::new(),
             owner: None,
             map_keys: Vec::new(),
@@ -851,12 +886,7 @@ impl<'a> Env<'a> {
             })
             .collect();
         let params: Vec<usize> = env.kinds.iter().map(|kind| kind.params.len()).collect();
-        let mut kind_labels = KindLabels::new(&fields, &params);
-        // Both editions mark deep labels, and flows tell `ℓ*_T` from `ℓ_T` in both (#354):
-        // reading `T*` as `T` let an annotation, a field or a callback's parameter drop a
-        // decision. Edition 0.2 also has result summaries.
-        kind_labels.deep_symbols = true;
-        env.kind_labels = Rc::new(kind_labels);
+        env.kind_labels = Rc::new(KindLabels::new(&fields, &params));
         env
     }
 
@@ -1698,7 +1728,7 @@ impl<'a> Env<'a> {
             let uses: Vec<Need> = first_of_each(
                 ast.uses
                     .iter()
-                    .map(|uses| self.lower_uses(module, uses, report))
+                    .map(|uses| self.lower_uses(module, uses, &[], report))
                     .collect(),
             );
             let name = self.text(module, ast.capability.name);
@@ -1785,7 +1815,7 @@ impl<'a> Env<'a> {
                 params: self.params_of(module, &op.params, &[], Some("an operation"), report),
                 result: self.lower_type(module, &op.result, &[], report),
                 result_span: op.result.span,
-                fails: fails.map(|kind| self.error_kind(module, kind, report)),
+                fails: fails.map(|kind| self.error_kind(module, kind, &[], report)),
                 requires: has(|kind| matches!(kind, OpClauseKind::Requires(_))),
                 ensures: has(|kind| matches!(kind, OpClauseKind::Ensures(_))),
                 accepts,
@@ -1981,7 +2011,7 @@ impl<'a> Env<'a> {
                         ClauseKind::Fails(kind) => Some(kind),
                         _ => None,
                     });
-                let fails = fails.map(|kind| self.error_kind(module, kind, report));
+                let fails = fails.map(|kind| self.error_kind(module, kind, &type_params, report));
                 let has =
                     |pick: fn(&ClauseKind) -> bool| function.clauses.iter().any(|c| pick(&c.kind));
                 let requires = has(|kind| matches!(kind, ClauseKind::Requires(_)));
@@ -2006,7 +2036,7 @@ impl<'a> Env<'a> {
                             ClauseKind::Uses(uses) => Some(uses),
                             _ => None,
                         })
-                        .map(|uses| self.lower_uses(module, uses, report))
+                        .map(|uses| self.lower_uses(module, uses, &type_params, report))
                         .collect(),
                 );
                 if let Some(def) = self.functions.get_mut(id) {
@@ -2218,31 +2248,39 @@ impl<'a> Env<'a> {
 
     /// `uses @name: C[ops]`: the capability, and the operations it permits, all of them when
     /// none is listed, in the capability's declaration order. A name that is not a capability
-    /// is U3001, and an operation that the capability lacks U1001.
+    /// is U3001, and an operation that the capability lacks U1001. `type_params` are those in
+    /// scope, which name no capability. One with the name of a capability is accepted, and
+    /// the clause is held to the capability: 0.1 and 0.2 keep that (ADR 0121, rule 16), and for
+    /// the later editions it is open against ADR 0023, rule 2.
     pub(crate) fn lower_uses(
         &mut self,
         module: usize,
         uses: &UsesClause,
+        type_params: &[&'a str],
         report: &mut Report<'_>,
     ) -> Need {
         let name = self.text(module, uses.cap.name).to_owned();
         let cap_name = self.text(module, uses.cap_type.name.name);
         let reports = self.reports(module);
-        let capability = match self.upper(module, cap_name).first().copied() {
-            Some(Entity::Capability(id)) => Some(id),
-            Some(_) => {
-                if reports {
-                    report.error(
-                        Code::U3001,
-                        uses.cap_type.name.span,
-                        format!("`{cap_name}` is not a capability"),
-                    );
-                }
-                None
+        let found = match self.upper(module, cap_name).first().copied() {
+            Some(Entity::Capability(id)) => Ok(id),
+            Some(_) => Err(Some(format!("`{cap_name}` is not a capability"))),
+            None if type_params.contains(&cap_name) => Err(Some(format!(
+                "`{cap_name}` is a type parameter, not a capability"
+            ))),
+            // Name resolution finds the dense types too, which the scopes here do not hold.
+            None if self.dense_name(module, cap_name).is_some() => {
+                Err(Some(format!("`{cap_name}` is not a capability")))
             }
             // An unknown name is U1001, reported by M3.
-            None => None,
+            None => Err(None),
         };
+        if let Err(Some(problem)) = &found
+            && reports
+        {
+            report.error(Code::U3001, uses.cap_type.name.span, problem.clone());
+        }
+        let capability = found.ok();
         // The names come from the declaration, not from `CapDef::ops`, which is filled only
         // after aliases are lowered: a kind alias's `uses` lists operations too.
         let declared: Vec<&'a str> = capability
@@ -2322,15 +2360,25 @@ impl<'a> Env<'a> {
         }
     }
 
-    /// The kind named by `fails E`: a sum kind without type parameters (U2002).
+    /// The kind named by `fails E`: a sum kind without type parameters (U2002). `type_params`
+    /// are those in scope, which name no kind. One with the name of a kind is accepted, and
+    /// the clause is held to the kind, as for `lower_uses`.
     pub(crate) fn error_kind(
         &mut self,
         module: usize,
         ident: &Ident,
+        type_params: &[&'a str],
         report: &mut Report<'_>,
     ) -> Ty {
         let name = self.text(module, ident.name);
         let problem = match self.upper(module, name).first() {
+            None if type_params.contains(&name) => {
+                format!("`fails` names a sum kind, and `{name}` is a type parameter")
+            }
+            // Name resolution finds the dense types too, which the scopes here do not hold.
+            None if self.dense_name(module, name).is_some() => {
+                format!("`fails` names a sum kind, and `{name}` is not one")
+            }
             // Unknown names are U1001, reported by M3.
             None => return Ty::unknown(),
             Some(Entity::Kind(id)) => match self.kinds.get(*id) {
@@ -2588,7 +2636,7 @@ impl<'a> Env<'a> {
                     FnTypeClause::Fails(kind) => Some(kind),
                     FnTypeClause::Uses(_) => None,
                 });
-                let fails = fails.map(|kind| self.error_kind(module, kind, report));
+                let fails = fails.map(|kind| self.error_kind(module, kind, type_params, report));
                 let clauses: Vec<&UsesClause> = clauses
                     .iter()
                     .filter_map(|clause| match clause {
@@ -2606,7 +2654,7 @@ impl<'a> Env<'a> {
                 let uses: Vec<FnUse> = first_of_each(
                     clauses
                         .into_iter()
-                        .map(|uses| self.lower_uses(module, uses, report))
+                        .map(|uses| self.lower_uses(module, uses, type_params, report))
                         .collect(),
                 )
                 .into_iter()
@@ -3375,6 +3423,24 @@ impl Names for LowerNames<'_, '_> {
 }
 
 impl<'a> Env<'a> {
+    /// Drops everything that pass 1 leaves here but the headers: the result summaries and the
+    /// raises of `of` parameters, the label variables of editable bindings with their shapes and
+    /// solutions, and what it met of `Files`. Pass 1 then starts as for a package whose headers
+    /// are all written.
+    pub(crate) fn forget_labels(&mut self) {
+        self.summaries.clear();
+        self.of_raises.clear();
+        self.summaries_grew = false;
+        self.edit_labels.clear();
+        self.edit_shapes.clear();
+        self.edit_label_spans.clear();
+        self.edit_labels_seen = false;
+        self.edit_labels_changed = false;
+        self.edit_labels_changed_name = None;
+        self.files_written = false;
+        self.file_escaped.clear();
+    }
+
     /// `ty` as messages print it, outside any declaration with type parameters: for the
     /// shapes of a driven module, which declare none (`spec/26 §2` rule 2).
     pub(crate) fn show_plain(&self, ty: &Ty) -> String {

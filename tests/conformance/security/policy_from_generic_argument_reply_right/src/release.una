@@ -1,0 +1,28 @@
+-- test: a policy whose `from` is a generic kind with an `Exchange` as its argument is U4005 at `from` (rule 10)
+-- spec: spec/07 §5
+-- expect: error U4005 at src/release.una:13:8
+trusted module release
+
+import std.host (Exchange)
+
+pub kind Pair[T]
+  name: Text
+  item: T
+
+pub policy look
+  from Pair[internal Exchange]
+  to Int
+  via work
+  purpose "a test"
+  owner privacy
+
+key(n: Int) -> secret Int = n
+
+drop_it(e: Pair[internal Exchange]) -> Unit = unit
+
+work(e: Pair[internal Exchange]) -> Int
+=
+  if key(3) > 2
+    tasks
+      start drop_it(e)
+  0

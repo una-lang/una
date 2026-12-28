@@ -1,0 +1,11 @@
+module app.main
+
+import app.keys (done, narrow, ratio)
+
+pub main() -> Unit
+  uses @console: Console[print]
+=
+  let hidden: secret Int = 123456
+  @console.print("{ratio(hidden)}")
+  @console.print("{narrow(hidden)}")
+  @console.print("{done(hidden)}")

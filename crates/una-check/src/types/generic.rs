@@ -94,7 +94,7 @@ pub(crate) fn second_class(
 ) {
     for instantiation in instantiations {
         for (index, arg) in instantiation.args.iter().enumerate() {
-            if !vars.resolve(arg).second_class() {
+            if !vars.resolve_unlabeled(arg).second_class() {
                 continue;
             }
             let mentions = |declared: &Ty| {
@@ -106,7 +106,7 @@ pub(crate) fn second_class(
                 .values
                 .iter()
                 .find(|(_, declared, found)| {
-                    mentions(declared) && vars.resolve(found).second_class()
+                    mentions(declared) && vars.resolve_unlabeled(found).second_class()
                 })
                 .or_else(|| {
                     instantiation

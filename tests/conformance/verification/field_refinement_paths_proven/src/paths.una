@@ -1,0 +1,149 @@
+-- test: a path that has a value knows the refinements of its fields: the payload of an `Option` or a sum, at any depth, a value read from a list, a call in one branch or before it, a branch bound to a name, and both results of an `attempt`
+-- spec: spec/12 §3
+-- expect: ok
+module paths
+
+kind Never = Int where it > 0 and it < 9
+
+kind Rec
+  n: Never
+
+kind Pair
+  rec: Rec
+  k: Int
+
+kind One = | Only(n: Never)
+
+kind Both = Left(n: Never) | Right(n: Never)
+
+kind Tree = Leaf(k: Int) | Node(left: Tree, right: Tree, rec: Rec)
+
+kind Pos = Int where it > 0
+
+kind Tag[T]
+  item: T
+  rec: Rec
+
+kind Wide[T]
+  item: T
+  n: Never
+
+pub kind Fault = | Broke(rec: Rec)
+
+pub option(o: Option[Rec]) -> Int
+  ensures result >= 1 and result <= 8
+=
+  when o
+    is None -> 1
+    is Some(v) -> v.n
+
+pub nested(o: Option[Option[Rec]]) -> Int
+  ensures result >= 1 and result <= 8
+=
+  when o
+    is None -> 1
+    is Some(p) ->
+      when p
+        is None -> 2
+        is Some(v) -> if v.n > 5 then v.n else 9 - v.n
+
+pub field_of_field(o: Option[Pair]) -> Int
+  ensures result >= 1 and result <= 8
+=
+  when o
+    is None -> 1
+    is Some(p) -> if p.k > 5 then p.rec.n else p.rec.n
+
+pub one_variant(o: Option[One]) -> Int
+  ensures result >= 1 and result <= 8
+=
+  when o
+    is None -> 1
+    is Some(s) ->
+      when s
+        is Only(n) -> n
+
+pub every_variant(o: Option[Both]) -> Int
+  ensures result >= 1 and result <= 8
+=
+  when o
+    is None -> 1
+    is Some(s) ->
+      when s
+        is Left(n) -> n
+        is Right(n) -> 9 - n
+
+pub recursive(t: Tree) -> Int
+  ensures result >= 1 and result <= 8
+=
+  when t
+    is Leaf(k) -> 1
+    is Node(left, right, rec) -> rec.n
+
+pub generic(o: Option[Tag[Int]]) -> Int
+  ensures result >= 1 and result <= 8
+=
+  when o
+    is None -> 1
+    is Some(t) -> t.rec.n
+
+pub list_read(xs: List[Rec]) -> Int
+  ensures result >= 1 and result <= 8
+=
+  when xs.at(index: 0)
+    is None -> 1
+    is Some(v) -> v.n
+
+made(k: Int) -> Rec = Rec(n: if k > 100 then 3 else 4)
+
+pub call_in_branch(k: Int) -> Int
+  ensures result >= 1 and result <= 8
+=
+  if k > 100
+    const s = made(k)
+    if k > 200 then s.n else 9 - s.n
+  else
+    1
+
+pub joined(o: Option[Rec]) -> Int
+  ensures result >= 2 and result <= 9
+=
+  const r = when o
+    is None -> 1
+    is Some(v) -> if v.n > 5 then v.n else 1
+  r + 1
+
+pub before_the_branch(k: Int) -> Int
+  ensures result >= 1 and result <= 8
+=
+  const s = made(k)
+  if k > 5 then s.n else 9 - s.n
+
+may_break(k: Int) -> Rec
+  fails Fault
+=
+  made(k)
+
+pub attempted(k: Int) -> Int
+  ensures result >= 1 and result <= 8
+=
+  const r = attempt may_break(k)
+  when r
+    is Ok(v) -> v.n
+    is Err(e) ->
+      when e
+        is Broke(rec) -> rec.n
+
+pub divided(o: Option[Rec]) -> Int
+=
+  const d = when o
+    is None -> 1
+    is Some(v) -> v.n
+  100 / d
+
+pub compared(o: Option[Rec], b: Rec) -> Int
+  ensures result >= 1 and result <= 8
+=
+  when o
+    is None -> 1
+    is Some(a) -> if a == b then b.n else a.n

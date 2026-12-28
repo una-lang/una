@@ -1,0 +1,32 @@
+-- test: a returned function gives its parameter a value of the type parameter where the declared result names that parameter, and one made at the call from the value of a comparison carries its label (spec/07 §7 rules 2 and 8)
+-- spec: spec/07 §7
+-- expect: ok
+module rules
+
+give[B](b: B) -> fn(fn(B) -> Int) -> Int = fn(k) -> k(b)
+
+quiet[B](b: B) -> fn(fn(B) -> Int) -> Int = fn(k) -> 7
+
+value[T: Ord](x: T, n: Int) -> fn(fn(T) -> Int) -> Int
+=
+  if n > 0
+    give(x)
+  else
+    quiet(x)
+
+below[T: Ord](x: T, y: T) -> Bool = x < y
+
+pub made_at_the_call(key: Int, low: Int) -> Int
+=
+  const f = give(below(key, y: low))
+  f(fn(b) -> if b then 1 else 0)
+
+pub secret_result(key: secret Int, low: secret Int) -> secret Int
+=
+  const f = give(below(key, y: low))
+  f(fn(b) -> 3)
+
+pub from_value(key: Int) -> Int
+=
+  const f = value(key, n: 1)
+  f(fn(n) -> n + 1)

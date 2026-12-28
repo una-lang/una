@@ -123,6 +123,12 @@ pub(crate) fn path_selector(number: usize) -> F {
     })
 }
 
+/// Whether `term` is a [`path_selector`].
+pub(crate) fn is_path_selector(term: &F) -> bool {
+    matches!(term, F::Const(Const { name, role: ConstRole::Internal, .. })
+        if name.starts_with("path!"))
+}
+
 /// An uninterpreted function.
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub(crate) struct Fun {

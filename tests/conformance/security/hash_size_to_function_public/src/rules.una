@@ -1,0 +1,91 @@
+-- test: what the size or the items of a hash set of values of a type parameter decide is treated as what a comparison of them decides: a function value given the size, alone, in an `Option` or in a record, or run for each item, is accepted, and with `public` data its result is `public` and it may print and fail; with `secret` data a `secret` result is accepted (spec/07 §7 rule 8, "Decisions given to functions")
+-- spec: spec/07 §7
+-- expect: ok
+module rules
+
+import std.collections (to_hash_set)
+
+kind Size[N]
+  count: N
+
+kind TooMany = | Repeated
+
+one(n: Option[Int]) -> Int
+  fails TooMany
+=
+  when n
+    is Some(v) -> if v > 1 then fail Repeated else 1
+    is None -> 0
+
+loud(n: Int) -> Int
+  uses @console: Console[print]
+=
+  @console.print("{n}")
+  n
+
+told[T: Eq](x: T, y: T, k: fn(Int) -> Int) -> Int = k(to_hash_set([x, y]).len)
+
+told_running[T: Eq](x: T, y: T, k: fn(Int) -> Int) -> Int
+  uses of k
+=
+  k(to_hash_set([x, y]).len)
+
+told_dropping[T: Eq](x: T, y: T, k: fn(Int) -> Unit) -> Int
+  uses of k
+=
+  k(to_hash_set([x, y]).len)
+  1
+
+told_failing[T: Eq](x: T, y: T, k: fn(Option[Int]) -> Int) -> Int
+  fails of k
+=
+  const n = k(Some(to_hash_set([x, y]).len))
+    if error pass
+  n
+
+told_in_record[T: Eq](x: T, y: T,
+  k: fn(Size[Int]) -> Int
+) -> Int = k(Size(count: to_hash_set([x, y]).len))
+
+told_items[T: Eq](x: T, y: T,
+  k: fn(T) -> Int
+) -> List[Int] = to_hash_set([x, y]).items().map(each: k)
+
+told_items_running[T: Eq](x: T, y: T, k: fn(T) -> Unit) -> Unit
+  uses of k
+=
+  const units = to_hash_set([x, y]).items().map(each: k)
+  unit
+
+pub told_result(x: Int, y: Int) -> Int = told(x, y: y, k: fn(n) -> n + 1)
+
+pub told_secret(x: secret Int, y: Int) -> secret Int = told(x, y: y, k: fn(n) -> n + 1)
+
+pub printed(x: Int, y: Int) -> Int
+  uses @console: Console[print]
+=
+  told_running(x, y: y, k: fn(n) -> loud(n))
+
+pub printed_dropping(x: Int, y: Int) -> Int
+  uses @console: Console[print]
+=
+  told_dropping(x, y: y, k: fn(n) -> @console.print("{n}"))
+
+pub printed_constant(x: Int, y: Int) -> Int
+  uses @console: Console[print]
+=
+  told_dropping(x, y: y, k: fn(n) -> @console.print("called"))
+
+pub failed(x: Int, y: Int) -> Bool
+=
+  const r = attempt told_failing(x, y: y, k: one)
+  r.is_ok()
+
+pub in_record(x: Int, y: Int) -> Int = told_in_record(x, y: y, k: fn(s) -> s.count)
+
+pub items_result(x: Int, y: Int) -> List[Int] = told_items(x, y: y, k: fn(n) -> 1)
+
+pub items_printed(x: Int, y: Int) -> Unit
+  uses @console: Console[print]
+=
+  told_items_running(x, y: y, k: fn(n) -> @console.print("called"))

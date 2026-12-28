@@ -1120,3 +1120,84 @@ fn a_full_queue_gives_rate_limited_natively_and_waits_in_turn_interpreted() {
     assert_eq!(server.take(), 5);
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+/// A program with a loop between two requests, which runs as many times as a constant says:
+/// `secret` when `secretly`, `public` otherwise. The body does not read `i`, whose type has the
+/// label of the bound: work on `i` would count that label whatever the constant's own did.
+fn constant_program(port: u16, secretly: bool) -> String {
+    let label = if secretly { "secret " } else { "" };
+    format!(
+        r#"module constloop
+
+const rounds: {label}Int = 3
+
+ask(path: Text) -> Unit
+  uses @http: Http[get]
+=
+  const reply = attempt @http.get("http://127.0.0.1:{port}/{{path}}", headers: [], key_name: None)
+  unit
+
+work(n: Int) -> Int
+=
+  for i in 0..<rounds
+    const step = n * 2
+    unit
+  n
+
+pub main() -> Unit
+  uses @http: Http[get]
+=
+  ask("a")
+  const spent = work(2)
+  ask("b")
+"#
+    )
+}
+
+#[test]
+fn a_limited_grant_flag_counts_the_label_of_a_constant_between_two_requests() {
+    // `spec/27 §9` rule 5: the package has no limits, so the check accepts it, and the run and
+    // the executable refuse a limited `--grant` before `main` (exit code 2), with no request
+    // sent, as with a function in place of the constant. The `public` twin makes both requests.
+    let server = Server::start();
+    let port = server.port;
+    let limited = format!("http:http://127.0.0.1:{port}:get;2/once");
+    let grants = format!("    http \"http://127.0.0.1:{port}\" get\n");
+    for (secretly, code) in [(true, 2), (false, 0)] {
+        let dir = package("constloop", &grants, &constant_program(port, secretly));
+        // A module constant needs edition 0.5.
+        let manifest = std::fs::read_to_string(dir.join("ita.una")).unwrap();
+        std::fs::write(
+            dir.join("ita.una"),
+            manifest.replace("edition 0.4", "edition 0.5"),
+        )
+        .unwrap();
+        let checked = una(&dir, &["check", "."]);
+        assert_eq!(checked.status.code(), Some(0), "{checked:?}");
+        server.take();
+        let run = una(&dir, &["run", ".", "--grant", &limited]);
+        assert_eq!(run.status.code(), Some(code), "{run:?}");
+        assert_eq!(server.take(), if secretly { 0 } else { 2 }, "{run:?}");
+        let built = una(&dir, &["build", "."]);
+        assert_eq!(built.status.code(), Some(0), "{built:?}");
+        let native = Command::new(dir.join("target/una/constloop"))
+            .args(["--grant", &limited])
+            .current_dir(&dir)
+            .output()
+            .unwrap();
+        assert_eq!(native.status.code(), Some(code), "{native:?}");
+        assert_eq!(server.take(), if secretly { 0 } else { 2 }, "{native:?}");
+        if secretly {
+            for output in [&run, &native] {
+                let stderr = String::from_utf8_lossy(&output.stderr);
+                assert!(
+                    stderr.contains(&format!(
+                        "the grant `{limited}` has limits, but this program's requests are timed by `secret` data"
+                    )),
+                    "{stderr}"
+                );
+            }
+        }
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+}

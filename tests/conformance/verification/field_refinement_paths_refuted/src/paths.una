@@ -1,0 +1,213 @@
+-- test: the refinement of a field holds where there is a value the field belongs to, so on a path without that value it says nothing: the payload of an `Option`, a `Result` or a sum, at any depth, of a parameter no arm reads, a value read from a list or a map, a call in one branch, and a failure, for a contract, a division, a precondition, a `when` and a conversion
+-- spec: spec/12 §3
+-- expect: error U5001 at src/paths.una:55:16
+-- expect: error U5001 at src/paths.una:62:18
+-- expect: error U5001 at src/paths.una:69:16
+-- expect: error U5001 at src/paths.una:78:3
+-- expect: error U5001 at src/paths.una:84:16
+-- expect: error U5001 at src/paths.una:91:16
+-- expect: error U5001 at src/paths.una:100:16
+-- expect: error U5001 at src/paths.una:110:19
+-- expect: error U5001 at src/paths.una:117:16
+-- expect: error U5001 at src/paths.una:124:16
+-- expect: error U5001 at src/paths.una:134:16
+-- expect: error U5001 at src/paths.una:141:16
+-- expect: error U5001 at src/paths.una:156:5
+-- expect: error U5001 at src/paths.una:164:3
+-- expect: error U5001 at src/paths.una:176:17
+-- expect: error U5001 at src/paths.una:186:3
+-- expect: error U5001 at src/paths.una:198:3
+-- expect: error U5001 at src/paths.una:205:3
+-- expect: error U5001 at src/paths.una:213:3
+module paths
+
+kind Never = Int where it > 0 and it < 0
+
+kind Rec
+  n: Never
+
+kind Pair
+  rec: Rec
+  k: Int
+
+kind One = | Only(n: Never)
+
+kind Both = Left(n: Never) | Right(n: Never)
+
+kind Tree = Leaf(k: Int) | Node(left: Tree, right: Tree, rec: Rec)
+
+kind Pos = Int where it > 0
+
+kind Tag[T]
+  item: T
+  rec: Rec
+
+kind Wide[T]
+  item: T
+  n: Never
+
+pub kind Fault = | Broke(rec: Rec)
+
+pub option(o: Option[Rec]) -> Int
+  ensures result == 2
+=
+  when o
+    is None -> 1
+    is Some(v) -> if v.n > 5 then 2 else 2
+
+pub result_of(o: Result[Rec, Int]) -> Int
+  ensures result == 2
+=
+  when o
+    is Err(e) -> 1
+    is Ok(v) -> if v.n > 5 then 2 else 2
+
+pub nested(o: Option[Option[Rec]]) -> Int
+  ensures result == 2
+=
+  when o
+    is None -> 1
+    is Some(p) ->
+      when p
+        is None -> 2
+        is Some(v) -> if v.n > 5 then 2 else 2
+
+pub parameter_only(o: Option[Wide[Pos]]) -> Int
+  ensures result == 2
+=
+  1
+
+pub field_of_field(o: Option[Pair]) -> Int
+  ensures result == 2
+=
+  when o
+    is None -> 1
+    is Some(p) -> if p.rec.n > 5 then 2 else 2
+
+pub one_variant(o: Option[One]) -> Int
+  ensures result == 2
+=
+  when o
+    is None -> 1
+    is Some(s) ->
+      when s
+        is Only(n) -> if n > 5 then 2 else 2
+
+pub every_variant(o: Option[Both]) -> Int
+  ensures result == 2
+=
+  when o
+    is None -> 1
+    is Some(s) ->
+      when s
+        is Left(n) -> 2
+        is Right(n) -> 2
+
+pub recursive(t: Tree) -> Int
+  ensures result == 2
+=
+  when t
+    is Leaf(k) -> 1
+    is Node(left, right, rec) -> if rec.n > 5 then 2 else 2
+
+pub generic(o: Option[Tag[Int]]) -> Int
+  ensures result == 2
+=
+  when o
+    is None -> 1
+    is Some(t) -> if t.rec.n > 5 then 2 else 2
+
+pub compared(o: Option[Rec], p: Option[Rec]) -> Int
+  ensures result == 2
+=
+  when o
+    is None -> 1
+    is Some(a) ->
+      when p
+        is None -> 2
+        is Some(b) -> if a == b then 2 else 2
+
+pub list_read(xs: List[Rec]) -> Int
+  ensures result == 2
+=
+  when xs.at(index: 0)
+    is None -> 1
+    is Some(v) -> if v.n > 5 then 2 else 2
+
+pub map_read(m: Map[Int, Rec]) -> Int
+  ensures result == 2
+=
+  when m.get(key: 1)
+    is None -> 1
+    is Some(v) -> if v.n > 5 then 2 else 2
+
+made(k: Int) -> Rec
+  requires k > 100
+=
+  made(k)
+
+pub call_in_branch(k: Int) -> Int
+  ensures result == 2
+=
+  if k > 100
+    const s = made(k)
+    if s.n > 5 then 2 else 2
+  else
+    1
+
+pub joined(o: Option[Rec]) -> Int
+  ensures result == 2
+=
+  const r = when o
+    is None -> 1
+    is Some(v) -> if v.n > 5 then 2 else 2
+  r
+
+may_break(k: Int) -> Int
+  fails Fault
+=
+  k
+
+pub attempted(k: Int) -> Int
+  ensures result == 2
+=
+  const r = attempt may_break(k)
+  when r
+    is Ok(v) -> 1
+    is Err(e) ->
+      when e
+        is Broke(rec) -> if rec.n > 5 then 2 else 2
+
+pub divided(o: Option[Rec]) -> Int
+=
+  const d = when o
+    is None -> 0
+    is Some(v) -> if v.n > 5 then 2 else 2
+  100 / d
+
+large(k: Int) -> Int
+  requires k > 1000
+=
+  k
+
+pub required(o: Option[Rec]) -> Int
+=
+  const k = when o
+    is None -> 1
+    is Some(v) -> if v.n > 5 then 2000 else 2000
+  large(k)
+
+pub covered(o: Option[Rec]) -> Int
+=
+  const k = when o
+    is None -> 9
+    is Some(v) -> if v.n > 5 then 2 else 2
+  when k
+    in 0..5 -> 1
+
+pub converted(o: Option[Rec]) -> I8
+=
+  const k = when o
+    is None -> 1000
+    is Some(v) -> if v.n > 5 then 2 else 2
+  k.to_i8()

@@ -1,0 +1,21 @@
+-- test: the `via` of the called policy calls a second policy, and the `via` of that one recurses as many times as a `secret` constant says: both calls are refused, since the first counts what the second `via` can hold
+-- spec: spec/27 §8
+-- expect: error U4002 at src/app.una:13:13
+-- expect: error U4002 at src/release.una:19:24
+module app
+
+import release (shown)
+import std.host (Console)
+
+job() -> Unit
+  uses @console: Console[print]
+=
+  const t = shown(1)
+  @console.print("after")
+
+pub main() -> Unit
+  uses @console: Console[print]
+=
+  tasks
+    start job()
+  @console.print("end")

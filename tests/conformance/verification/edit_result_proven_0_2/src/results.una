@@ -1,0 +1,20 @@
+-- test: the value that a function with an `edit` parameter returns flows into the declared result, as without one: at its function types (ADR 0037 rule 2), with nothing left to refute
+-- spec: spec/12 §3
+-- expect: ok
+module results
+
+pub kind Pos = Int where it > 0
+
+inv(n: Pos) -> Int = 100 / n
+
+same(n: Int) -> Int = n
+
+pub takes(edit k: Int) -> fn(Pos) -> Int
+=
+  k = k + 1
+  inv
+
+pub gives(edit k: Int) -> fn(Pos) -> Int
+=
+  k = k + 1
+  same

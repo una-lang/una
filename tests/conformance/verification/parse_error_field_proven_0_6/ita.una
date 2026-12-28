@@ -1,0 +1,8 @@
+ita parse_error_field_proven_0_6
+  version 0.1.0
+  edition 0.6
+
+run
+  entry digits
+  grants
+    console

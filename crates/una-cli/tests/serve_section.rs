@@ -630,6 +630,56 @@ tcb:
 }
 
 #[test]
+fn the_report_names_a_handle_whose_task_writes_no_events() {
+    // ADR 0117 amendment of 2026-12-24 (D): the task of a request writes no events when the
+    // depth of the calls of `handle` can depend on data above `public`, and the report says so.
+    // A recursion that only a constant bounds, and no recursion, keep the events.
+    let case = |name: &str| {
+        let path = hermetic::repository()
+            .join("tests/serve_runs")
+            .join(name)
+            .join("src/srv.una");
+        std::fs::read_to_string(path)
+            .unwrap()
+            .replace("module srv", "module health")
+    };
+    let hidden = package_in(
+        "untraced",
+        LOOPBACK,
+        &case("serve_section_deep_block"),
+        "0.5",
+    );
+    let document = report(&hidden);
+    let untraced = document["information"]["untraced"].as_array().unwrap();
+    assert_eq!(untraced.len(), 1, "{untraced:?}");
+    assert_eq!(untraced[0]["construct"], "handle");
+    assert_eq!(untraced[0]["function"], "health.handle");
+    assert_eq!(untraced[0]["label"], "internal");
+    let human = una(&hidden, &["report", "."]);
+    assert!(
+        stdout(&human).contains("  no trace events: the task of handle in health.handle at "),
+        "{}",
+        stdout(&human)
+    );
+    let heard = package_in(
+        "traced",
+        LOOPBACK,
+        &case("serve_section_deep_block_heard"),
+        "0.5",
+    );
+    let plain = package("traced-plain", LOOPBACK, HEALTH);
+    for dir in [heard, plain] {
+        let document = report(&dir);
+        assert!(
+            document["information"]["untraced"].is_null(),
+            "{}: {}",
+            dir.display(),
+            document["information"]
+        );
+    }
+}
+
+#[test]
 fn a_package_that_serves_nothing_has_no_server_entries() {
     let base = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join("serve-section");
     hermetic::seal(&base);

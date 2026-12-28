@@ -17,7 +17,9 @@
 //! (`ℓ*` of their Core IR types), the label of what it binds, `ρ` of an operation and the
 //! outcome label of its failure, and, for a call that reaches no request, the callee's whole
 //! `τ⁰`. A type that holds a type parameter, or a binding whose label is not known, counts as
-//! `⊤`: fail-closed.
+//! `⊤`: fail-closed. A module constant with a label above `public` is read by its
+//! name ([`super::elab::labeled_program`]) and has the label of its declared type, as a call that
+//! gives the same value does.
 //!
 //! **What decides whether a request happens.** P11's `Gap` counts the code between two requests
 //! that both happen. Whether a request happens at all also moves a later request's wait at a
@@ -45,6 +47,8 @@ use una_core::{
 };
 use una_core::{Label, label_counters};
 use una_syntax::Span;
+
+use super::timing::Caller;
 
 /// The summaries of one body (P11): whether it reaches a request, and the labels of the code
 /// before its first request, after its last, between two of them, and all of it.
@@ -109,6 +113,9 @@ pub(crate) struct Context<'a> {
     /// The label of the decision of the deadline of the `within` or `for ever within` at a
     /// span: `τ` of the construct, which its time-out reveals. `None` counts as `⊤`.
     pub(crate) deadline: &'a dyn Fn(Span) -> Option<Label>,
+    /// The label of each constant that the program names, by its id
+    /// ([`super::elab::constant_reference`]).
+    pub(crate) constants: &'a HashMap<usize, Label>,
 }
 
 /// The summaries of every unit of a program.
@@ -137,7 +144,7 @@ pub(crate) fn limit_label(
     findings: &super::Findings,
     settings: &una_project::Manifest,
     concurrency: &super::timing::Concurrency,
-    residue: &super::timing::Residue,
+    residue: &super::residue::Residue,
     sources: (&una_syntax::SourceDb, &una_syntax::SourceDb),
     bound: &Label,
 ) -> (
@@ -146,30 +153,37 @@ pub(crate) fn limit_label(
     std::collections::BTreeMap<String, Label>,
 ) {
     let top = Label::top(&env.categories);
-    let (program, _) = super::elab::program(env, findings, sources.0, sources.1);
+    let program = super::elab::labeled_program(env, findings, sources.0, sources.1);
+    let constants: HashMap<usize, Label> =
+        super::elab::labeled_constants(env, findings, sources.0, sources.1)
+            .iter()
+            .map(|(id, ty)| (*id, type_label(ty, &top)))
+            .collect();
     // The label of each deadline's decision, by the span of the whole `e within d` and by that
     // of a `for ever within` loop, as Core IR keeps them.
     let mut deadlines: HashMap<Span, Label> = HashMap::new();
+    let outside = concurrency.outside();
     for site in &findings.withins {
         if let Some(label) = env.within_timing.get(&site.key) {
-            deadlines.insert(site.span, label.join(&residue.label));
+            // The gaps of every unit are joined below, so the label leaves its function here.
+            let label = outside.label(site.function.map(Caller::Function), label);
+            deadlines.insert(site.span, label.join(residue.label()));
         }
     }
     if !findings.deadline_loops.is_empty() {
         let timings = super::timing::summaries(env, findings).frames(env, &findings.frames);
         for site in &findings.deadline_loops {
             let beside = concurrency.tau_conc(&findings.frames.own(site.frame));
-            let label = timings
-                .timing(site.frame, beside)
-                .label
-                .join(&residue.label);
-            deadlines.insert(site.span, label);
+            let label = timings.timing(site.frame, beside).label;
+            let label = outside.label(site.function.map(Caller::Function), &label);
+            deadlines.insert(site.span, label.join(residue.label()));
         }
     }
     let deadline = |span: Span| deadlines.get(&span).cloned();
     let context = Context {
         top: top.clone(),
         deadline: &deadline,
+        constants: &constants,
     };
     let summaries = summaries(&program, &context);
     let mut label = Label::public();
@@ -223,12 +237,15 @@ pub(crate) fn limit_label(
     }
     for site in &findings.http_sites {
         if let Some(beside) = super::timing::request_beside_label(env, concurrency, site) {
+            // The labels of every request are joined here, as in P10's `L_lim`, which the caller
+            // meets with this one, so each leaves its function in the same way.
+            let beside = outside.label(site.node, &beside);
             add(&mut label, &beside, &|| {
                 "tasks that can run beside a request".to_owned()
             });
         }
     }
-    let residue_label = residue.label.clone();
+    let residue_label = residue.label().clone();
     add(&mut label, &residue_label, &|| {
         residue.culprit(bound).map_or_else(
             || "the work cancelled requests leave".to_owned(),
@@ -286,6 +303,8 @@ pub fn between_summaries(program: &Program, top: &Label) -> Vec<(String, Between
     let context = Context {
         top: top.clone(),
         deadline: &deadline,
+        // The program of the check holds the values of the constants, not their names.
+        constants: &HashMap::new(),
     };
     let mut units = summaries(program, &context).units;
     units.sort_by(|a, b| a.0.cmp(&b.0));
@@ -339,7 +358,12 @@ fn type_label(ty: &Type, top: &Label) -> Label {
     if ty.has_param() {
         return top.clone();
     }
-    let label = ty.deep_label();
+    settled(ty.deep_label(), top)
+}
+
+/// `label` as every unit reads it: `⊤` for one that holds a symbolic label, which names a type
+/// parameter of the declaration that Core IR took it from (fail-closed).
+fn settled(label: Label, top: &Label) -> Label {
     if label.symbols.is_empty() {
         label
     } else {
@@ -1130,13 +1154,16 @@ impl<'a, 'p> Graph<'a, 'p> {
 
     fn atom(&self, atom: &Atom) -> Label {
         match atom {
-            Atom::Var(name) => self
-                .scope
-                .get(name.as_str())
-                .and_then(|labels| labels.last())
-                .or_else(|| self.captured.and_then(|table| table.get(name.as_str())))
-                .cloned()
-                .unwrap_or_else(|| self.top()),
+            Atom::Var(name) => match super::elab::constant_reference(name) {
+                Some((id, _)) => self.context.constants.get(&id),
+                None => self
+                    .scope
+                    .get(name.as_str())
+                    .and_then(|labels| labels.last())
+                    .or_else(|| self.captured.and_then(|table| table.get(name.as_str()))),
+            }
+            .cloned()
+            .unwrap_or_else(|| self.top()),
             _ => Label::public(),
         }
     }
@@ -1292,6 +1319,8 @@ impl<'a, 'p> Graph<'a, 'p> {
                 outcome,
                 ..
             } => {
+                // The label of the operation's failure passes on to every caller of this body.
+                let outcome = &settled(outcome.clone(), &self.context.top);
                 let capability = capability_path.qualified();
                 let rho = self
                     .index

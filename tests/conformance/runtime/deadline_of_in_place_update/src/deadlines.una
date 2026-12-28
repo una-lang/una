@@ -1,0 +1,169 @@
+-- test: in edition 0.5, a deadline that passes while the arguments of an update in place are computed ends the update: its clause runs and the place keeps its value, for every update of a map, a set, a bit set, a stack, a queue and a priority queue; both engines agree
+-- spec: spec/27 §5
+-- grant: console
+-- expect: run-output "map_set: 0"
+-- expect: run-output "map_remove: 1"
+-- expect: run-output "map_update: 0"
+-- expect: run-output "hash_map_set: 0"
+-- expect: run-output "hash_map_remove: 1"
+-- expect: run-output "hash_map_update: 0"
+-- expect: run-output "set_add: 0"
+-- expect: run-output "set_remove: 1"
+-- expect: run-output "hash_set_add: 0"
+-- expect: run-output "hash_set_remove: 1"
+-- expect: run-output "bit_set_add: 0"
+-- expect: run-output "bit_set_remove: 1"
+-- expect: run-output "stack_push: 0"
+-- expect: run-output "queue_push: 0"
+-- expect: run-output "queue_push_front: 0"
+-- expect: run-output "priority_queue_push: 0"
+module deadlines
+
+import std.collections (BitSet, HashMap, HashSet, PriorityQueue, Queue, Set, Stack, empty_bit_set,
+  empty_hash_map, empty_hash_set, empty_queue, empty_set, empty_stack, lowest_first
+)
+import std.time (millisecond)
+
+--- One, after far more work than any machine does within the deadlines here.
+late() -> Int
+  ensures result == 1
+=
+  var digits = "0123456789"
+  for i in 1..14
+    digits = "{digits}{digits}"
+  var total = 0
+  for i in 1..1000
+    total = total + digits.replace(pattern: "5", by: "55").len
+  if total >= 0 then 1 else 1
+
+map_set() -> Int
+=
+  var held: Map[Int, Int] = empty_map()
+  edit held.set(key: 1, value: late()) within 20 * millisecond
+    if error use unit
+  held.len
+
+map_remove() -> Int
+=
+  var held: Map[Int, Int] = empty_map().with(key: 1, value: 1)
+  edit held.remove(key: late()) within 20 * millisecond
+    if error use unit
+  held.len
+
+map_update() -> Int
+=
+  var held: Map[Int, Int] = empty_map()
+  edit held.update(key: late(), initial: 0, change: fn(n) -> n) within 20 * millisecond
+    if error use unit
+  held.len
+
+hash_map_set() -> Int
+=
+  var held: HashMap[Int, Int] = empty_hash_map()
+  edit held.set(key: 1, value: late()) within 20 * millisecond
+    if error use unit
+  held.len
+
+hash_map_remove() -> Int
+=
+  var held: HashMap[Int, Int] = empty_hash_map().with(key: 1, value: 1)
+  edit held.remove(key: late()) within 20 * millisecond
+    if error use unit
+  held.len
+
+hash_map_update() -> Int
+=
+  var held: HashMap[Int, Int] = empty_hash_map()
+  edit held.update(key: late(), initial: 0, change: fn(n) -> n) within 20 * millisecond
+    if error use unit
+  held.len
+
+set_add() -> Int
+=
+  var held: Set[Int] = empty_set()
+  edit held.add(item: late()) within 20 * millisecond
+    if error use unit
+  held.len
+
+set_remove() -> Int
+=
+  var held: Set[Int] = empty_set().with(item: 1)
+  edit held.remove(item: late()) within 20 * millisecond
+    if error use unit
+  held.len
+
+hash_set_add() -> Int
+=
+  var held: HashSet[Int] = empty_hash_set()
+  edit held.add(item: late()) within 20 * millisecond
+    if error use unit
+  held.len
+
+hash_set_remove() -> Int
+=
+  var held: HashSet[Int] = empty_hash_set().with(item: 1)
+  edit held.remove(item: late()) within 20 * millisecond
+    if error use unit
+  held.len
+
+bit_set_add() -> Int
+=
+  var held: BitSet = empty_bit_set(size: 9)
+  edit held.add(item: late()) within 20 * millisecond
+    if error use unit
+  held.len
+
+bit_set_remove() -> Int
+=
+  var held: BitSet = empty_bit_set(size: 9).with(item: 1)
+  edit held.remove(item: late()) within 20 * millisecond
+    if error use unit
+  held.len
+
+stack_push() -> Int
+=
+  var held: Stack[Int] = empty_stack()
+  edit held.push(item: late()) within 20 * millisecond
+    if error use unit
+  held.len
+
+queue_push() -> Int
+=
+  var held: Queue[Int] = empty_queue()
+  edit held.push(item: late()) within 20 * millisecond
+    if error use unit
+  held.len
+
+queue_push_front() -> Int
+=
+  var held: Queue[Int] = empty_queue()
+  edit held.push_front(item: late()) within 20 * millisecond
+    if error use unit
+  held.len
+
+priority_queue_push() -> Int
+=
+  var held: PriorityQueue[Int, Int] = lowest_first()
+  edit held.push(item: 1, priority: late()) within 20 * millisecond
+    if error use unit
+  held.len
+
+pub main() -> Unit
+  uses @console: Console[print]
+=
+  @console.print("map_set: {map_set()}")
+  @console.print("map_remove: {map_remove()}")
+  @console.print("map_update: {map_update()}")
+  @console.print("hash_map_set: {hash_map_set()}")
+  @console.print("hash_map_remove: {hash_map_remove()}")
+  @console.print("hash_map_update: {hash_map_update()}")
+  @console.print("set_add: {set_add()}")
+  @console.print("set_remove: {set_remove()}")
+  @console.print("hash_set_add: {hash_set_add()}")
+  @console.print("hash_set_remove: {hash_set_remove()}")
+  @console.print("bit_set_add: {bit_set_add()}")
+  @console.print("bit_set_remove: {bit_set_remove()}")
+  @console.print("stack_push: {stack_push()}")
+  @console.print("queue_push: {queue_push()}")
+  @console.print("queue_push_front: {queue_push_front()}")
+  @console.print("priority_queue_push: {priority_queue_push()}")

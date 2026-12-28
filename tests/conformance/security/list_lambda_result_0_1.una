@@ -1,0 +1,10 @@
+-- test: in edition 0.1 the result of a function taken from the result of a generic function carries the labels of every type argument (spec/07 §7 rule 8)
+-- spec: spec/07 §7
+-- expect: error U4001 at 10:126
+-- expect: error U4001 at 10:153
+-- expect: error U4001 at 10:158
+module list_lambda_result_0_1
+
+compared[T](x: T) -> List[fn(T, T) -> Bool] = [fn(a, b) -> a == b]
+
+pub read(key: secret Int, low: secret Int) -> secret Bool = compared(key).fold(initial: false, step: fn(acc: secret Bool, f: fn(Int, Int) -> Bool) -> f(key, low))

@@ -1,0 +1,97 @@
+-- test: `result` has the type of the `do` line in every `expect` line, whatever path gives it: each path is proved to have it, and the value of an `attempt` has a type too (`spec/08 §2` rule 4, ADR 0103 rule 3)
+-- spec: spec/12 §3
+-- expect: error U5001 at src/test_result_type.una:59:19
+-- expect: error U5001 at src/test_result_type.una:63:19
+-- expect: error U5001 at src/test_result_type.una:72:20
+-- expect: error U5001 at src/test_result_type.una:81:16
+-- expect: error U5001 at src/test_result_type.una:89:15
+module test_result_type
+
+pub kind Pos = Int where it > 0
+
+pub kind Oops = | Bad
+
+pub kind Box[T]
+  item: T
+
+--- A field takes `T`, so an argument of `Sink` compares both ways.
+pub kind Sink[T]
+  put: fn(T) -> Int
+
+given_true(b: Bool) -> Bool = b
+
+box_pos() -> Box[Pos] = Box(item: 1)
+
+box_int() -> Box[Int] = Box(item: -1)
+
+list_pos() -> List[Pos] = [1]
+
+list_int() -> List[Int] = [-1]
+
+sink_pos() -> Sink[Pos] = Sink(put: fn(n) -> n)
+
+sink_int() -> Sink[Int] = Sink(put: fn(n) -> n)
+
+fails_pos(n: Int) -> Box[Pos]
+  fails Oops
+=
+  if n > 100 then fail Bad else Box(item: 1)
+
+fails_int(n: Int) -> Box[Int]
+  fails Oops
+=
+  if n > 100 then fail Bad else Box(item: n)
+
+uses_box(b: Box[Pos]) -> Bool = b.item > 0
+
+uses_list(xs: List[Pos]) -> Bool = xs.len >= 0
+
+feeds(s: Sink[Int]) -> Bool = s.put(-1) < 0
+
+okay(r: Result[Box[Pos], Oops]) -> Bool
+=
+  when r
+    is Ok(b) -> uses_box(b)
+    is Err -> true
+
+test "a box, the refined path first"
+  do if given_true(false) then box_pos() else box_int()
+  expect uses_box(result)
+
+test "a box, the refined path last"
+  do if given_true(false) then box_int() else box_pos()
+  expect uses_box(result)
+
+test "two refined paths"
+  do if given_true(false) then box_pos() else box_pos()
+  expect uses_box(result)
+
+test "a list, and the second line"
+  do if given_true(false) then list_pos() else list_int()
+  expect result.len == 1
+  expect uses_list(result)
+
+test "a list of refined elements"
+  do if given_true(false) then list_pos() else list_pos()
+  expect result.len == 1
+  expect uses_list(result)
+
+test "a function type in the argument"
+  do sink_pos()
+  expect feeds(result)
+
+test "a function type that takes every number"
+  do sink_int()
+  expect feeds(result)
+
+test "an attempt"
+  do attempt fails_int(-1)
+  expect okay(result)
+
+test "an attempt of a refined result"
+  do attempt fails_pos(1)
+  expect okay(result)
+
+test "an attempt, by its variant"
+  do attempt fails_int(101)
+  expect result == Err(Bad)

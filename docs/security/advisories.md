@@ -9,7 +9,7 @@ A fix made before any release that it would affect is not an advisory. Neither i
 ## Severity
 
 - **Critical:** an accepted program can move `secret` data, or a decision on it, to a public sink through an ordinary construct.
-- **High:** an accepted program breaks a stated guarantee, noninterference or authority, in a narrower shape, or the run uses a handler the checker did not check.
+- **High:** an accepted program breaks a stated guarantee, noninterference or authority, in a narrower shape, or the run uses a handler the checker did not check, or a proof that una accepts is false when the program runs.
 - **Medium:** an accepted program reveals `internal`-labeled facts, or one bit decided by them.
 - **Low:** details of the machine or account that built a release are exposed in its artifacts, or a crafted package file can make una's output misrender in a terminal, or una's authority review or report under-states what a dependency uses, within the ceiling the root wrote.
 - **Availability:** a denial of service: an accepted program that reads untrusted input can be made to use resources, time or memory, without bound or superlinearly in the size of that input.
@@ -17,6 +17,278 @@ A fix made before any release that it would affect is not an advisory. Neither i
 "Affected" names the releases that `CHANGELOG.md` names. Where it names none, the entry says so, rather than infer a range.
 
 ## Advisories
+
+### UNA-SA-081: a native program could end a deep task of a block differently from `una run`
+
+- **Severity:** Medium
+- **Affected:** v0.5.6 and v0.5.7, in editions `0.4` and `0.5`, in native executables. Run: the macOS builds of v0.5.6 and v0.5.7, with edition `0.5`; edition `0.4` was not run and is treated as affected, as the Linux builds are. v0.5.5, run too, writes the event of such a task under `una run` and natively alike, as its specification says; upgrade from earlier releases too.
+- **Fixed in:** v0.6.0. Upgrade to it from any earlier release, the retired v0.1.x and v0.3.x lines included. v0.6.0 is a macOS arm64 release. On Linux, and on Windows through WSL 2, v0.5.6 is the latest release and does not have the fix.
+- **Summary:** kind: information flow. A started task that runs too deep ends alone (`spec/27 §7` rule 4). Where the recursion stood in a task of a block that the started task ran, a native program could write an `aborted` event and a line on standard error that `una run` did not write, and whether it did could depend on `internal` data. A native program now ends the started task as `una run` does. Users of an affected release should upgrade.
+- **References:** #3528, `spec/27 §7`.
+
+### UNA-SA-080: a secret module constant did not count between two requests of a limited grant
+
+- **Severity:** High
+- **Affected:** v0.5.2 to v0.5.7, in edition `0.5`, at `una check`. Run: v0.5.2, v0.5.6 and v0.5.7. v0.5.1 and earlier releases have no module constants. Releases of the range that were not run are treated as affected. The macOS builds were run; the Linux builds of the same releases were not, and are treated as affected.
+- **Fixed in:** v0.6.0. Upgrade to it from any earlier release, the retired v0.1.x and v0.3.x lines included. v0.6.0 is a macOS arm64 release. On Linux, and on Windows through WSL 2, v0.5.6 is the latest release and does not have the fix.
+- **Summary:** kind: information flow. On a grant with limits, how long the code between two requests takes can decide the answer of the second one (`spec/27 §9`). A module constant labeled above `internal` did not count there where its name stood alone, as the bound of a loop. An answer of the grant could then follow the secret. It now counts, and the request is U4001. Users of an affected release should upgrade.
+- **References:** #3528, `spec/27 §9`.
+
+### UNA-SA-079: the code of a policy could decide whether and how a client was answered
+
+- **Severity:** High
+- **Affected:** v0.4.0 to v0.5.7, in editions `0.4` and `0.5`, in a program that serves. Run: at `una check`, v0.4.0, v0.5.0, v0.5.1, v0.5.2, v0.5.6 and v0.5.7. Releases of the range that were not run are treated as affected. The macOS builds were run; the Linux builds of the same releases were not, and are treated as affected.
+- **Fixed in:** v0.6.0. Upgrade to it from any earlier release, the retired v0.1.x and v0.3.x lines included. v0.6.0 is a macOS arm64 release. On Linux, and on Windows through WSL 2, v0.5.6 is the latest release and does not have the fix.
+- **Summary:** kind: information flow. The body of a policy's `via` function is trusted and not checked by the label rules. A policy could receive the right to reply to a client, or use server operations, so a `secret` could decide what the client received although the policy released nothing of it. A policy now takes no part in answering a peer (U4005). Users of an affected release should upgrade.
+- **References:** #3528, `spec/07 §5` rule 10, ADR 0038.
+
+### UNA-SA-078: requests that a policy leaves running did not count in timing labels
+
+- **Severity:** High
+- **Affected:** v0.4.0 to v0.5.7, in editions `0.4` and `0.5`, under `una run` and in native executables. Run at `una check`: v0.4.0, v0.5.0, v0.5.1, v0.5.2, v0.5.6 and v0.5.7. Releases of the range that were not run are treated as affected. The macOS builds were run; the Linux builds of the same releases were not, and are treated as affected.
+- **Fixed in:** v0.6.0. Upgrade to it from any earlier release, the retired v0.1.x and v0.3.x lines included. v0.6.0 is a macOS arm64 release. On Linux, and on Windows through WSL 2, v0.5.6 is the latest release and does not have the fix.
+- **Summary:** kind: information flow. A request can still be running when the code after it runs. Where the `via` of a policy made an `Http` request, the labels of what the `via` can hold did not reach the label of requests left running, which deadlines, races, limits and readings of `Clock` carry. Those outcomes could show facts about labeled data. The labels now count (U4001, U4002, U4003). Users of an affected release should upgrade.
+- **References:** #3528, `spec/26 §7`, `spec/27 §9`.
+
+### UNA-SA-077: the work of a policy did not count for a deadline that runs beside it
+
+- **Severity:** High
+- **Affected:** v0.4.0 to v0.5.7, in editions `0.4` and `0.5`, under `una run` and in native executables.
+- **Fixed in:** v0.6.0. Upgrade to it from any earlier release, the retired v0.1.x and v0.3.x lines included. v0.6.0 is a macOS arm64 release. On Linux, and on Windows through WSL 2, v0.5.6 is the latest release and does not have the fix.
+- **Summary:** kind: information flow. Work that runs beside a deadline can decide whether it passes. Where a policy was called directly in a branch of `together` or `first of`, in a `together for` or in a `tasks` block, what its `via` computes did not count in the label of that work, so the outcome of a deadline beside it could show facts about a `secret`. It now counts (U4001, U4002, U4003). Users of an affected release should upgrade.
+- **References:** #3528, `spec/26 §7`, `spec/27 §11`.
+
+### UNA-SA-076: a policy that recurses on a secret in a started task could show it
+
+- **Severity:** Critical
+- **Affected:** v0.4.0 to v0.5.7, in editions `0.4` and `0.5`, under `una run` and in native executables.
+- **Fixed in:** v0.6.0. Upgrade to it from any earlier release, the retired v0.1.x and v0.3.x lines included. v0.6.0 is a macOS arm64 release. On Linux, and on Windows through WSL 2, v0.5.6 is the latest release and does not have the fix.
+- **Summary:** kind: information flow. A policy releases only what it returns (`spec/07 §5`). In a started task, a policy whose `via` called itself to a depth made of `secret` data could end the task, so a line of output or the answer of a server showed facts about the secret. The call of such a policy is now U4002. Users of an affected release should upgrade.
+- **References:** #3528, `spec/07 §5`, `spec/27 §11`.
+
+### UNA-SA-075: the trace of a deep started task could show labeled data
+
+- **Severity:** Medium
+- **Affected:** v0.4.0 to v0.5.7, in editions `0.4` and `0.5`, in the trace of a run. Run: v0.4.0 and v0.5.0 to v0.5.7, in both engines. The macOS builds were run; the Linux builds of the same releases were not, and are treated as affected.
+- **Fixed in:** v0.6.0. Upgrade to it from any earlier release, the retired v0.1.x and v0.3.x lines included. v0.6.0 is a macOS arm64 release. On Linux, and on Windows through WSL 2, v0.5.6 is the latest release and does not have the fix.
+- **Summary:** kind: information flow, in the trace only. Whether an operation of a started task appears in the trace could follow how deep the task had gone, which labeled data can decide. A started task whose call depth can depend on data above `public` now writes no events to the trace, and `una report` lists it in `information.untraced`. Users of an affected release should upgrade.
+- **References:** #3528, `spec/27 §7`, ADR 0117.
+
+### UNA-SA-074: in a started task, the depth of a recursion could show labeled data
+
+- **Severity:** High
+- **Affected:** v0.4.0 to v0.5.7, in editions `0.4` and `0.5`, at `una check`, under `una run` and in native executables. Run: at `una check`, v0.4.0, v0.5.0, v0.5.1, v0.5.2, v0.5.6 and v0.5.7. The editions before `0.4` have no tasks. With edition `0.5`, v0.5.0 and v0.5.1 do not accept all of the program and are treated as affected. Releases of the range that were not run are treated as affected. The macOS builds were run; the Linux builds of the same releases were not, and are treated as affected.
+- **Fixed in:** v0.6.0. Upgrade to it from any earlier release, the retired v0.1.x and v0.3.x lines included. v0.6.0 is a macOS arm64 release. On Linux, and on Windows through WSL 2, v0.5.6 is the latest release and does not have the fix.
+- **Summary:** kind: information flow. A started task that runs past `--task-depth` ends alone, and what it would do next does not happen (`spec/27 §7` rule 4). The checker did not count every call that raises this depth: a call in an argument, in a function given to a call, in a generic function, through a generic function used as a value, or in the block of a `tasks` statement. So an effect that followed could depend on labeled data. These calls are now counted, and such an effect is U4002. Users of an affected release should upgrade.
+- **References:** #3528, `spec/27 §7`, `spec/27 §8`, ADR 0117.
+
+### UNA-SA-073: a `skip` inside the value of an assignment left the assigned place without the label of its condition
+
+- **Severity:** Critical
+- **Affected:** v0.4.0 to v0.5.7, in editions `0.4` and `0.5`, under `una run` and in native executables, on every platform. Edition `0.3` and earlier have no `skip`.
+- **Fixed in:** v0.6.0. Upgrade to it from any earlier release. v0.6.0 is a macOS arm64 release. On Linux, and on Windows through WSL 2, v0.5.6 is the latest release and does not have the fix: apply the step at the end of the summary there.
+- **Summary:** kind: information flow. In a loop, `y = if p` can take its value from a block that holds a `skip` under a condition. The `skip` leaves `y` as it was, so whether `y` changes depends on that condition. The checker did not give `y` its label, so a `public` result could show the value of a secret: a function that takes a `secret Bool` and returns `Int` was accepted and returned one number for `true` and another for `false`. The place now needs the label of the condition (U4001), as in an assignment that follows the `skip`. Users of an affected release should upgrade; until then, write a `skip` as a statement of the loop's body, before the assignment and not inside its value: there the checker applies the label. Where the `skip` stood inside `if p`, its new condition needs `p` as well. So `y = if p` with `if i == k` and `skip` in its block, then `i`, and `else 0 - i`, becomes `if p and i == k` with `skip` in its block, and after it `y = if p then i else 0 - i`. For a `skip` in the `else` part, the condition is `not p and ...`.
+- **References:** #3528, `spec/26 §3`, ADR 0116.
+
+### UNA-SA-072: an operation listed twice with two conditions was compared by one of them
+
+- **Severity:** High
+- **Affected:** v0.3.10 to v0.5.7 in edition `0.3`, and v0.4.0 to v0.5.7 in editions `0.4` and `0.5`, under `una run` and in native executables, on every platform. Locks are affected from v0.3.11 in `una.toml` and from v0.4.0 in `ita.una`, and path dependencies from v0.4.0. Editions `0.1` and `0.2` have no `where` on an operation.
+- **Fixed in:** v0.6.0. Upgrade to it from any earlier release, the retired v0.3.x line included. v0.6.0 is a macOS arm64 release. On Linux, and on Windows through WSL 2, v0.5.6 is the latest release and does not have the fix: apply the step at the end of the summary there.
+- **Summary:** kind: authority. A `uses` clause gives an operation a condition with `where`. Where one clause listed the same operation twice, as in `print where n > 10, print where n > 0`, the body could run it under either condition, while a caller and a lock were compared with the first one only. So a function could perform the operation where its caller's header, or the project's lock, does not allow it: a caller limited to one file could read another one that the run grants. The same held for a function that `contracts` of `ita.una` names twice. An operation now has at most one condition in a clause (U1002), and one in a lock (U7002 in `una.toml`, U7008 in `ita.una`). Users of an affected release should upgrade; until then, list each operation once in every `uses` clause and lock, with its conditions joined by `and`, and name each function once in `contracts`. `una obligations` lists the condition that each operation was proven with, to compare with the header and the lock; `una report` shows only the first condition of an operation listed twice.
+- **References:** #3528, `spec/05 §9`.
+
+### UNA-SA-071: two generic functions with type parameters of one name could lose a timing label
+
+- **Severity:** High
+- **Affected:** v0.4.0 to v0.5.7, in editions `0.4` and `0.5`, at `una check`. Run: v0.4.0, v0.5.0, v0.5.1, v0.5.2, v0.5.6 and v0.5.7. With edition `0.5`, v0.5.0 and v0.5.1 do not accept all of the program and are treated as affected. Releases of the range that were not run are treated as affected. The macOS builds were run; the Linux builds of the same releases were not, and are treated as affected.
+- **Fixed in:** v0.6.0. Upgrade to it from any earlier release, the retired v0.1.x and v0.3.x lines included. v0.6.0 is a macOS arm64 release. On Linux, and on Windows through WSL 2, v0.5.6 is the latest release and does not have the fix.
+- **Summary:** kind: information flow. The timing label of work that runs beside a deadline took the labels of a type parameter by its name. Where two generic functions named a parameter alike, the timing that followed `secret` data could reach `public` output, across packages too. The label now keeps each function's own type parameter (U4001, U4002). Users of an affected release should upgrade.
+- **References:** #3528, `spec/27 §11`, `spec/26 §7`.
+
+### UNA-SA-070: the size of a hash set of secret values had no label
+
+- **Severity:** Critical
+- **Affected:** v0.5.0 to v0.5.7, in edition `0.5`, at `una check`. Run: v0.5.0, v0.5.1, v0.5.2, v0.5.6 and v0.5.7. The program uses `std.collections`, which exists from edition `0.5`; no program was run for edition `0.4`. Releases of the range that were not run are treated as affected. The macOS builds were run; the Linux builds of the same releases were not, and are treated as affected.
+- **Fixed in:** v0.6.0. Upgrade to it from any earlier release, the retired v0.1.x and v0.3.x lines included. v0.6.0 is a macOS arm64 release. On Linux, and on Windows through WSL 2, v0.5.6 is the latest release and does not have the fix.
+- **Summary:** kind: information flow. In a generic function, the size and the other reads of a `HashSet` or a `HashMap` of values of a type parameter did not carry the labels of the type argument, although they can depend on the values. A `secret` could reach `public` output. These reads now carry the label (U4001, U4002 or U4003 where it is used below). Users of an affected release should upgrade.
+- **References:** #3528, `spec/07 §7`, ADR 0119.
+
+### UNA-SA-069: the label of a deadline or a race was lost in the result of a function
+
+- **Severity:** Critical
+- **Affected:** v0.2.0-alpha.3 to v0.5.7, in editions `0.2` to `0.5`, each from the first release that serves it, at `una check`. Run: v0.3.3, v0.3.9, v0.3.14, v0.3.15, v0.3.17, v0.4.0, v0.5.0, v0.5.1, v0.5.2, v0.5.6 and v0.5.7. v0.2.0-alpha.3 and v0.3.0 to v0.3.2 have no macOS build, were not run and are treated as affected; v0.2.0-alpha.2 does not accept the programs. With edition `0.5`, v0.5.0 and v0.5.1 do not accept all of the program and are treated as affected. Releases of the range that were not run are treated as affected. The macOS builds were run; the Linux builds of the same releases were not, and are treated as affected.
+- **Fixed in:** v0.6.0. Upgrade to it from any earlier release, the retired v0.1.x and v0.3.x lines included. v0.6.0 is a macOS arm64 release. On Linux, and on Windows through WSL 2, v0.5.6 is the latest release and does not have the fix.
+- **Summary:** kind: information flow. The result of a generic function, or of a private function whose `uses` is inferred, could miss the timing label of a `within` or a `first of` in its body or in the functions it calls. The outcome of a deadline on `secret` data could then reach `public` output. The labels are now settled after every header and timing label is known (U4001). Users of an affected release should upgrade.
+- **References:** #3528, `spec/07 §7`, `spec/27 §5`.
+
+### UNA-SA-068: a returned function could carry `secret` data to a `public` place
+
+- **Severity:** Critical
+- **Affected:** v0.2.0-alpha.3 to v0.5.7, in editions `0.2` to `0.5`, each from the first release that serves it, at `una check`. Run: v0.3.3, v0.3.9, v0.3.14, v0.3.15, v0.3.17, v0.4.0, v0.5.0, v0.5.1, v0.5.2, v0.5.6 and v0.5.7. v0.2.0-alpha.3 and v0.3.0 to v0.3.2 have no macOS build, were not run and are treated as affected; v0.2.0-alpha.2 does not accept the programs. With edition `0.5`, v0.5.0 and v0.5.1 do not accept all of the program and are treated as affected. Releases of the range that were not run are treated as affected. The macOS builds were run; the Linux builds of the same releases were not, and are treated as affected.
+- **Fixed in:** v0.6.0. Upgrade to it from any earlier release, the retired v0.1.x and v0.3.x lines included. v0.6.0 is a macOS arm64 release. On Linux, and on Windows through WSL 2, v0.5.6 is the latest release and does not have the fix.
+- **Summary:** kind: information flow. In the value that a generic function returns, a function inside a list or a constructor lost the labels of the type parameters, and the labels that a returned function gives to its own parameters were not compared at the return. An accepted program could show a `secret` value as `public`. Both are now U4001. Users of an affected release should upgrade.
+- **References:** #3528, `spec/07 §7`, ADR 0067.
+
+### UNA-SA-067: the `requires` clauses of `main` were assumed and never proven
+
+- **Severity:** High
+- **Affected:** v0.1.0 to v0.5.7, in every edition that the release serves, at `una check`. Run: v0.1.0, v0.1.13, v0.2.0-alpha.2, v0.3.3, v0.3.9, v0.3.14, v0.3.15, v0.3.17, v0.4.0, v0.5.0, v0.5.1, v0.5.2, v0.5.6 and v0.5.7. With edition `0.5`, v0.5.0 and v0.5.1 do not accept all of the program and are treated as affected. Releases of the range that were not run are treated as affected. The macOS builds were run; the Linux builds of the same releases were not, and are treated as affected.
+- **Fixed in:** v0.6.0. Upgrade to it from any earlier release, the retired v0.1.x and v0.3.x lines included. v0.6.0 is a macOS arm64 release. On Linux, and on Windows through WSL 2, v0.5.6 is the latest release and does not have the fix.
+- **Summary:** kind: soundness. The host calls `main`, so no call in the program proves its `requires` clauses. The verifier used them as facts, and a contract could rest on a clause that is false. Each `requires` of the `main` that a run starts is now an obligation at the clause (U5001, or U5002 where the solver cannot decide it). Users of an affected release should upgrade.
+- **References:** #3528, `spec/04 §8`, `spec/12 §3`.
+
+### UNA-SA-066: the handling clauses of an in-place update were dropped
+
+- **Severity:** Critical
+- **Affected:** v0.2.0-alpha.3 to v0.5.7, in editions `0.2` to `0.5`, each from the first release that serves it, at `una check`. Run: v0.3.3, v0.3.9, v0.3.14, v0.3.15, v0.3.17, v0.4.0, v0.5.0, v0.5.1, v0.5.2, v0.5.6 and v0.5.7. v0.2.0-alpha.3 and v0.3.0 to v0.3.2 have no macOS build, were not run and are treated as affected; v0.2.0-alpha.2 does not accept the programs. With edition `0.5`, v0.5.0 and v0.5.1 do not accept all of the program and are treated as affected. Releases of the range that were not run are treated as affected. The macOS builds were run; the Linux builds of the same releases were not, and are treated as affected.
+- **Fixed in:** v0.6.0. Upgrade to it from any earlier release, the retired v0.1.x and v0.3.x lines included. v0.6.0 is a macOS arm64 release. On Linux, and on Windows through WSL 2, v0.5.6 is the latest release and does not have the fix.
+- **Summary:** kind: soundness and information flow. `if none use`, a deadline and `with` on an in-place update, such as a `pop` from a stack, did not apply as on a call. The program could continue with a value other than the one written. In a native executable it could print another value that the program held, a `secret` one included, or stop abnormally. The clauses now apply as those of a call, and what they give is proven (U5001). Users of an affected release should upgrade.
+- **References:** #3528, `spec/06 §3`, `spec/09 §3`, `spec/27 §5`.
+
+### UNA-SA-065: a block that ends in a statement could stand for any result type
+
+- **Severity:** High
+- **Affected:** v0.2.0-alpha.3 to v0.5.7, in editions `0.2` to `0.5`, each from the first release that serves it, at `una check`. Run: v0.3.3, v0.3.9, v0.3.14, v0.3.15, v0.3.17, v0.4.0, v0.5.0, v0.5.1, v0.5.2, v0.5.6 and v0.5.7. v0.2.0-alpha.3 and v0.3.0 to v0.3.2 have no macOS build, were not run and are treated as affected; v0.2.0-alpha.2 does not accept the programs. With edition `0.5`, v0.5.0 and v0.5.1 do not accept all of the program and are treated as affected. Releases of the range that were not run are treated as affected. The macOS builds were run; the Linux builds of the same releases were not, and are treated as affected.
+- **Fixed in:** v0.6.0. Upgrade to it from any earlier release, the retired v0.1.x and v0.3.x lines included. v0.6.0 is a macOS arm64 release. On Linux, and on Windows through WSL 2, v0.5.6 is the latest release and does not have the fix.
+- **Summary:** kind: soundness. A block whose last line is a statement, such as an assignment or a `for`, has `unit` as its value. That value was not compared with the expected type, so a function could be declared to return another type. A native program could then stop abnormally, or a proof could be false. It is now U2001 at the statement. Users of an affected release should upgrade.
+- **References:** #3528, `spec/17 §1`, `spec/26 §3`.
+
+### UNA-SA-064: a call with an `edit` argument did not prove all of its result
+
+- **Severity:** High
+- **Affected:** v0.2.0-alpha.3 to v0.5.7, in editions `0.2` to `0.5`, each from the first release that serves it, at `una check`. Run: v0.3.3, v0.3.9, v0.3.14, v0.3.15, v0.3.17, v0.4.0, v0.5.0, v0.5.1, v0.5.2, v0.5.6 and v0.5.7. v0.2.0-alpha.3 and v0.3.0 to v0.3.2 have no macOS build, were not run and are treated as affected; v0.2.0-alpha.2 does not accept the programs. Releases of the range that were not run are treated as affected. The macOS builds were run; the Linux builds of the same releases were not, and are treated as affected.
+- **Fixed in:** v0.6.0. Upgrade to it from any earlier release, the retired v0.1.x and v0.3.x lines included. v0.6.0 is a macOS arm64 release. On Linux, and on Windows through WSL 2, v0.5.6 is the latest release and does not have the fix.
+- **Summary:** kind: soundness. The result of a function with an `edit` parameter was not proven at every position of its declared type, and the default of `if error use` or `if none use` after such a call was taken to satisfy the refinement of the result. A contract listed as proven could be false when the program ran. Both are now proven as for any other call (U5001). Users of an affected release should upgrade.
+- **References:** #3528, `spec/06 §3`, `spec/12 §3`, `spec/17 §4`.
+
+### UNA-SA-063: the fields of an `Entry` did not keep their refinements
+
+- **Severity:** High
+- **Affected:** v0.3.15 to v0.5.7, in editions `0.3` to `0.5`, each from the first release that serves it, at `una check`. Run: v0.3.15, v0.3.16, v0.3.17, v0.4.0, v0.5.0, v0.5.1, v0.5.2, v0.5.6 and v0.5.7. v0.3.9 to v0.3.14 do not accept the constructs that are accepted wrongly here. Releases of the range that were not run are treated as affected. The macOS builds were run; the Linux builds of the same releases were not, and are treated as affected.
+- **Fixed in:** v0.6.0. Upgrade to it from any earlier release, the retired v0.1.x and v0.3.x lines included. v0.6.0 is a macOS arm64 release. On Linux, and on Windows through WSL 2, v0.5.6 is the latest release and does not have the fix.
+- **Summary:** kind: soundness. An `Entry` could be built with a key or a value that broke the refinement of its type, and a field read from an `Entry` could lose the refinement of its own type. A contract listed as proven could be false when the program ran. The arguments of `Entry(...)` are now proven, and a field read keeps its refinements (U5001). Users of an affected release should upgrade.
+- **References:** #3528, `spec/12 §3`, ADR 0103.
+
+### UNA-SA-062: a value was not proven at every position of the type that it entered
+
+- **Severity:** High
+- **Affected:** v0.1.0 to v0.5.7, under `una run`, and in native executables from v0.3.3. Not every form exists in each edition.
+- **Fixed in:** v0.6.0. Upgrade to it from any earlier release, the retired v0.1.x and v0.3.x lines included. v0.6.0 is a macOS arm64 release. On Linux, and on Windows through WSL 2, v0.5.6 is the latest release and does not have the fix.
+- **Summary:** kind: soundness. A value has to meet the refinements of the type that takes it, inside lists, function types and other nested types too (`spec/12 §3`). Some positions were not compared, so a contract listed as proven could be false when the program ran. One rule now compares every position, and function types inside an invariant type argument are compared both ways (U5001). Users of an affected release should upgrade.
+- **References:** #3528, `spec/12 §3`, ADR 0037, ADR 0046, ADR 0103.
+
+### UNA-SA-061: a measured number of a fixed-width type could wrap inside a clause
+
+- **Severity:** Critical
+- **Affected:** v0.3.15 to v0.5.7, in editions `0.3` to `0.5`, each from the first release that serves it, at `una check`. Run: v0.3.15, v0.3.16, v0.3.17, v0.4.0, v0.5.0, v0.5.1, v0.5.2, v0.5.6 and v0.5.7. Earlier releases that were run do not accept the units that the programs use. Releases of the range that were not run are treated as affected. The macOS builds were run; the Linux builds of the same releases were not, and are treated as affected.
+- **Fixed in:** v0.6.0. Upgrade to it from any earlier release, the retired v0.1.x and v0.3.x lines included. v0.6.0 is a macOS arm64 release. On Linux, and on Windows through WSL 2, v0.5.6 is the latest release and does not have the fix.
+- **Summary:** kind: soundness and information flow. In a clause, numbers are read as `Int` (`spec/18 §2`). A literal in a unit, and the result of unary `-` and of `convert()`, kept their fixed-width type. A contract could then be proven with a wrapped number, and the bound of a policy could be passed. Each is now an `Int` of the unit, and a fixed-width place no longer takes it (U2001). Users of an affected release should upgrade.
+- **References:** #3528, `spec/18 §2`, `spec/25 §6`.
+
+### UNA-SA-060: a refinement of a field was used where the field had no value
+
+- **Severity:** Critical
+- **Affected:** v0.1.0 to v0.5.7, in editions `0.1` to `0.5`, each from the first release that serves it, at `una check`. Run: v0.1.0, v0.1.13, v0.2.0-alpha.2, v0.3.3, v0.3.9, v0.3.14, v0.3.15, v0.3.17, v0.4.0, v0.5.0, v0.5.1, v0.5.2, v0.5.6 and v0.5.7. Releases of the range that were not run are treated as affected. The macOS builds were run; the Linux builds of the same releases were not, and are treated as affected.
+- **Fixed in:** v0.6.0. Upgrade to it from any earlier release, the retired v0.1.x and v0.3.x lines included. v0.6.0 is a macOS arm64 release. On Linux, and on Windows through WSL 2, v0.5.6 is the latest release and does not have the fix.
+- **Summary:** kind: soundness and information flow. The verifier used what a kind says of its fields also on paths that have no value of the kind, such as the `None` arm of a `when`. A contract could be listed as proven and be false when the program ran, and the bound of a policy could be passed. The refinement now holds only where the field has a value, and an obligation that rested on it elsewhere is refused (U5001, or U5002 where the solver finds no answer). Users of an affected release should upgrade.
+- **References:** #3528, `spec/12 §3`, ADR 0033.
+
+### UNA-SA-059: a dependency's own `checked` budget was not applied, and the report showed the root's
+
+- **Severity:** Low
+- **Affected:** v0.4.0 to v0.5.7, in editions `0.4` and `0.5`, at `una check` and in `una report`, for packages with dependencies. Earlier editions have no dependencies.
+- **Fixed in:** v0.6.0. Upgrade to it from any earlier release. v0.6.0 is a macOS arm64 release. On Linux, and on Windows through WSL 2, v0.5.6 is the latest release and does not have the fix: apply the step at the end of the summary there.
+- **Summary:** kind: a budget that was not applied. `checked` replaces a proof with a test at run time, and a package states in the `escapes` section of its `ita.una` how many times each module may use it, 0 without that section (`spec/06 §6`). The modules of a dependency were held to the root's budget only. So a dependency that declares no budget could use `checked` within the root's, and `una report` listed the use with the root's budget beside it. Every `checked` still ran its test, every use was listed with its right count, and the root's budget always held. A dependency's module is now held to the smaller of its own budget and the root's (`spec/30 §12`), U7003 at its file, and the report shows that budget. Users of an affected release should upgrade; until then, run `una ita lock` and `una check` in a copy of the dependency's own directory, where its own budget applies.
+- **References:** #3212, `spec/06 §6`, `spec/13 §6`, `spec/30 §12`.
+
+### UNA-SA-058: a `systems` dependency of an `app` package was checked as `app`, without its `overflow` obligations
+
+- **Severity:** Medium
+- **Affected:** v0.4.0 to v0.5.7, in editions `0.4` and `0.5`, at `una check`, for a dependency whose `ita.una` says `profile systems` under a root whose profile is `app`. Earlier editions have no dependencies.
+- **Fixed in:** v0.6.0. Upgrade to it from any earlier release. v0.6.0 is a macOS arm64 release. On Linux, and on Windows through WSL 2, v0.5.6 is the latest release and does not have the fix: apply the step at the end of the summary there.
+- **Summary:** kind: soundness. In a `systems` package no result of `Int` arithmetic promotes to a big integer, and the verifier proves it (`spec/18 §3` rule 5). Each package is checked under its own profile, but a `systems` dependency was checked under the profile of its root. Under an `app` root its `Int` operations had no `overflow` obligation, so `n * n` on an unbounded `Int` was accepted there and its result promoted. In the programs that were run, `una run` and the native executable printed the exact result, and no label or authority guarantee was broken. A dependency is now checked under the profile that its own `ita.una` declares, and such an operation is U5001 at the dependency's file. Users of an affected release should upgrade; until then, run `una ita lock` and `una check` in a copy of each `systems` dependency's own directory, where its own profile applies.
+- **References:** #2891, `spec/18 §3`, `spec/30 §12`, ADR 0109, ADR 0122.
+
+### UNA-SA-057: a policy's `via` function could differ from the policy in a nested refinement, so tier 1 used a false fact as proven
+
+- **Severity:** High
+- **Affected:** v0.3.15 to v0.5.7 in edition `0.3`, and v0.4.0 to v0.5.7 in editions `0.4` and `0.5`, at `una check`, under `una run` and in native executables. Earlier releases, and editions `0.1` and `0.2`, refuse a refined type argument (U2002).
+- **Fixed in:** v0.6.0. Upgrade to it from any earlier release, the retired v0.1.x and v0.3.x lines included. v0.6.0 is a macOS arm64 release. On Linux, and on Windows through WSL 2, v0.5.6 is the latest release and does not have the fix: apply the step at the end of the summary there.
+- **Summary:** kind: soundness. The types of a policy's `via` function match the policy's `from` and `to` except for labels, refinements included (`spec/07 §5` rule 4). The checker compared the refinements at the top of the types only. So a refinement inside a type, as the element of a list or the value of an `Option`, could differ: a policy `to public List[Pos]` could name a function that returns `List[Int]`, and a policy `from internal List[Int]` could name one that takes `List[Pos]`. The verifier then used the refinement as a fact. A division by such an element was accepted as proven, and the run stopped with U8001, division by zero; the executables of v0.3.15 to v0.5.3 went on with a quotient of 0. Only a trusted module can declare a policy, and no label was lowered beyond what the policy states. The refinements are now compared at every position, and a difference is U4005 at `via`. Users of an affected release should upgrade; until then, write in the type of each `via` function the same refinements as in the policy's `from` and `to`: an affected release then refuses a body that does not prove them (U5001).
+- **References:** #2889, `spec/07 §5`, `spec/07 §7`, ADR 0047, #2461.
+
+### UNA-SA-056: a `together for` could be given a type that its list does not have
+
+- **Severity:** Critical
+- **Affected:** v0.3.0 to v0.5.7 in edition `0.2`, v0.3.9 to v0.5.7 in edition `0.3`, and v0.4.0 to v0.5.7 in editions `0.4` and `0.5`, at `una check`, under `una run` and in native executables. Earlier releases, and edition `0.1`, have no `together`.
+- **Fixed in:** v0.6.0. Upgrade to it from any earlier release, the retired v0.1.x and v0.3.x lines included. v0.6.0 is a macOS arm64 release. On Linux, and on Windows through WSL 2, v0.5.6 is the latest release and does not have the fix: apply the step at the end of the summary there.
+- **Summary:** kind: soundness and information flow. A `together for` makes a list, and the list has to meet the type that its position expects (`spec/19 §2` rule 2). The checker did not compare the two where the `together for` was the last line of a function, a branch, or the value of an annotated binding or an assignment. So a function declared `-> Unit` whose last line was a `together for` was accepted and its list was dropped, and with `attempt` in the body the failures in the list were dropped too: a program could report that all was saved after a save had failed. A function declared to return an `Int` or a record could return the list in its place, and the labels of the elements were lost: a `secret` number was printed as `public`, under `una run` where an `Int` was declared and in a native executable where a record was. In native executables, a function that `una check` had proven to give a result above 0 gave -5, and a program that called such a list as a function was stopped with signal 11, at a call of address 0. The list is now compared with the expected type, and a program where they differ is refused (U2001). Users of an affected release should upgrade; until then, bind the list to a name with no type annotation, as `const ys = together for x in xs`, and use that name: an affected release then refuses the program where it should (U2001).
+- **References:** #2966, `spec/19 §2`, `spec/10 §8`.
+
+### UNA-SA-055: `uses` accepted a type parameter in the place of a capability, so a function could use more than its header says
+
+- **Severity:** High
+- **Affected:** v0.1.0 to v0.5.7, at `una check` and under `una run`, and in native executables from v0.2.0-alpha.3, the first release that builds these programs. In edition `0.1` from v0.1.0, in edition `0.2` from v0.2.0-alpha.2, in edition `0.3` from v0.3.9, and in editions `0.4` and `0.5` from v0.4.0. v0.1.11 was not run and is treated as affected, as the releases before and after it are. The macOS builds were run; the Linux builds of the same releases were not, and are treated as affected.
+- **Fixed in:** v0.6.0. Upgrade to it from any earlier release, the retired v0.1.x and v0.3.x lines included. v0.6.0 is a macOS arm64 release. On Linux, and on Windows through WSL 2, v0.5.6 is the latest release and does not have the fix: apply the step at the end of the summary there.
+- **Summary:** kind: authority. `uses @x: C` names a capability (`spec/05 §2`). The checker accepted a type parameter there, in a function's header and in a function type, and then did not check what the code used under that name. So a public function that declares `uses @shop: Shop[look]` could reach `buy` through a private generic function, while a direct call of the same operation was refused (U3002). `una report` listed the smaller authority, and a dependency could go past the ceiling that its root writes for it. The grants of a run still held in the programs that were run. It is now U3001 at the name. Users of an affected release should upgrade; until then, look for a `uses` clause that names a type parameter, in the package and in its dependencies, and name the capability there.
+- **References:** #3528, `spec/05 §2`, `spec/05 §4`.
+
+### UNA-SA-054: `fails` accepted a type parameter in the place of a sum kind, so a failure could be read as another kind
+
+- **Severity:** Critical
+- **Affected:** v0.1.0 to v0.5.7. In edition `0.1` from v0.1.0, in edition `0.2` from v0.2.0-alpha.2, in edition `0.3` from v0.3.9, and in editions `0.4` and `0.5` from v0.4.0: `una check` accepts the program. In native executables, from v0.2.0-alpha.3, the first release that builds these programs, the wrong value comes out. Under `una run` the same programs stop with an internal error, in every release run. v0.1.11 was not run and is treated as affected, as the releases before and after it are. The macOS builds were run; the Linux builds of the same releases were not, and are treated as affected.
+- **Fixed in:** v0.6.0. Upgrade to it from any earlier release, the retired v0.1.x and v0.3.x lines included. v0.6.0 is a macOS arm64 release. On Linux, and on Windows through WSL 2, v0.5.6 is the latest release and does not have the fix: apply the step at the end of the summary there.
+- **Summary:** kind: soundness and information flow. `fails E` names a sum kind (`spec/04 §2`). The checker accepted a type parameter there and then gave the failure no type, so a caller could bind it, after `attempt`, to a kind that it is not. A native program then read the fields of one kind as those of the other: a function that `una check` had proven to give a result above 0 gave -5, and a `secret` field came out as `public` and was printed. In the same programs the interpreter stopped with an internal error. With the kind named, both are refused (U2001). A type parameter after `fails` is now U2002 at the name. Users of an affected release should upgrade; until then, name the kind in every `fails` clause.
+- **References:** #3528, `spec/04 §2`.
+
+### UNA-SA-053: `una run` could read another value where a loop installs a capability with the name of a value
+
+- **Severity:** Critical
+- **Affected:** under `una run` and `una test` only; programs built with `una build` were right. v0.3.0 to v0.5.7 in edition `0.2`, v0.3.9 to v0.5.7 in edition `0.3`, and v0.4.0 to v0.5.7 in editions `0.4` and `0.5`. Edition `0.1` has no `for`, so the program cannot be written there. The macOS builds were run; the Linux builds of the same releases were not, and are treated as affected.
+- **Fixed in:** v0.6.0. Upgrade to it from any earlier release, the retired v0.1.x and v0.3.x lines included. v0.6.0 is a macOS arm64 release. On Linux, and on Windows through WSL 2, v0.5.6 is the latest release and does not have the fix: apply the step at the end of the summary there.
+- **Summary:** kind: soundness and information flow. A value and a capability can have one name (`spec/11 §2`). Where a `with` in a loop, or in a task of a `together`, bound a capability of a value's name, the interpreter gave the value up too early, and a later turn or task read another value or stopped with the internal error U8001. A value that a contract had proven could be wrong, an operation could run although its `where` condition excluded it, and a branch on `secret` data could decide a `public` output. The value now stays. Users of an affected release should upgrade; until then, give values and capabilities different names, or run the program built with `una build`.
+- **References:** #3528, `spec/11 §2`.
+
+### UNA-SA-052: `una run` could lose a text that only an `on stop` block still reads
+
+- **Severity:** Critical
+- **Affected:** under `una run` and `una test` only; programs built with `una build` were right. v0.4.0 to v0.5.7, in editions `0.4` and `0.5`. Earlier releases have no `for ever` with `on stop`.
+- **Fixed in:** v0.6.0. Upgrade to it from any earlier release, the retired v0.1.x and v0.3.x lines included. v0.6.0 is a macOS arm64 release. On Linux, and on Windows through WSL 2, v0.5.6 is the latest release and does not have the fix: apply the step at the end of the summary there.
+- **Summary:** kind: soundness and information flow. When the body of a `for ever` appended to a binding that started as another text, the `on stop` block could read that other text as `unit` in the interpreter, and its length ended the run with the internal error U8001. A server was affected in the same way: when the host stopped it, its `on stop` block read `unit`. Whether the text was lost could depend on a branch on `secret` data, so a `public` line that the block printed could follow a secret, and a fact that a contract had proven could be false there. The block now sees the text. Users of an affected release should upgrade; until then, run the program built with `una build`.
+- **References:** #3528, `spec/26 §5`, ADR 0116.
+
+### UNA-SA-051: a policy could name in `via` a function with an `edit` or `take` parameter
+
+- **Severity:** Critical
+- **Affected:** v0.2.0-alpha.3 to v0.5.7 in edition `0.2`, v0.3.9 to v0.5.7 in edition `0.3`, and v0.4.0 to v0.5.7 in editions `0.4` and `0.5`, under `una run`, and in native executables from v0.3.0, the first release that builds such a program. Edition `0.1` has no `edit`. The macOS builds were run; the Linux builds of the same releases were not, and are treated as affected.
+- **Fixed in:** v0.6.0. Upgrade to it from any earlier release, the retired v0.1.x and v0.3.x lines included. v0.6.0 is a macOS arm64 release. On Linux, and on Windows through WSL 2, v0.5.6 is the latest release and does not have the fix: apply the step at the end of the summary there.
+- **Summary:** kind: information flow. A policy call gives its caller the result of its `via` function (`spec/07 §5` rule 4). A function with an `edit` parameter also gives back the parameter's new value, and the engines released that value beside the result: a policy that should release only the number 7 printed a `secret` number beside it. From v0.3.0, the interpreter did so in the three programs that were run, native code in two of them; in the third, native code printed a wrong number that was not the secret. In v0.2.0-alpha.3, `una run` stopped with an internal error when such a program printed the released value, but a comparison of two released values showed whether the secrets were equal. Such a function is now U2021 at the name after `via`. A `take` parameter is refused by the same rule. Users of an affected release should upgrade; until then, declare a plain parameter in every function that a policy names.
+- **References:** #3528, `spec/07 §5`, `spec/17 §3`.
+
+### UNA-SA-050: a nested call into a boundary module or a dependency skipped the ceiling of the outer one
+
+- **Severity:** High
+- **Affected:** v0.3.13 to v0.5.7 in edition `0.3`, and v0.4.0 to v0.5.7 in editions `0.4` and `0.5`, under `una run` and in native executables. v0.3.11 and v0.3.12 read the `[boundaries]` table and check no call at all. Earlier releases, and editions `0.1` and `0.2`, have no such table.
+- **Fixed in:** v0.6.0. Upgrade to it from any earlier release, the retired v0.1.x and v0.3.x lines included. v0.6.0 is a macOS arm64 release. On Linux, and on Windows through WSL 2, v0.5.6 is the latest release and does not have the fix: apply the step at the end of the summary there.
+- **Summary:** kind: authority and information flow. A module under `boundaries`, or a dependency, uses only what its `may` lines allow, through the functions that it is given too (`spec/05 §4`), and does not release labeled data (U3024). For code written inside several such calls, the checker asked this of the innermost call only. So `outer_of(n, f: fn(m) -> inner_of(m, f: fn(k) -> say(k)))` let the outer module run `say` with no `may` line for it, and in the same shape code inside a boundary reached a policy that released a secret. The same calls without the nesting were refused. Each enclosing call is now asked (U3021, U3024). Users of an affected release should upgrade; until then, put each inner call into a function of its own and give that function by its name, as `outer_of(n, f: inner_say)`: an affected release then refuses the program where it should (U3021, U3024).
+- **References:** #3528, `spec/05 §4`, `spec/07 §6`, `spec/30 §3`, ADR 0093.
+
+### UNA-SA-049: a function given to a built-in left events in the trace that labeled data decided
+
+- **Severity:** Critical
+- **Affected:** v0.4.0 to v0.5.7, in the trace of `una run --trace` and of `--trace` of an executable, in editions `0.1` to `0.5`: by a function that installs its own handler in edition `0.1`, and by any function with operations from edition `0.2`. In v0.1.0 to v0.3.17 the trace shows such events too, which was the specified behavior of those releases; it is not safe there.
+- **Fixed in:** v0.6.0. Upgrade to it from any earlier release, the retired v0.1.x and v0.3.x lines included. v0.6.0 is a macOS arm64 release. On Linux, and on Windows through WSL 2, v0.5.6 is the latest release and does not have the fix: apply the step at the end of the summary there.
+- **Summary:** kind: information flow, in the trace only. Code that runs under a label above `public` leaves no events in a trace (`spec/26 §6` rule 4). A function given by name to `map`, `filter`, `fold`, `first_where`, the `update` of a map or a method of a dense value did, so a trace could have one event for each element of a `secret` list. So did a lambda given to `first_where` whose result is `secret`: the number of events showed where the search stopped. Standard output was the same. Such calls are now quiet in every form in which the function is given. Users of an affected release should upgrade; until then, treat every trace as data with the highest label of the program's inputs.
+- **References:** #3528, `spec/07 §7`, `spec/19 §3`, `spec/26 §6`.
+
+### UNA-SA-048: a function given before the labeled list that decides its calls was checked as if public data decided them
+
+- **Severity:** Critical
+- **Affected:** v0.2.0-alpha.3 to v0.5.7 in edition `0.2`, v0.3.9 to v0.5.7 in edition `0.3`, and v0.4.0 to v0.5.7 in editions `0.4` and `0.5`, at `una check`, under `una run` and in native executables. The form with `first_where` in a function that passes its own parameter starts at v0.3.0. In edition `0.1` a function with effects cannot be given to these built-ins. The macOS builds were run; the Linux builds of the same releases were not, and are treated as affected.
+- **Fixed in:** v0.6.0. Upgrade to it from any earlier release, the retired v0.1.x and v0.3.x lines included. v0.6.0 is a macOS arm64 release. On Linux, and on Windows through WSL 2, v0.5.6 is the latest release and does not have the fix: apply the step at the end of the summary there.
+- **Summary:** kind: information flow. A function that `map`, `filter`, `fold` or `first_where` runs is checked under the label of what decides its calls (`spec/07 §7`). The checker took that label from the arguments written before the function only. So `map(ys, each: say)` over a `secret` list was refused with U4002, and `map(each: say, xs: ys)` was accepted and printed one line for each element, which shows the length of the list. In two more forms the order did not matter. A lambda that was only a part of the argument, as the receiver of a call in the condition of an `if`, was not checked as anywhere else. And a function that passes its own parameter to `first_where` could be given a predicate with a `secret` result that has effects or can fail, so the point at which the search stopped showed that result. Every argument now counts, in any order, and both forms are refused (U3003, U4002). Users of an affected release should upgrade. Until then, do all three: write the list before the function; give the function itself, by its name or as a lambda, and no larger expression that contains it; and write a `for` loop in the place of a `first_where` whose predicate has effects or can fail.
+- **References:** #3528, `spec/07 §3`, `spec/07 §7`.
 
 ### UNA-SA-047: a call through a function value with `uses` or unhandled `fails` in the body of an opaque predicate was accepted
 

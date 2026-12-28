@@ -1,0 +1,105 @@
+-- test: `error` after a call with a deadline enters a type at its own kind, as an argument, a field, an element and the value of the clause, and is refused where that type refines what it holds, at any depth (ADR 0103 rule 4, edition 0.5)
+-- spec: spec/12 §3
+-- expect: error U5002 at src/error_after_a_deadline_0_5.una:92:30
+-- expect: error U5002 at src/error_after_a_deadline_0_5.una:98:56
+-- expect: error U5001 at src/error_after_a_deadline_0_5.una:104:29
+module error_after_a_deadline_0_5
+
+import std.time (Timed, millisecond)
+
+pub kind Bad = Broken | Worse(n: Int)
+
+pub kind Plain = Bad where it is Broken
+
+pub kind Tree = Leaf(n: Int) | Node(kids: List[Tree])
+
+pub kind Rotten = | Fallen(tree: Tree, kids: List[Tree])
+
+pub kind Wrapped = | Wrapping(cause: Timed[Bad])
+
+pub kind Box[T]
+  item: T
+
+read(n: Int) -> Int
+  fails Bad
+=
+  if n > 0 then n else fail Worse(n)
+
+grow(n: Int) -> Int
+  fails Rotten
+=
+  if n > 0 then n else fail Fallen(tree: Leaf(n), kids: [])
+
+retry(n: Int) -> Timed[Bad]
+  fails Bad
+=
+  if n > 0 then TimedOut else fail Broken
+
+count(cause: Timed[Bad]) -> Int = 1
+
+count_tree(cause: Timed[Rotten]) -> Int = 1
+
+count_plain(cause: Timed[Plain]) -> Int = 1
+
+count_boxed(cause: Box[Box[Timed[Bad]]]) -> Int = 1
+
+count_boxed_plain(cause: Box[Box[Timed[Plain]]]) -> Int = 1
+
+count_bad(cause: Bad) -> Int = 1
+
+count_only(cause: Plain) -> Int = 1
+
+pub argument(n: Int) -> Int
+=
+  const v = read(n) within 100 * millisecond
+    if error use count(error)
+  v
+
+pub field(n: Int) -> Int
+  fails Wrapped
+=
+  const v = read(n) within 100 * millisecond
+    if error fail Wrapping(cause: error)
+  v
+
+pub nested(n: Int) -> Int
+=
+  const v = read(n) within 100 * millisecond
+    if error use count_boxed(Box(item: Box(item: error)))
+  v
+
+pub recursive(n: Int) -> Int
+=
+  const v = grow(n) within 100 * millisecond
+    if error use count_tree(error)
+  v
+
+pub used(n: Int) -> Timed[Bad]
+=
+  const v = retry(n) within 100 * millisecond
+    if error use error
+  v
+
+pub without_deadline(n: Int) -> Int
+=
+  const v = read(n)
+    if error use count_bad(error)
+  v
+
+pub refined_argument(n: Int) -> Int
+=
+  const v = read(n) within 100 * millisecond
+    if error use count_plain(error)
+  v
+
+pub refined_nested(n: Int) -> Int
+=
+  const v = read(n) within 100 * millisecond
+    if error use count_boxed_plain(Box(item: Box(item: error)))
+  v
+
+pub refined_without_deadline(n: Int) -> Int
+=
+  const v = read(n)
+    if error use count_only(error)
+  v

@@ -173,7 +173,7 @@ Further rules:
 - **Fields.** Reading a field joins the record's label with the field's declared label.
 - **Effects under the program counter.** A call is allowed under a raised program counter only when every effect it may perform accepts that label, and the function cannot fail (U4002).
 - **Examples are exempt.** `expect` lines observe values for the test harness and are not sinks.
-- **Outside the model.** Timing, termination, resource consumption and the order of effects across concurrent tasks, among others, are not covered, and `una report` lists them under `out_of_model`. The normative source gives the full list.
+- **Outside the model.** Timing is outside the model, and with it the order of effects across concurrent tasks and the point where a canceled task stops; so are termination and resource consumption, among others. `una report` lists what is outside under `out_of_model`, and the normative source gives the full list.
 
 ## Diagnostics
 

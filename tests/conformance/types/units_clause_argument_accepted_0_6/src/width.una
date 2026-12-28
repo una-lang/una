@@ -1,0 +1,67 @@
+-- test: in a clause a negated or converted value of a measured fixed-width type is an Int of its unit, which an Int parameter takes, and compares exactly; a value of the type is taken where the type is declared
+-- spec: spec/18 §2
+-- grant: console
+-- expect: run-output "true true false"
+-- expect: run-output "true true false"
+-- expect: run-output "-4"
+module width
+
+pub measure Cent
+
+pub measure Euro = 100 * Cent
+
+pub kind Few = U8 of Cent where it <= 10
+
+pub kind Bad = | No
+
+predicate opaque small(y: Int of Cent) -> Bool = y.magnitude() < 100
+
+predicate opaque narrow(y: U8 of Cent, n: U8) -> Bool = y.magnitude() < 100 and n < 100
+
+minus(x: U8 of Cent) -> U8 of Cent
+  fails Bad
+=
+  checked(x, small(-it) and -it >= -200 and -(-it) == it and -it in -200..0) else fail No
+
+converted(x: U8 of Euro) -> U8 of Euro
+  fails Bad
+=
+  checked(x, small(it.convert())) else fail No
+
+literal(x: U8 of Cent) -> U8 of Cent
+  fails Bad
+=
+  checked(x, small(-300) and it < 300 and it > -1) else fail No
+
+plain(x: U8 of Cent, n: U8) -> U8 of Cent
+  fails Bad
+=
+  checked(x, narrow(it, n: x.magnitude()) and narrow(n.measured(), n: n)) else fail No
+
+bounded(x: U8 of Cent, m: U16 of Cent) -> Int of Cent
+  requires -x < m and x + 300 > m
+  ensures result.magnitude() > -300
+=
+  x.to_int() - m.to_int() + 1.measured()
+
+pub held(m: Map[U8 of Cent, Int], k: U8 of Cent) -> Int
+  requires m.has(key: k)
+=
+  m.len
+
+pub main() -> Unit
+  uses @console: Console[print]
+=
+  const five: U8 of Cent = 5
+  const big: U8 of Cent = 200
+  const one: U8 of Euro = 1
+  const tens: U16 of Cent = 10
+  const a = attempt minus(five)
+  const b = attempt minus(big)
+  const c = attempt converted(one)
+  const d = attempt literal(five)
+  const e = attempt plain(five, n: 7)
+  const f = attempt plain(big, n: 7)
+  @console.print("{a is Ok} {b is Ok} {c is Ok}")
+  @console.print("{d is Ok} {e is Ok} {f is Ok}")
+  @console.print("{bounded(five, m: tens).magnitude()}")

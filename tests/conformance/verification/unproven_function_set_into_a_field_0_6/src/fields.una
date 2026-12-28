@@ -1,0 +1,133 @@
+-- test: in edition 0.6, a function whose results hold unproven elements cannot be set into a field that promises them, directly, through a field, in a function with an `edit` parameter, in a loop or in an `if`
+-- spec: spec/12 §3
+-- expect: error U5001 at src/fields.una:44:13
+-- expect: error U5001 at src/fields.una:52:24
+-- expect: error U5001 at src/fields.una:60:13
+-- expect: error U5001 at src/fields.una:74:15
+-- expect: error U5001 at src/fields.una:83:15
+-- expect: error U5001 at src/fields.una:91:12
+-- expect: error U5001 at src/fields.una:99:22
+-- expect: error U5001 at src/fields.una:107:12
+-- expect: error U5001 at src/fields.una:121:14
+-- expect: error U5001 at src/fields.una:130:14
+module fields
+
+kind Positive = Int where it > 0
+
+kind Listing
+  pages: fn(Int) -> List[Positive]
+  count: Int
+
+kind Choice
+  page: fn(Int) -> Option[Positive]
+  count: Int
+
+kind Site
+  listing: Listing
+  choice: Choice
+
+any_pages(n: Int) -> List[Int] = [n]
+
+real_pages(n: Int) -> List[Positive] = [7]
+
+any_page(n: Int) -> Option[Int] = Some(n)
+
+real_page(n: Int) -> Option[Positive] = Some(7)
+
+first_listing() -> Listing = Listing(pages: real_pages, count: 1)
+
+first_choice() -> Choice = Choice(page: real_page, count: 1)
+
+direct_listing() -> Int
+=
+  var p = first_listing()
+  p.pages = any_pages
+  const r = p.pages(0).first()
+    if none use 1
+  100 / r
+
+nested_listing() -> Int
+=
+  var site = Site(listing: first_listing(), choice: first_choice())
+  site.listing.pages = any_pages
+  const p = site.listing
+  const r = p.pages(0).first()
+    if none use 1
+  100 / r
+
+put_listing(edit p: Listing) -> Unit
+=
+  p.pages = any_pages
+
+through_edit_listing() -> Int
+=
+  var p = first_listing()
+  put_listing(edit p)
+  const r = p.pages(0).first()
+    if none use 1
+  100 / r
+
+in_a_loop_listing() -> Int
+=
+  var p = first_listing()
+  for x in [1, 2]
+    p.pages = any_pages
+  const r = p.pages(0).first()
+    if none use 1
+  100 / r
+
+in_an_if_listing() -> Int
+=
+  var p = first_listing()
+  if p.count > 0
+    p.pages = any_pages
+  const r = p.pages(0).first()
+    if none use 1
+  100 / r
+
+direct_choice() -> Int
+=
+  var p = first_choice()
+  p.page = any_page
+  const r = p.page(0)
+    if none use 1
+  100 / r
+
+nested_choice() -> Int
+=
+  var site = Site(listing: first_listing(), choice: first_choice())
+  site.choice.page = any_page
+  const p = site.choice
+  const r = p.page(0)
+    if none use 1
+  100 / r
+
+put_choice(edit p: Choice) -> Unit
+=
+  p.page = any_page
+
+through_edit_choice() -> Int
+=
+  var p = first_choice()
+  put_choice(edit p)
+  const r = p.page(0)
+    if none use 1
+  100 / r
+
+in_a_loop_choice() -> Int
+=
+  var p = first_choice()
+  for x in [1, 2]
+    p.page = any_page
+  const r = p.page(0)
+    if none use 1
+  100 / r
+
+in_an_if_choice() -> Int
+=
+  var p = first_choice()
+  if p.count > 0
+    p.page = any_page
+  const r = p.page(0)
+    if none use 1
+  100 / r

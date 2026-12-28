@@ -1,0 +1,21 @@
+-- Written by `una ita`; do not edit.
+lock 2
+
+solver
+  encoding "una-smt-1"
+  name "z3"
+  version "5.1.0"
+  logic "QF_UFLIA"
+  steps 5000000
+  seed 0
+
+package inner 0.1.0
+  from path "deps/inner"
+  digest "sha256:3c60ec853d2e7402c45d10371026e5138d8d6be6e753b6f280421f5c8c3ff016"
+  granted by case may Console[print]
+  uses "of lib.inner_of.f"
+
+package outer 0.1.0
+  from path "deps/outer"
+  digest "sha256:0d213783a80b2356dc2bc01151a7d3f6d7d62244b7f663315e7db921e3ca8cca"
+  uses "of lib.outer_of.f"

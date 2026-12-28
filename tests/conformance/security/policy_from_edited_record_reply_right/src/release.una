@@ -1,0 +1,34 @@
+-- test: a record that the caller changed before the call is no exception: the type of `from` decides, U4005 at `from` (rule 10)
+-- spec: spec/07 §5
+-- expect: error U4005 at src/release.una:13:8
+trusted module release
+
+import std.host (Exchange)
+
+pub kind Held
+  name: Text
+  exchange: internal Exchange
+
+pub policy look
+  from Held
+  to Int
+  via work
+  purpose "a test"
+  owner privacy
+
+key(n: Int) -> secret Int = n
+
+drop_it(e: Held) -> Unit = unit
+
+work(e: Held) -> Int
+=
+  if key(3) > 2
+    tasks
+      start drop_it(e)
+  0
+
+pub ask(x: internal Exchange) -> Int
+=
+  var held = Held(name: "a", exchange: x)
+  held.name = "b"
+  look(held)

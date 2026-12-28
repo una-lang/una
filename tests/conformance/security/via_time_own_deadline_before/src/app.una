@@ -1,0 +1,21 @@
+-- test: the edit of `via_time_own_deadline`: the policy is called before the block, where nothing runs beside its deadline: accepted
+-- spec: spec/27 §11
+-- expect: ok
+module app
+
+import release (shown)
+
+plain(n: Int) -> Int
+=
+  var t = 0
+  for i in 0..<n
+    t = if t > 1000 then 0 else t + 1
+  t
+
+pub both(n: Int) -> Int
+=
+  const known = shown(n)
+  together
+    const a = plain(10)
+    const b = plain(n)
+  a + b + known

@@ -1,0 +1,10 @@
+module lib
+
+pub inner_of(n: Int, f: fn(Int) -> Int) -> Int
+  uses of f
+=
+  f(n)
+
+pub inner_sec(n: secret Int, f: fn(secret Int) -> Int) -> Int = f(n)
+
+pub inner_id(n: Int) -> Int = n

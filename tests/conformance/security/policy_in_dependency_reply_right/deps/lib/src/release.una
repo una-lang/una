@@ -1,0 +1,12 @@
+trusted module release
+
+import std.host (Exchange)
+
+pub policy look
+  from internal Exchange
+  to Int
+  via work
+  purpose "a test"
+  owner privacy
+
+work(e: internal Exchange) -> Int = 0

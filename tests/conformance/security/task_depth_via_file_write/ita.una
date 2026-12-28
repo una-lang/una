@@ -1,0 +1,13 @@
+ita task_depth_via_file_write
+  version 0.1.0
+  edition 0.5
+
+trusted
+  release
+
+run
+  entry app
+  grants
+    console
+    files "." read
+    files "." write

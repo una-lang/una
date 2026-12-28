@@ -1,0 +1,44 @@
+-- test: the twin of `tconc_type_parameter_switch` whose generic function is `pub` and called nowhere in the package: what its callers give is not known, so it counts as the top label: U4002 at the call
+-- spec: spec/27 §8
+-- expect: error U4002 at src/rules.una:24:31
+module rules
+
+import std.time (millisecond)
+
+count(n: Int) -> Int
+=
+  var t = 0
+  for i in 0..<n
+    t = if t > 1000 then 0 else t + 1
+  t
+
+find[T: Eq](xs: List[T], x: T) -> Unit
+=
+  for i in 0..<2000
+    const f = xs.contains(item: x)
+    unit
+
+step(n: Int) -> Unit
+=
+  const r = attempt count(3000) within 15 * millisecond
+  const z = if r.is_ok() then count(100000) else 0
+  unit
+
+say() -> Unit
+  uses @console: Console[print]
+=
+  @console.print("said")
+
+near[T: Eq](xs: List[T], x: T) -> Unit
+  uses @console: Console[print]
+=
+  tasks
+    start step(1)
+    start find(xs, x: x)
+    start say()
+  unit
+
+pub hand[U: Eq](xs: List[U], x: U) -> Unit
+  uses @console: Console[print]
+=
+  near(xs, x: x)

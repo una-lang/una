@@ -136,6 +136,7 @@ METHODS = (
      row("Decimal", "remainder", (("by", "same"), ("scale", "scale")), "Decimal[6]"),
      row("Decimal", "to_int", (("rounding", "rounding"),), "Int"),
      row("Decimal", "to_f64", (), "F64"),
+     row("Decimal", "to_f32", (), "F32"),
      row("Decimal", "abs", (), "R"),
      row("Decimal", "coefficient", (), "Int")]
     # F64 and F32 (`spec/29` §3, §18) and the finite kinds (§18 rule 9).

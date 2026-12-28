@@ -1,0 +1,12 @@
+trusted module release
+
+pub kind Digit = Int where it >= 0 and it <= 9
+
+pub policy last_digit
+  from secret Digit
+  to Digit
+  via same
+  purpose "show one digit in a test"
+  owner tests
+
+same(n: secret Digit) -> Digit = n

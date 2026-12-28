@@ -1,0 +1,36 @@
+-- test: the edit that keeps a task beside the recursion and the value it computes: a `together` whose first branch is that task, since a later branch that ends alone does not stop an earlier one (ADR 0117 amendment of 2026-12-24, T)
+-- spec: spec/27 §8
+-- expect: ok
+module order
+
+deep(n: internal Int) -> internal Int
+=
+  if n <= 0
+    0
+  else
+    1 + deep(n - 1)
+
+say(k: Int) -> Unit
+  uses @console: Console[print]
+=
+  @console.print("{k}")
+
+down(key: internal Int) -> Unit
+=
+  const r = deep(key)
+  unit
+
+worker(key: internal Int) -> Unit
+  uses @console: Console[print]
+=
+  together
+    const a = say(1)
+    const b = deep(key)
+  unit
+
+pub main() -> Unit
+  uses @console: Console[print]
+=
+  const key: internal Int = 90
+  tasks
+    start worker(key)

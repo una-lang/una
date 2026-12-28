@@ -2,7 +2,7 @@
 
 Counts how often each word of a line occurs, and prints the counts as one JSON object.
 
-This is the finished program of the [first-program tutorial](../../docs/guide/first-program.md), which builds it step by step from the package of [Getting started](../../docs/guide/getting-started.md). Read it after `hello`: it is still one module, but it has a contract that the solver proves, a map built in a loop, and JSON output. It is written in edition `0.5`, the newest edition, a preview: its bindings are `const` and `var`, and its tests are `test` blocks.
+This is the finished program of the [first-program tutorial](../../docs/guide/first-program.md), which builds it step by step from the package of [Getting started](../../docs/guide/getting-started.md). Read it after `hello`: it is still one module, but it has a contract that the solver proves, a map built in a loop, and JSON output. It is written in edition `0.5`, the edition for new code, a preview: its bindings are `const` and `var`, and its tests are `test` blocks.
 
 What it demonstrates:
 

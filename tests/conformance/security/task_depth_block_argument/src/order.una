@@ -1,0 +1,37 @@
+-- test: the arguments of a started call are evaluated in the started task, so a recursion there ends that task only (ADR 0117 amendment of 2026-12-24, T)
+-- spec: spec/27 §8
+-- expect: ok
+module order
+
+deep(n: internal Int) -> internal Int
+=
+  if n <= 0
+    0
+  else
+    1 + deep(n - 1)
+
+say(k: Int) -> Unit
+  uses @console: Console[print]
+=
+  @console.print("{k}")
+
+down(key: internal Int) -> Unit
+=
+  const r = deep(key)
+  unit
+
+keep(n: internal Int) -> Unit = unit
+
+worker(key: internal Int) -> Unit
+  uses @console: Console[print]
+=
+  tasks
+    start say(1)
+    start keep(deep(key))
+
+pub main() -> Unit
+  uses @console: Console[print]
+=
+  const key: internal Int = 90
+  tasks
+    start worker(key)

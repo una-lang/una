@@ -1,0 +1,10 @@
+[package]
+name = "case"
+version = "0.1.0"
+edition = "0.3"
+
+[contracts]
+"m.low" = ["@log: Log[write where n > 10, write where n > 0]"]
+"m.same" = ["@log: Log[write, write where n > 10]"]
+"m.plain" = ["@log: Log[write, write]"]
+"m.loose" = ["@log: Log[write where n > 10, write where n > 0]"]

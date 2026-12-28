@@ -1,0 +1,27 @@
+-- test: in a clause a negated value of a measured fixed-width type, and a literal, is an Int of its unit, so it is not an item that `has` looks for in a set of the type; a parameter and a module constant of the type are
+-- spec: spec/18 §2
+-- expect: error U2001 at src/width.una:14:24
+-- expect: error U2001 at src/width.una:19:24
+module width
+
+import std.collections (Set)
+
+pub measure Cent
+
+const five: U8 of Cent = 5
+
+pub held(s: Set[U8 of Cent], k: U8 of Cent) -> Int
+  requires s.has(item: -k)
+=
+  s.len
+
+pub held_literal(s: Set[U8 of Cent]) -> Int
+  requires s.has(item: 5)
+=
+  s.len
+
+pub held_value(s: Set[U8 of Cent], k: U8 of Cent) -> Int
+  requires s.has(item: k)
+  requires s.has(item: five)
+=
+  s.len

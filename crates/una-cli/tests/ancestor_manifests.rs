@@ -3,9 +3,11 @@
 //! file, as the upward search of `spec/30` says, and changes nothing below a seal of
 //! `common/hermetic.rs`, for the two failures the stray manifest caused: the U3014 example of
 //! `explain_examples` (a single file of edition 0.1, kept here since that text moved to edition
-//! 0.5) and the verifier's corpus cross-check on `verification/fn_type_join_not_refined.una`. The call sites keep their seals: each test file
-//! that writes single files under a temporary directory or reads the corpus calls the helpers
-//! as often as it did when #1560 was fixed.
+//! 0.5) and the verifier's corpus cross-check on `verification/fn_type_join_not_refined.una`,
+//! whose two lists of sites agree in every edition now; `join_whole_function_refuted.una`, whose
+//! sites depend on the edition, shows there that the plant is effective. The call sites keep
+//! their seals: each test file that writes single files under a temporary directory or reads the
+//! corpus calls the helpers as often as it did when #1560 was fixed.
 
 // Tests may unwrap freely (compiler/conventions.md §1).
 #![allow(clippy::expect_used, clippy::indexing_slicing, clippy::unwrap_used)]
@@ -75,7 +77,8 @@ fn codes(file: &Path) -> Vec<Code> {
 }
 
 /// The sites where the checker records an obligation and those where tier 1 generates one, for
-/// the single file at `path`, in edition 0.1's layout, as `verification.rs` compares them.
+/// the single file at `path`, as `verification.rs` compares them. The layout that tier 1 is given
+/// is edition 0.1's; it normalizes the text of the goals, and no site depends on it.
 fn sites(path: &Path) -> (Vec<String>, Vec<String>) {
     let checked = una_cli::check(path, Tier::Zero).unwrap();
     assert_eq!(checked.diagnostics, [], "{}", path.display());
@@ -155,23 +158,46 @@ fn a_planted_manifest_reaches_an_unsealed_file_and_no_sealed_one() {
 #[test]
 fn a_sealed_copy_of_the_corpus_ignores_a_planted_manifest() {
     let base = planted("corpus");
-    let case = "tests/conformance/verification/fn_type_join_not_refined.una";
-    // Unsealed, the case takes edition 0.4, whose layout tier 1 does not use here: the checker
-    // and tier 1 disagree on its sites, the failure of #1560.
-    let unsealed = base.join("unsealed").join("fn_type_join_not_refined.una");
-    std::fs::create_dir_all(unsealed.parent().unwrap()).unwrap();
-    std::fs::copy(hermetic::repository().join(case), &unsealed).unwrap();
-    let (pending, generated) = sites(&unsealed);
-    assert_ne!(pending, generated);
-    // Sealed, as the runner and `verification.rs` read the corpus, the two agree.
     let root = hermetic::checkout_under(&base.join("sealed"), &["tests/conformance"]);
-    assert_eq!(
-        hermetic::manifest_above(&root.join(case)),
-        Some(base.join("sealed").join("una.toml").canonicalize().unwrap())
-    );
-    let (pending, generated) = sites(&root.join(case));
-    assert!(!pending.is_empty());
-    assert_eq!(pending, generated);
+    // Each copy's sites, once the checker and tier 1 agree on them, without the file, whose
+    // path is another in each copy: the kind, the line and the column.
+    let agreed = |path: &Path| {
+        let (pending, generated) = sites(path);
+        assert!(!pending.is_empty(), "{}", path.display());
+        assert_eq!(pending, generated, "{}", path.display());
+        let place = |site: &String| {
+            let (kind, at) = site.split_once(' ').unwrap();
+            let mut at = at.rsplitn(3, ':');
+            let (column, line) = (at.next().unwrap(), at.next().unwrap());
+            format!("{kind} {line}:{column}")
+        };
+        generated.iter().map(place).collect::<Vec<String>>()
+    };
+    let copies = |name: &str| {
+        let case = format!("tests/conformance/verification/{name}.una");
+        // Unsealed, the case takes the planted edition 0.4.
+        let unsealed = base.join("unsealed").join(format!("{name}.una"));
+        std::fs::create_dir_all(unsealed.parent().unwrap()).unwrap();
+        std::fs::copy(hermetic::repository().join(&case), &unsealed).unwrap();
+        // Sealed, as the runner and `verification.rs` read the corpus, it keeps edition 0.1.
+        assert_eq!(
+            hermetic::manifest_above(&root.join(&case)),
+            Some(base.join("sealed").join("una.toml").canonicalize().unwrap())
+        );
+        (agreed(&unsealed), agreed(&root.join(&case)))
+    };
+    // The case of #1560 binds its join to a name with no type, which no edition compares with
+    // another type: its sites are the same in both.
+    let (unsealed, sealed) = copies("fn_type_join_not_refined");
+    assert_eq!(unsealed, sealed);
+    // A join in a field has its obligations at the branches from edition 0.3, and at the whole
+    // join in edition 0.1 (ADR 0103, amendments of 2026-12-08 and 2026-12-20): the sites show
+    // that the plant reaches the unsealed copy and not the sealed one.
+    let (unsealed, sealed) = copies("join_whole_function_refuted");
+    assert_ne!(unsealed, sealed);
+    let of_the_join = "refinement 19:41".to_owned();
+    assert!(sealed.contains(&of_the_join), "{sealed:?}");
+    assert!(!unsealed.contains(&of_the_join), "{unsealed:?}");
     std::fs::remove_dir_all(&base).unwrap();
 }
 

@@ -1,0 +1,35 @@
+-- test: a lambda in parentheses is that lambda, so given to `map` it stands under the floor that its own calls raise and not under that of every lambda of the package: a `public` print in it is accepted beside another lambda whose recursion `internal` data decide
+-- spec: spec/27 §8
+-- grant: console
+-- expect: run-output "1"
+-- expect: run-output "2"
+module order
+
+deep(n: internal Int) -> internal Int
+=
+  if n <= 0
+    0
+  else
+    1 + deep(n - 1)
+
+size(n: internal Int) -> Int = 0
+
+say(k: Int) -> Int
+  uses @console: Console[print]
+=
+  @console.print("{k}")
+  k
+
+worker(key: internal Int) -> Unit
+  uses @console: Console[print]
+=
+  const shown = [1, 2].map(each: (fn(k) -> say(k)))
+  const last = [1].map(each: fn(k) -> deep(key))
+  unit
+
+pub main() -> Unit
+  uses @console: Console[print]
+=
+  const key: internal Int = 90
+  tasks
+    start worker(key)

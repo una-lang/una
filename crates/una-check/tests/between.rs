@@ -29,12 +29,17 @@ fn summaries(text: &str) -> Vec<(String, Between)> {
 
 /// The type check of the module `app` whose text is `text`, whose errors must be none.
 fn checked(text: &str) -> una_check::TypeCheck {
+    checked_in(text, MANIFEST, KeywordSet::V0_4)
+}
+
+/// [`checked`] in the edition of `toml` and `keywords`.
+fn checked_in(text: &str, toml: &str, keywords: KeywordSet) -> una_check::TypeCheck {
     let mut db = SourceDb::new();
     let mut interner = Interner::new();
-    let manifest = db.add("una.toml", MANIFEST.as_bytes());
-    let (settings, _) = parse_manifest(MANIFEST);
+    let manifest = db.add("una.toml", toml.as_bytes());
+    let (settings, _) = parse_manifest(toml);
     let id = db.add("src/app.una", text.as_bytes());
-    let lexed = lex_in(db.file(id), id, &mut interner, KeywordSet::V0_4);
+    let lexed = lex_in(db.file(id), id, &mut interner, keywords);
     let parsed = parse(&lexed, id, &interner);
     assert!(parsed.errors.is_empty(), "{:?}", parsed.errors);
     let input = PackageInput {
@@ -389,4 +394,31 @@ fn what_p10_refused_only_conservatively_is_accepted() {
         ),
         "internal"
     );
+}
+
+#[test]
+#[cfg(debug_assertions)]
+fn the_name_of_a_labeled_constant_leaves_the_shape_of_core_ir() {
+    // The Core IR whose labels P11 reads names each constant labeled above `public`, and differs
+    // from the program of the check in nothing else: a debug assertion of the check compares the
+    // two. Elaboration tests the shape of an expression where a constant stands alone here: the
+    // last line of a function with an `edit` parameter and the `use` default of its call, a
+    // branch that updates a variable, the last line of a loop, a constant that is another one,
+    // and a predicate, whose constants are not shared.
+    let toml = MANIFEST.replace("0.4", "0.5");
+    for text in [
+        "const held: LABEL Int = 9000\n\npub bump(edit k: Int) -> LABEL Int\n=\n  k = k + 1\n  held\n",
+        "const held: LABEL List[Int] = [1, 2]\n\npub bump(edit k: Int) -> LABEL List[Int]\n=\n  k = k + 1\n  held\n",
+        "kind Bad = | Over\n\nconst held: LABEL Int = 9000\n\nbump(edit k: Int) -> LABEL Int\n  fails Bad\n=\n  k = k + 1\n  if k > 3\n    fail Over\n  5\n\npub work(n: Int) -> LABEL Int\n=\n  var k = n\n  const v = bump(edit k)\n    if error use held\n  v\n",
+        "const held: LABEL Int = 9000\n\npub work(n: Int) -> LABEL Int\n=\n  var k = 1\n  const v = if n > 2\n    k = k + 1\n    held\n  else\n    held\n  v\n",
+        "const held: LABEL Unit = unit\n\npub work(n: Int) -> Int\n=\n  for i in 0..<3\n    held\n  n\n",
+        "const base: LABEL List[Int] = [1, 2]\n\nconst held: LABEL List[Int] = base\n\npub work(n: Int) -> LABEL Int = held.len + n\n",
+        "kind Box\n  items: LABEL List[Int]\n\nconst base: LABEL List[Int] = [1, 2]\n\nconst held: Box = Box(items: base)\n\npub work(n: Int) -> LABEL Int = held.items.len + n\n",
+        "const held: List[LABEL Int] = [1, 2]\n\npub predicate opaque big(n: Int) -> Bool =\n  const h = held\n  h.len > n\n",
+    ] {
+        for label in ["secret", "internal"] {
+            let text = format!("module app\n\n{}", text.replace("LABEL", label));
+            checked_in(&text, &toml, KeywordSet::V0_5);
+        }
+    }
 }

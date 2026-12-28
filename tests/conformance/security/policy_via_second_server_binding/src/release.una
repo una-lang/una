@@ -1,0 +1,24 @@
+-- test: each binding of `HttpServer` in the `uses` of a `via` is U4005 at its operation, the second as the first (rule 10)
+-- spec: spec/07 §5
+-- expect: error U4005 at src/release.una:19:25
+-- expect: error U4005 at src/release.una:20:25
+trusted module release
+
+import std.host (HttpServer)
+
+pub policy look
+  from Int
+  to Int
+  via work
+  purpose "a test"
+  owner privacy
+
+key(n: Int) -> secret Int = n
+
+work(n: Int) -> Int
+  uses @one: HttpServer[close]
+  uses @two: HttpServer[close]
+=
+  if key(3) > 2
+    @two.close()
+  0

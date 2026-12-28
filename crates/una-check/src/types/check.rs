@@ -15,11 +15,11 @@ use una_syntax::ast::{
 use super::authority::{Base, Bound, Collected, Frame, Pass};
 use super::closest;
 use super::crossing::{Install, Node};
-use super::env::{Constraint, Entity, Env, FnAst, FnDef, FnKind, HandlerDef};
+use super::env::{Constraint, Entity, Env, FnAst, FnDef, FnKind, HandlerDef, Need};
 use super::facts::KindFacts;
 use super::label::Label;
 use super::records::{Records, Res};
-use super::ty::{CapId, Declared, Flagged, FnUse, KindId, Names, Refinement, Show, Ty};
+use super::ty::{CapId, Declared, Flagged, FnUse, KindId, KindLabels, Names, Refinement, Show, Ty};
 use super::unify::{Origin, Vars};
 use super::{Findings, Report};
 
@@ -194,6 +194,9 @@ pub(crate) enum Role<'r> {
     },
     /// A returned value.
     Return(&'r str),
+    /// A part of a returned value, which the flow of the whole compares: an item of a list
+    /// literal, a branch in it, or the value of a task of `together for`.
+    ReturnedPart,
     /// The value of an annotated `let`.
     Annotation(&'r str),
 }
@@ -287,6 +290,15 @@ pub(crate) struct Checker<'c, 'a, 's> {
     /// The depth floor of the rest of the started task that runs the code checked, with the call
     /// that raised it (ADR 0117 amendment of 2026-12-11, B.3): `None` at the start of each body.
     pub(crate) depth_floor: Option<(Label, Span)>,
+    /// The effects of the innermost call whose arguments are being checked, each with the most
+    /// data it accepts: they run after every argument, so they are checked against the depth
+    /// floor there ([`Checker::depth_arguments`]). `None` outside a call and at the start of a
+    /// lambda's body.
+    pub(crate) depth_waiting: Option<Vec<(Span, Label)>>,
+    /// The effects of the innermost lambda whose body is being checked, one for each bound: the
+    /// call that takes the lambda runs them after every argument, one checked after the lambda
+    /// included ([`Checker::depth_lambda_end`]). `None` outside a lambda.
+    pub(crate) depth_held: Option<std::collections::BTreeMap<Label, Span>>,
     /// The lambdas whose bodies hold the code checked, innermost last: each is a node of the
     /// resolved graph of the depth floor (B.1).
     pub(crate) depth_lambdas: Vec<Span>,
@@ -306,12 +318,19 @@ pub(crate) struct Checker<'c, 'a, 's> {
     /// Inside a branch of `together`, the body of a `together for` or a branch of `first of`:
     /// how a message names it, and the construct's words (ADR 0123 rule 5, U3033).
     pub(crate) server_branch: Option<(&'static str, Span)>,
+    /// The next expression checked is the value a function returns, or a part of it that a list
+    /// literal or a constructor there holds ([`Checker::returned_hint`]). [`Checker::infer`]
+    /// clears it.
+    pub(crate) at_return: bool,
     /// The `start`s whose expression is being checked, innermost last, with what their captures
     /// can hold (ADR 0123 IF6).
     pub(crate) start_captures: Vec<super::server::CaptureFrame>,
     /// The `tasks` statements whose blocks enclose the statement checked, innermost last: the
     /// task depth and lambda depth at each, where a `start` of it may stand (U2035).
     pub(crate) tasks_frames: Vec<(usize, usize)>,
+    /// For each of those statements, the depth floor of its `start`s (ADR 0117 amendment of
+    /// 2026-12-24, T).
+    pub(crate) depth_blocks: Vec<Option<super::depth::Floor>>,
     /// Inside the body of a `for ever`, which runs no `for ever` and calls no `diverges`
     /// function (U3027, `spec/26 §5`).
     pub(crate) in_ever: bool,
@@ -354,6 +373,9 @@ pub(crate) struct Checker<'c, 'a, 's> {
     pub(crate) of_callee: Option<super::effects::OfCallee>,
     /// The argument being checked for an `of` parameter, for the lambda or the name it is.
     pub(crate) of_argument: Option<super::effects::OfArgument>,
+    /// The arguments for `of` parameters of the calls being checked that wait for the call's
+    /// other arguments.
+    pub(crate) of_pending: Vec<super::effects::OfPending>,
     /// The lambdas being checked in their caller's context, innermost last.
     pub(crate) of_lambdas: Vec<super::effects::OfLambda>,
     /// What the arguments of the calls with `of` clauses being checked contribute, innermost
@@ -403,6 +425,11 @@ pub(crate) struct Checker<'c, 'a, 's> {
     /// items, a branch of a branching expression or a default value: not flows of their own
     /// (ADR 0103), so no `refinement` flow is recorded there.
     pub(crate) flow_hints: std::collections::BTreeSet<Span>,
+    /// In pass 2, the type of the value of each call of a generic function with an `edit`
+    /// parameter, by the call's span, at the type arguments that the places of its `edit`
+    /// arguments fix (ADR 0103 rule 5). The call's own type has those at a position of the
+    /// result that is not covariant at their base; its flow is that of the value.
+    pub(crate) edit_results: BTreeMap<Span, Ty>,
     /// In pass 2 and edition `0.3` and later, the joins whose expected type is given (ADR
     /// 0103, amendment of 2026-12-20, item 2): each branch flows into it at its own span, so
     /// no `refinement` obligation of a nested position is the whole join's (item 1).
@@ -413,9 +440,9 @@ pub(crate) struct Checker<'c, 'a, 's> {
     pub(crate) current: Option<usize>,
     /// The handler whose operation bodies are checked (ADR 0043).
     pub(crate) handler: Option<usize>,
-    /// What the arguments of the calls into boundaries being checked grant them, innermost
-    /// last (ADR 0093 rule 5).
-    pub(crate) granting: Vec<super::crossing::Granting>,
+    /// The calls into boundaries whose arguments are being checked, and what those arguments
+    /// grant them (ADR 0093 rule 5).
+    pub(crate) granting: super::granting::Grants,
     /// While a named function given as an argument of a call into a boundary is checked: what
     /// it uses and runs is granted to the boundary (ADR 0093 rule 5).
     pub(crate) granting_direct: bool,
@@ -477,13 +504,16 @@ pub(crate) struct Checker<'c, 'a, 's> {
     /// variables could still rise, checked again once the declaration ends
     /// ([`Checker::settle_raises`], #2853).
     pub(crate) unsettled_raises: Vec<super::effects::UnsettledRaise>,
+    /// The calls of standard functions that apply a function argument, marked `quiet` by their
+    /// final labels once the declaration ends ([`Checker::settle_callbacks`]).
+    pub(crate) callback_calls: Vec<super::effects::CallbackCall>,
     /// The labels the timing analysis keeps of types that held a variable watched for a lambda
     /// parameter, recorded again with the final labels once the declaration ends, so that
     /// keeping them reads no label (#3101).
     pub(crate) unsettled_timing: Vec<super::timing::UnsettledTiming>,
-    /// The calls of generic functions whose label is computed again once the declaration ends
-    /// (#3101, [`Checker::settle_switch_calls`]).
-    pub(crate) unsettled_switch_calls: Vec<super::switch::UnsettledSwitchCall>,
+    /// The calls of generic functions, and their names used as values, whose labels are read once
+    /// the declaration ends ([`Checker::settle_gives`]).
+    pub(crate) unsettled_gives: Vec<super::switch::UnsettledGive>,
     /// The statement whose expression is checked, for repairs that add a `with` binding.
     pub(crate) statement: Option<Statement>,
     /// The nested calls of the statement being checked that U3013 reports, and whether each
@@ -660,6 +690,7 @@ impl<'c, 'a, 's> Checker<'c, 'a, 's> {
             inherited: 0,
             of_callee: None,
             of_argument: None,
+            of_pending: Vec::new(),
             of_lambdas: Vec::new(),
             of_found: Vec::new(),
             lambda_depth: 0,
@@ -669,6 +700,8 @@ impl<'c, 'a, 's> Checker<'c, 'a, 's> {
             task_mark: None,
             task_depth: 0,
             depth_floor: None,
+            depth_waiting: None,
+            depth_held: None,
             depth_lambdas: Vec::new(),
             task_word: "`together` task",
             loops: Vec::new(),
@@ -677,8 +710,10 @@ impl<'c, 'a, 's> Checker<'c, 'a, 's> {
             conditional: None,
             in_start: false,
             server_branch: None,
+            at_return: false,
             start_captures: Vec::new(),
             tasks_frames: Vec::new(),
+            depth_blocks: Vec::new(),
             in_ever: false,
             deadline_floor: None,
             do_stops: false,
@@ -700,11 +735,12 @@ impl<'c, 'a, 's> Checker<'c, 'a, 's> {
             edit_bounds: BTreeMap::new(),
             edit_open: Vec::new(),
             flow_hints: std::collections::BTreeSet::new(),
+            edit_results: BTreeMap::new(),
             branch_joins: std::collections::BTreeSet::new(),
             edit_outer: String::new(),
             current: None,
             handler: None,
-            granting: Vec::new(),
+            granting: super::granting::Grants::default(),
             granting_direct: false,
             frames_depth: 0,
             frames_lambda: None,
@@ -725,8 +761,9 @@ impl<'c, 'a, 's> Checker<'c, 'a, 's> {
             watched_params: Vec::new(),
             unsettled_reads: Vec::new(),
             unsettled_raises: Vec::new(),
+            callback_calls: Vec::new(),
             unsettled_timing: Vec::new(),
-            unsettled_switch_calls: Vec::new(),
+            unsettled_gives: Vec::new(),
             statement: None,
             hoist: super::hoist::Hoist::default(),
             absorbed: Vec::new(),
@@ -757,14 +794,14 @@ impl<'c, 'a, 's> Checker<'c, 'a, 's> {
 
     /// A type as written in Una, with solved variables replaced.
     pub(crate) fn show(&self, ty: &Ty) -> String {
-        let resolved = self.vars.resolve(ty);
+        let resolved = self.vars.resolve_unlabeled(ty);
         Show(&resolved, self).to_string()
     }
 
     /// A type as source writes it, for a repair's text: kinds by their declared names, which
     /// [`Checker::show`] qualifies when two modules share one.
     pub(crate) fn show_written(&self, ty: &Ty) -> String {
-        let resolved = self.vars.resolve(ty);
+        let resolved = self.vars.resolve_unlabeled(ty);
         Show(&resolved, &Written(self)).to_string()
     }
 
@@ -782,9 +819,10 @@ impl<'c, 'a, 's> Checker<'c, 'a, 's> {
         }
     }
 
-    /// `ty` with its solved variables replaced.
-    pub(crate) fn resolve(&self, ty: &Ty) -> Ty {
-        self.vars.resolve(ty)
+    /// `ty` with its solved variables replaced and WITHOUT its labels: for a use that needs only
+    /// the shape of a type. Where labels count, [`Checker::labeled`] keeps them.
+    pub(crate) fn resolve_unlabeled(&self, ty: &Ty) -> Ty {
+        self.vars.resolve_unlabeled(ty)
     }
 
     /// Unifies `found` with `expected`, reporting U2001 at `span` when they differ.
@@ -817,7 +855,10 @@ impl<'c, 'a, 's> Checker<'c, 'a, 's> {
             return true;
         }
         // ADR 0104: two types that differ only in their units are U2028.
-        let (resolved_expected, resolved_found) = (self.resolve(expected), self.resolve(found));
+        let (resolved_expected, resolved_found) = (
+            self.resolve_unlabeled(expected),
+            self.resolve_unlabeled(found),
+        );
         let code = if (resolved_expected.has_units() || resolved_found.has_units())
             && resolved_expected.without_units() == resolved_found.without_units()
         {
@@ -825,9 +866,12 @@ impl<'c, 'a, 's> Checker<'c, 'a, 's> {
         } else {
             Code::U2001
         };
+        let repair = self.clause_argument_repair(span, &resolved_expected, &resolved_found, role);
         let (expected, found) = (self.show(expected), self.show(found));
         let message = match role {
-            Role::Plain => format!("expected `{expected}`, found `{found}`"),
+            Role::Plain | Role::ReturnedPart => {
+                format!("expected `{expected}`, found `{found}`")
+            }
             Role::Condition(what) => format!("{what} must be `{expected}`, found `{found}`"),
             Role::Argument { param: "", callee } => {
                 format!("argument of {callee} must be `{expected}`, found `{found}`")
@@ -843,8 +887,56 @@ impl<'c, 'a, 's> Checker<'c, 'a, 's> {
                 format!("`{name}` is declared as `{expected}`, found `{found}`")
             }
         };
-        self.report.error(code, span, message);
+        let mut diagnostic = self.report.make(code, span, message);
+        diagnostic.repairs.extend(repair);
+        self.report.push(diagnostic);
         false
+    }
+
+    /// What to write where a clause gives an `Int`, written at `span`, to a parameter, a key or
+    /// an item of a fixed-width type (`spec/18 §2` rule 4). A literal that fits the type is
+    /// named as a module constant of it, which editions from 0.5 have, and the parameter of a
+    /// predicate can be declared `Int`. `None` where neither holds, and for any other mismatch.
+    fn clause_argument_repair(
+        &self,
+        span: Span,
+        expected: &Ty,
+        found: &Ty,
+        role: Role<'_>,
+    ) -> Option<Repair> {
+        let Role::Argument { callee, .. } = role else {
+            return None;
+        };
+        let Ty::Fixed(int) = expected.magnitude() else {
+            return None;
+        };
+        if !self.in_clause()
+            || !matches!(found.magnitude(), Ty::Int)
+            || expected.unit() != found.unit()
+        {
+            return None;
+        }
+        let mut ways = Vec::new();
+        let written = self.report.text(span).trim_matches(['(', ')', ' ']);
+        let digits = written.strip_prefix('-').unwrap_or(written);
+        let literal = digits.starts_with(|c: char| c.is_ascii_digit())
+            && super::fixed::fits(*int, digits != written, &digits.replace('_', ""));
+        if literal && self.edition() >= Edition::V0_5 {
+            ways.push(format!(
+                "name the literal as a module constant of the type, as in `const limit: {} = {written}`",
+                self.show(expected.unlabeled())
+            ));
+        }
+        if callee.starts_with("predicate ") {
+            let int = Ty::Int.in_unit(expected.unit());
+            ways.push(format!("declare the parameter `{}`", self.show(&int)));
+        }
+        (!ways.is_empty()).then(|| {
+            Report::advice(format!(
+                "the argument is an `Int` in a clause: {}",
+                ways.join(", or ")
+            ))
+        })
     }
 
     /// Binds a local name.
@@ -1023,8 +1115,7 @@ impl<'c, 'a, 's> Checker<'c, 'a, 's> {
                 // 0093 rule 8). Installing a handler of a boundary is a call into it (rule 3):
                 // what its arguments grant also counts against the ceiling.
                 let crossing = self.crossing(module);
-                let granting = self.granting_here(call.span);
-                self.granting.push(granting);
+                self.granting.open(call.span, self.lambda_depth);
                 let checked = self.arguments(
                     &callee,
                     &params,
@@ -1043,7 +1134,7 @@ impl<'c, 'a, 's> Checker<'c, 'a, 's> {
                         self.obligation(ObligationKind::Refinement, arg.value.span, None);
                     }
                 }
-                let given = self.granting.pop().unwrap_or_default();
+                let given = self.granting.close();
                 let install = match crossing {
                     Some(boundary) => Some(Install {
                         boundary,
@@ -1057,7 +1148,7 @@ impl<'c, 'a, 's> Checker<'c, 'a, 's> {
                         granting: given,
                     }),
                     None => {
-                        self.handler_arguments(id, call.name.span, given);
+                        self.handler_arguments(id, call.name.span, &given);
                         // The handler's own `uses` are held where it is installed.
                         let level = self.frames.len();
                         self.needs_site(&callee, &uses, call.span, level);
@@ -1185,10 +1276,12 @@ impl<'c, 'a, 's> Checker<'c, 'a, 's> {
                 .refined_flows
                 .push(super::records::RefinedFlow {
                     span,
+                    statement: None,
                     module: self.module,
                     function: self.current,
                     target: target.clone(),
                     source: source.clone(),
+                    settled: self.edit_results.get(&span).cloned(),
                 });
         }
     }
@@ -1203,12 +1296,31 @@ impl<'c, 'a, 's> Checker<'c, 'a, 's> {
         if self.pass != Pass::Check || self.edition() < Edition::V0_3 {
             return;
         }
-        let resolved = self.resolve(expected);
+        let resolved = self.resolve_unlabeled(expected);
         if resolved.flags().var || matches!(resolved.unlabeled(), Ty::Var(_) | Ty::Error(_)) {
             return;
         }
         self.branch_joins.insert(span);
         self.records.join_refits.push((span, expected.clone()));
+    }
+
+    /// Whether `expected` gives the type of a value: it is not still a variable (ADR 0103,
+    /// amendment of 2026-12-20, item 2).
+    pub(crate) fn is_given(&self, expected: &Ty) -> bool {
+        let resolved = self.resolve_unlabeled(expected);
+        !resolved.flags().var && !matches!(resolved.unlabeled(), Ty::Var(_) | Ty::Error(_))
+    }
+
+    /// Records, in pass 2, that the `use` default at `span` flows into `expected`, the type
+    /// that the statement's place, binder or result gives it, when it is given.
+    pub(crate) fn given_default(&mut self, span: Span, expected: Option<&Ty>) {
+        if self.pass == Pass::Check
+            && let Some(expected) = expected
+            && self.is_given(expected)
+        {
+            let given = self.resolve_unlabeled(expected);
+            self.records.given_defaults.insert(span, given);
+        }
     }
 
     /// Records, in pass 2, the type of the expression or binder at `span`.
@@ -1244,8 +1356,9 @@ impl<'c, 'a, 's> Checker<'c, 'a, 's> {
         // labels only now.
         self.settle_flows();
         self.settle_timing();
-        self.settle_switch_calls();
+        self.settle_gives();
         self.settle_raises();
+        self.settle_callbacks();
         let Checker {
             module,
             report,
@@ -1268,6 +1381,7 @@ impl<'c, 'a, 's> Checker<'c, 'a, 's> {
         } = self;
         // ADR 0075 rule 2: pass 1 solves the label variables of the editable bindings.
         if pass == Pass::Collect
+            && !env.site_labels_read
             && !edit_bounds.is_empty()
             && let Some(name) = super::edit_labels::solve_into(&edit_bounds, &mut env.edit_labels)
         {
@@ -1278,6 +1392,33 @@ impl<'c, 'a, 's> Checker<'c, 'a, 's> {
             && Checker::record_edit_shapes(&edit_open, &vars, &mut env.edit_shapes)
         {
             env.edit_labels_changed = true;
+        }
+        // `spec/07 §7` rule 8: the summary that the callers read holds every label that this body
+        // gives its result, confirmed here as the timing labels are after pass 2.
+        if pass == Pass::Check
+            && std::mem::take(&mut env.summary_exceeded)
+            && report.count() == started
+            && let Some(span) = decl_span
+        {
+            report.error(
+                Code::U8001,
+                span,
+                "internal error: the result of this function carries a label of its type parameters that its summary lacks (ADR 0067)".to_owned(),
+            );
+        }
+        // ADR 0075 rule 1: pass 1 gave every open position its variables. Confirmed here, so that
+        // a position it missed is refused, never decided by the order of its uses.
+        if pass == Pass::Check
+            && module < env.prelude
+            && report.count() == started
+            && let Some(name) = Checker::unshaped(&edit_open, &vars, &env.edit_shapes)
+            && let Some(span) = env.edit_label_spans.get(name).copied()
+        {
+            report.error(
+                Code::U8001,
+                span,
+                "internal error: the labels inside the type of this editable binding were not inferred (ADR 0075); annotate its type".to_owned(),
+            );
         }
         if pass == Pass::Check {
             super::generic::second_class(report, &vars, &instantiations, &mut escaped);
@@ -1328,7 +1469,7 @@ impl<'c, 'a, 's> Checker<'c, 'a, 's> {
             }
         }
         for (callee, args, span) in instances {
-            let args: Vec<Ty> = args.iter().map(|arg| vars.resolve(arg)).collect();
+            let args: Vec<Ty> = args.iter().map(|arg| vars.resolve_unlabeled(arg)).collect();
             findings.instances.push((current, callee, args, span));
         }
         if let Some(current) = current {
@@ -1339,7 +1480,7 @@ impl<'c, 'a, 's> Checker<'c, 'a, 's> {
             // the same text (#257).
             let mut unmet: Vec<(usize, Constraint, Span)> = Vec::new();
             for (ty, need, span) in needs {
-                let resolved = vars.resolve(&ty);
+                let resolved = vars.resolve_unlabeled(&ty);
                 let mut params = Vec::new();
                 match need {
                     // Equality is structural: it compares every value of a type parameter
@@ -1463,6 +1604,9 @@ impl<'c, 'a, 's> Checker<'c, 'a, 's> {
     /// refinement language over the parameters in scope, with the restrictions of a `requires`
     /// clause (U2001, U2014, U2016, U2012), and no `it` (U2013).
     fn op_conditions(&mut self, uses: &'a una_syntax::ast::UsesClause) {
+        if self.pass == Pass::Check {
+            self.repeated_conditions(uses);
+        }
         for condition in uses.cap_type.conditions.iter().flatten() {
             let ctx = Ctx {
                 rl: Rl::Clause,
@@ -1524,10 +1668,10 @@ impl<'c, 'a, 's> Checker<'c, 'a, 's> {
                 );
                 continue;
             }
-            if self.pass == Pass::Check
-                && let Some(site) = super::lock::header_site(self.env, def, entry, &op_name)
-            {
-                self.obligation(ObligationKind::ContractLock, site.at, None);
+            if self.pass == Pass::Check {
+                for site in super::lock::header_sites(self.env, def, entry, &op_name) {
+                    self.obligation(ObligationKind::ContractLock, site.at, None);
+                }
             }
         }
     }
@@ -1815,6 +1959,27 @@ impl<'c, 'a, 's> Checker<'c, 'a, 's> {
                 ),
             );
         }
+        // `via` names the function outside the callee position of a call, so a function with
+        // conventions cannot stand there (`spec/17 §3` rule 7). O(parameters) per policy.
+        if let Some(convention) = target.params.iter().find_map(|p| p.convention)
+            && self.pass == Pass::Check
+        {
+            let repair = match convention {
+                Convention::Edit => {
+                    "declare the parameter without `edit`, and copy it to a local to change it"
+                }
+                Convention::Take => "declare the parameter without `take`",
+            };
+            self.report.error(
+                Code::U2021,
+                policy.via.span,
+                format!(
+                    "`via` function `{via}` of policy `{}` has a parameter declared `{}`, so a policy cannot name it; {repair}",
+                    def.name,
+                    convention.as_str()
+                ),
+            );
+        }
         // ADR 0116 rule 8: a `via` function may not run forever (`spec/26 §5` rule 2). A policy
         // call is not a call of a function that says `diverges`, so nothing at the call would
         // see it; and `for ever`, or a call of a `diverges` function, is legal only where the
@@ -1858,8 +2023,8 @@ impl<'c, 'a, 's> Checker<'c, 'a, 's> {
             && target
                 .params
                 .iter()
-                .all(|p| same_refinements(&p.ty, &from, &erase, blind))
-            && same_refinements(&target.result, &to, &erase, blind);
+                .all(|p| same_refinements(&p.ty, &from, &erase, blind, &self.env.kind_labels))
+            && same_refinements(&target.result, &to, &erase, blind, &self.env.kind_labels);
         if !fits || !refined {
             let expected = format!(
                 "fn({}) -> {}",
@@ -1906,6 +2071,7 @@ impl<'c, 'a, 's> Checker<'c, 'a, 's> {
         }
         if self.pass == Pass::Check {
             self.no_function_released(policy, &def, &target, &from, &to);
+            self.no_part_in_answering(policy, &def, &target, &from);
         }
     }
 
@@ -1987,27 +2153,7 @@ impl<'c, 'a, 's> Checker<'c, 'a, 's> {
                 else {
                     continue;
                 };
-                // At the operation where the `uses` clause lists it, else at the clause, or
-                // where an inferred `uses` first arises.
-                let span = decl
-                    .and_then(|decl| {
-                        decl.clauses.iter().find_map(|clause| match &clause.kind {
-                            ClauseKind::Uses(uses)
-                                if self.env.text(target.module, uses.cap.name)
-                                    == need.usage.name =>
-                            {
-                                uses.cap_type
-                                    .ops
-                                    .iter()
-                                    .find(|ident| {
-                                        self.env.text(target.module, ident.name) == op.as_str()
-                                    })
-                                    .map(|ident| ident.span)
-                            }
-                            _ => None,
-                        })
-                    })
-                    .unwrap_or(need.span);
+                let span = self.via_operation_span(decl, target, need, op);
                 let shown = self.show_declared(&param.ty);
                 self.report.error(
                     Code::U4005,
@@ -2019,6 +2165,120 @@ impl<'c, 'a, 's> Checker<'c, 'a, 's> {
                 );
             }
         }
+    }
+
+    /// U4005 when a policy could take part in answering a peer: when its `from` is, or holds at
+    /// any depth, a `ReplyRight`, or the `via` function's `uses`, declared or inferred, permit an
+    /// operation of `HttpServer`, or one whose result type or error kind is, or holds at any
+    /// depth, a `ReplyRight` (`spec/07 §5` rule 10). No label is checked in a `via` body, so
+    /// whether it replies, moves the right at a `start` or closes the server could follow data
+    /// above what each accepts, and `to` would not show it. A `via` function captures nothing,
+    /// and what it calls has the same `uses`. "Holds" is [`super::server::holds_reply`], which
+    /// does not count a function value: rule 9 keeps one out of `from`, and an operation that
+    /// answers with one belongs to a capability of the package, whose handler makes a call of
+    /// the policy U4009 outside the examples and tests (rule 8). One walk of each type with the per-kind
+    /// table: O(size of the types) per policy.
+    fn no_part_in_answering(
+        &mut self,
+        policy: &'a PolicyDecl,
+        def: &FnDef<'a>,
+        target: &FnDef<'a>,
+        from: &Declared,
+    ) {
+        // A package that imports no server type has no value that holds a right, and no
+        // `HttpServer`.
+        if !self.env.reply_rights {
+            return;
+        }
+        let name = def.name;
+        let via = self.env.text(target.module, policy.via.name);
+        if super::server::holds_reply(self.env, &from.base, &Ty::clone) {
+            let shown = self.show_declared(from);
+            self.report.error(
+                Code::U4005,
+                policy.from.span,
+                format!(
+                    "the `from` type of policy `{name}` is `{shown}`, which is or holds a `ReplyRight`; a policy takes no part in answering a peer (`spec/07 §5` rule 10); take the `Request`, release the decision, and reply in the code that calls the policy"
+                ),
+            );
+        }
+        let decl = match target.ast {
+            FnAst::Function(decl) => Some(decl),
+            _ => None,
+        };
+        for need in &target.uses {
+            let server = super::server::is_server(self.env, need.usage.capability);
+            let Some(capability) = need
+                .usage
+                .capability
+                .and_then(|id| self.env.capabilities.get(id))
+                .cloned()
+            else {
+                // A name that is not a capability is U3001 or U1001 already.
+                continue;
+            };
+            // Without a list, or inferred, every operation has the place of the clause or of the
+            // requirement: one report there, for the first of them.
+            let mut reported = None;
+            for op in &need.usage.ops {
+                let Some(op_def) = capability.ops.iter().find(|o| o.name == op.as_str()) else {
+                    continue;
+                };
+                let failure = op_def
+                    .fails
+                    .as_ref()
+                    .filter(|kind| super::server::holds_reply(self.env, kind, &Ty::clone));
+                let what = if server {
+                    "an operation of `HttpServer`".to_owned()
+                } else if super::server::holds_reply(self.env, &op_def.result.base, &Ty::clone) {
+                    let shown = self.show_declared(&op_def.result);
+                    format!("whose result `{shown}` is or holds a `ReplyRight`")
+                } else if let Some(kind) = failure {
+                    let shown = self.show(kind);
+                    format!("whose error kind `{shown}` is or holds a `ReplyRight`")
+                } else {
+                    continue;
+                };
+                let span = self.via_operation_span(decl, target, need, op);
+                if reported.replace(span) == Some(span) {
+                    continue;
+                }
+                self.report.error(
+                    Code::U4005,
+                    span,
+                    format!(
+                        "`via` function `{via}` of policy `{name}` may perform `{}.{op}`, {what}; a policy takes no part in answering a peer (`spec/07 §5` rule 10); perform the operation in the code that calls the policy, and give the policy the data it needs",
+                        need.usage.name
+                    ),
+                );
+            }
+        }
+    }
+
+    /// The place of the operation `op` in the `uses` of a `via` function: where its `uses` clause
+    /// lists it, else the clause, or where an inferred `uses` first arises.
+    fn via_operation_span(
+        &self,
+        decl: Option<&'a FunctionDecl>,
+        target: &FnDef<'a>,
+        need: &Need,
+        op: &str,
+    ) -> Span {
+        decl.and_then(|decl| {
+            decl.clauses.iter().find_map(|clause| match &clause.kind {
+                ClauseKind::Uses(uses)
+                    if self.env.text(target.module, uses.cap.name) == need.usage.name =>
+                {
+                    uses.cap_type
+                        .ops
+                        .iter()
+                        .find(|ident| self.env.text(target.module, ident.name) == op)
+                        .map(|ident| ident.span)
+                }
+                _ => None,
+            })
+        })
+        .unwrap_or(need.span)
     }
 
     fn capability_decl(&mut self, capability: &'a CapabilityDecl, id: CapId) {
@@ -2332,10 +2592,10 @@ impl<'c, 'a, 's> Checker<'c, 'a, 's> {
 
     /// The own context of a function's body (D-072): its `uses`, declared, or
     /// inferred in pass 2; being inferred in pass 1; or empty for a public function without
-    /// `uses`, which is pure.
+    /// `uses`, which is pure. Once inferred, a header is taken as a written one, in pass 1 too.
     fn enter_function(&mut self, def: &FnDef<'a>) {
         self.base = if def.infer_uses {
-            if self.pass == Pass::Collect {
+            if self.pass == Pass::Collect && !self.env.headers_known {
                 Base::Inferring
             } else {
                 Base::Declared
@@ -2375,8 +2635,11 @@ impl<'c, 'a, 's> Checker<'c, 'a, 's> {
             .and_then(|c| self.env.capabilities.get(c))
             .cloned()
         else {
-            // An unknown name is U1001 (M3).
-            if !self.env.upper(self.module, for_name).is_empty() {
+            // An unknown name is U1001 (M3). Name resolution finds the dense types too, which
+            // the scopes here do not hold.
+            if !self.env.upper(self.module, for_name).is_empty()
+                || self.env.dense_name(self.module, for_name).is_some()
+            {
                 self.report.error(
                     Code::U3010,
                     handler.capability.span,
@@ -2498,7 +2761,7 @@ impl<'c, 'a, 's> Checker<'c, 'a, 's> {
     fn expected_failure(&mut self, variant: &Ident, fails: &[Ty], action: &Ty) {
         let name = self.name(variant);
         if fails.is_empty() {
-            if self.resolve(action) == Ty::error() {
+            if self.resolve_unlabeled(action) == Ty::error() {
                 return;
             }
             let mut diagnostic = self.report.make(
@@ -2512,11 +2775,15 @@ impl<'c, 'a, 's> Checker<'c, 'a, 's> {
             self.report.push(diagnostic);
             return;
         }
-        let in_kind = fails.iter().any(|kind| match self.resolve(kind) {
+        let in_kind = fails.iter().any(|kind| match self.resolve_unlabeled(kind) {
             Ty::Kind(id, _) => self.variant_index(id, name).is_some(),
             _ => false,
         });
-        if in_kind || fails.iter().any(|kind| self.resolve(kind) == Ty::error()) {
+        if in_kind
+            || fails
+                .iter()
+                .any(|kind| self.resolve_unlabeled(kind) == Ty::error())
+        {
             return;
         }
         let kinds: Vec<String> = fails
@@ -2586,6 +2853,73 @@ impl<'c, 'a, 's> Checker<'c, 'a, 's> {
         })
     }
 
+    /// Of `label`, only the symbolic labels of the type parameters of the declaration being
+    /// checked, which [`Checker::without_own_symbols`] leaves out.
+    pub(crate) fn own_symbols(&self, label: &Label) -> Label {
+        let mut own = Label::public();
+        own.symbols = label.symbols.clone();
+        own.symbols.retain(|s| {
+            self.type_params
+                .iter()
+                .any(|n| *n == s.trim_end_matches('*'))
+        });
+        own
+    }
+
+    /// The expected type `ty` as it hints the values of a list literal or a `together for`,
+    /// before their own types are known (`spec/03 §7`): without its labels, which the flow of
+    /// the whole value compares. Where the value is `returned`, that flow leaves out the
+    /// symbolic labels of the function's own type parameters, so the hint keeps them: a lambda
+    /// or a generic function there assumes for its parameters the labels that a caller may give
+    /// them (`spec/07 §7` rules 1, 2 and 8). Not in edition 0.1, as for
+    /// [`Checker::own_symbols_flow`].
+    pub(crate) fn returned_hint(&self, ty: &Ty, returned: bool) -> Ty {
+        if !self.hints_symbols(returned) {
+            return self.resolve_unlabeled(ty);
+        }
+        self.labeled_keeping(ty)
+            .map_labels(&|label| self.own_symbols(label))
+    }
+
+    /// Whether the hint of a literal keeps the symbolic labels ([`Checker::returned_hint`]).
+    pub(crate) fn hints_symbols(&self, returned: bool) -> bool {
+        returned && !self.type_params.is_empty() && self.edition() >= Edition::V0_2
+    }
+
+    /// The flow at `span` of a returned value of type `found` into the declared result, for the
+    /// symbolic labels that [`Checker::without_own_symbols`] leaves out: U4001 for one that no
+    /// call raises the result by, since the function's summary does not have its position
+    /// (`spec/07 §7` rule 8), and for one that the declared result has and the value lacks
+    /// where it receives data or must match, since its code assumed less than a caller may give
+    /// it (rule 2). Not in edition 0.1, which has no summaries: its calls raise the function
+    /// value itself, and so what comes out of it, by every type argument (D-137).
+    pub(crate) fn own_symbols_flow(&mut self, span: Span, found: &Ty, declared: &Ty, into: &str) {
+        if self.type_params.is_empty() || self.edition() < Edition::V0_2 {
+            return;
+        }
+        let found = found.map_labels(&|label| self.own_symbols(label));
+        let declared = declared.map_labels(&|label| self.own_symbols(label));
+        if !found.flags().label && !declared.flags().label {
+            return;
+        }
+        let declared = super::summary::carried(&declared, &found);
+        let given = super::flow::flow_violation(
+            &found,
+            &declared,
+            true,
+            &self.top(),
+            &self.env.kind_labels,
+        )
+        .is_some_and(|violation| violation.covariant);
+        if given {
+            // The message shows the label at its position; the advice says why it cannot stay.
+            let advice = "a call gives the labels of a type argument back at the positions that `una contract` can show as `result labels`, and a parameter inside a function type is none of them; return the value itself, and make the function from it where the call is".to_owned();
+            self.flow_fixed(span, &found, &declared, into, advice);
+        } else {
+            self.flow(span, &found, &declared, into);
+        }
+    }
+
     /// Fresh variables for the type parameters of a generic kind or function.
     pub(crate) fn instantiate(&mut self, params: &[&str], of: &str, span: Span) -> Vec<Ty> {
         params
@@ -2634,14 +2968,20 @@ fn predicate_body_span(body: &una_syntax::ast::Body) -> Span {
 /// its own, `kind P2 = Pos`, is another refined kind than `Pos`; it carries exactly the
 /// refinements of `Pos`, so the policy call's check against `from` still meets every
 /// assumption of the `via` body, and it matches.
-fn same_refinements(a: &Declared, b: &Declared, erase: &dyn Fn(&Ty) -> Ty, blind: bool) -> bool {
+fn same_refinements(
+    a: &Declared,
+    b: &Declared,
+    erase: &dyn Fn(&Ty) -> Ty,
+    blind: bool,
+    kinds: &KindLabels,
+) -> bool {
     let same_arg = |x: &Ty, y: &Ty| {
         if blind { erase(x) == erase(y) } else { x == y }
     };
     super::ty::same_refinement_list(&a.refinements, &b.refinements, &same_arg)
         && a.base.same_nested_refinements(&b.base, erase)
-        && !super::call::refinement_flow(&a.base, &b.base)
-        && !super::call::refinement_flow(&b.base, &a.base)
+        && !super::call::refinement_flow(&a.base, &b.base, kinds)
+        && !super::call::refinement_flow(&b.base, &a.base, kinds)
 }
 
 /// U2026: an operator on values of type parameter `index` of `def` needs the constraint

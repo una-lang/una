@@ -1,0 +1,14 @@
+trusted module release
+
+pub policy shown
+  from Int
+  to Int
+  via written
+  purpose "a test"
+  owner tests
+
+apply(f: fn(Int) -> Int, k: Int) -> Int = f(k)
+
+plus(n: Int) -> Int = n + 1
+
+written(n: Int) -> Int = apply(plus, k: n)

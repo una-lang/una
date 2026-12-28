@@ -1,0 +1,53 @@
+-- test: the outcome of a `within` is U4001 where it is added to a `var` whose inferred label does not cover it: its work decides on a second type parameter or on `secret` data, or the callee that returns an outcome stands elsewhere in the body (ADR 0075 rule 2, spec/27 §5 rule 8) (also spec/17 §2)
+-- spec: spec/27 §5
+-- expect: error U4001 at src/above.una:34:7
+-- expect: error U4001 at src/above.una:43:7
+-- expect: error U4001 at src/above.una:52:7
+module above
+
+import std.time (millisecond)
+
+spin(n: Int) -> Int
+=
+  var acc = 0
+  for i in 0..<n
+    acc = acc + 1
+  acc
+
+work[T: Ord](x: T, y: T) -> Int
+=
+  const spent = if x < y then spin(100000000) else 0
+  1
+
+handled[T: Ord](x: T, y: T) -> Int
+=
+  const r = work(x, y: y) within 300 * millisecond
+    if error use 0
+  r
+
+pub second_type[T: Ord, U: Ord](x: T, y: T, u: U, v: U) -> List[Int]
+=
+  var r = []
+  r = r.append(item: handled(x, y: y))
+  const m = work(u, y: v) within 300 * millisecond
+    if error use 0
+  r = r.append(item: m)
+  r
+
+pub secret_work[T: Ord](x: T, y: T, key: secret Int) -> List[Int]
+=
+  var r = []
+  r = r.append(item: handled(x, y: y))
+  const m = work(key, y: 5) within 300 * millisecond
+    if error use 0
+  r = r.append(item: m)
+  r
+
+pub elsewhere[T: Ord](x: T, y: T) -> List[Int]
+=
+  const other = handled(x, y: y)
+  var r = []
+  const m = work(x, y: y) within 300 * millisecond
+    if error use 0
+  r = r.append(item: m)
+  [other, r.len]

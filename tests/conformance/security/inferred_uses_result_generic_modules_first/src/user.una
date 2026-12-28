@@ -1,0 +1,11 @@
+-- test: the twin of `inferred_uses_result_generic_modules` whose helper module comes first has the same error (spec/07 §7 rule 8)
+-- spec: spec/07 §7
+-- expect: error U4001 at src/user.una:11:3
+module user
+
+import helper (Seed, passed)
+
+pub shown(key: secret Int, y: secret Int) -> Int
+  uses @seed: Seed[get]
+=
+  passed(key, y: y)

@@ -455,3 +455,11 @@ Two points of the amendment of 2026-10-15 read differently once implemented (#72
 - **The example.** `region` is a reserved word (U0103, `spec/01`), so `region == "eu"` is no condition a program can write. Read the example with another name, such as `zone == "eu"`, which the lock writes `zone == \"eu\"`.
 - **Condition (c).** The checker rejects a condition outside the encoding before tier 1 runs: in a header, as outside the refinement language (U2014); in a lock, as U7002 at its entry (#638). So no program that reaches a `contract_lock` obligation fails (c), and (c) is a backstop, as (d) is. Unit tests pin both, and the conformance case for (c) that the amendment lists has no program to hold it.
 
+
+## Amendment (2026-12-25, Accepted): at most one condition per operation
+
+- Status: Accepted by the Owner on 2026-12-25 (decision 214), for edition `0.3` and later. The accepted text of this record above this amendment is unchanged; this amendment governs where the two differ.
+- Amends: rules 1 and 8, and the third amendment of 2026-10-13, which do not say what an operation listed twice means; and condition (a) of the amendment of 2026-10-15.
+- Issue: #3528.
+
+An operation has at most one condition, and a function at most one lock. Where one `uses` clause of a function's or a handler's header lists an operation more than once, each later entry that has a condition, or that follows an entry of that operation with one, is U1002. An entry of a lock (rule 8) that lists an operation so is U7002, or U7008 in `ita.una`. A function that `contracts` of `ita.una` names twice is U7008 at the second name; in `una.toml` a repeated key is invalid TOML already (U7002). Two conditions are written as one, joined by `and`, as in `print where n > 10 and n > 0`, so that the body, the callers and the lock read the same condition. An operation listed twice without a condition stays accepted. Condition (a) of the amendment of 2026-10-15 asks also that the header list `op` once in that binding. This is a soundness fix, stricter: it also refuses a repeated entry whose meaning was clear, such as `[print where n > 10, print]`.

@@ -1,0 +1,30 @@
+-- test: the arguments of a call are evaluated before its effects, so a call whose argument is a recursion that an `internal` key decides stands under the depth floor that the argument raises, and is U4002, as it is when a `const` before it holds the value (ADR 0117 amendment of 2026-12-11, B.3; spec/04 §4 rule 5; spec/27 §8 rule 5); the twin `security/task_depth_argument_public` is accepted
+-- spec: spec/27 §8
+-- expect: error U4002 at src/order.una:23:3
+module order
+
+deep(n: internal Int) -> internal Int
+=
+  if n <= 0
+    0
+  else
+    1 + deep(n - 1)
+
+size(n: internal Int) -> Int = 0
+
+report(n: Int) -> Unit
+  uses @console: Console[print]
+=
+  @console.print("done")
+
+worker(key: internal Int) -> Unit
+  uses @console: Console[print]
+=
+  report(size(deep(key * 3000)))
+
+pub main() -> Unit
+  uses @console: Console[print]
+=
+  const key: internal Int = 90
+  tasks
+    start worker(key)

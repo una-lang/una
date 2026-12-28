@@ -104,4 +104,4 @@ def self_test(fixture):
     check("`core` with no document is INCOMPLETE", "INCOMPLETE",
           both(core={"old": {"exit": 3, "raw": ""}, "new": {"exit": 3, "raw": ""}}), case())
     check("a signal is INCOMPLETE", "INCOMPLETE",
-          both({"signal": 6}), case())
+          both({"signal": 15}), case())  # SIGTERM: macOS shows a dialog for a program that SIGABRT ends

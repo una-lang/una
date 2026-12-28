@@ -1,0 +1,51 @@
+-- test: a public result of a loop whose last read of a value stands in a branch on a `secret` is the same for every secret, where a `with` in the loop binds a capability of the value's name, as it is with the value under a name of its own, in both engines (spec/11 §2, spec/07 §3)
+-- spec: spec/11 §2
+-- grant: console
+-- expect: run-output "one name, 0: [1, 1]"
+-- expect: run-output "one name, 5: [1, 1]"
+-- expect: run-output "apart, 0: [1, 1]"
+-- expect: run-output "apart, 5: [1, 1]"
+module branches
+
+capability Source
+  op get(n: Int) -> Int
+
+handler make() for Source
+  op get(n) = n + 1
+
+next(n: Int) -> Int
+  uses @s: Source[get]
+=
+  @s.get(n)
+
+size(xs: List[Int]) -> Int = if xs == [9] then 1 else 2
+
+one_name(pin: secret Int) -> List[Int]
+=
+  const s = [1, 2, 3]
+  var seen: List[Int] = []
+  var hidden: secret Int = 0
+  for i in 0..<2
+    seen = if s == [1, 2, 3] then seen.append(item: 1) else seen.append(item: 0)
+    const m = next(i) with @s = make()
+    hidden = if pin > 1 then size(s) + m else 0
+  seen
+
+apart(pin: secret Int) -> List[Int]
+=
+  const xs = [1, 2, 3]
+  var seen: List[Int] = []
+  var hidden: secret Int = 0
+  for i in 0..<2
+    seen = if xs == [1, 2, 3] then seen.append(item: 1) else seen.append(item: 0)
+    const m = next(i) with @s = make()
+    hidden = if pin > 1 then size(xs) + m else 0
+  seen
+
+pub main() -> Unit
+  uses @console: Console[print]
+=
+  @console.print("one name, 0: {one_name(0)}")
+  @console.print("one name, 5: {one_name(5)}")
+  @console.print("apart, 0: {apart(0)}")
+  @console.print("apart, 5: {apart(5)}")

@@ -1,0 +1,80 @@
+-- test: a body that ends in a statement has the result `Unit`: an assignment, an `if` without `else`, each loop, `tasks`, a branch and an arm (spec/17 §1, ADR 0116 rule 5, ADR 0117 rule 7)
+-- spec: spec/10 §8
+-- expect: ok
+module results
+
+noted(n: Int) -> Unit = unit
+
+pub assigned(n: Int) -> Unit
+=
+  var v = 1
+  v = n
+
+pub chosen(n: Int) -> Unit
+=
+  var v = 1
+  if n > 1
+    v = 2
+
+pub visited(n: Int) -> Unit
+=
+  var v = 1
+  for i in 0..<n
+    v = v + i
+
+pub counted(n: Int) -> Unit
+=
+  var v = 0
+  for until v >= 3 decreases 3 - v
+    v = v + 1
+
+pub served(n: Int) -> Unit
+  diverges
+=
+  var v = 0
+  for ever
+    stop when v > n
+    v = v + 1
+
+pub closed(n: Int) -> Unit
+  diverges
+=
+  var v = 0
+  for ever
+    v = v + 1
+  on stop
+    v = 0
+
+pub started(n: Int) -> Unit
+=
+  tasks
+    start noted(1)
+
+pub branched(n: Int) -> Unit
+=
+  var v = 1
+  if n > 1
+    v = 2
+  else
+    unit
+
+pub otherwise(n: Int) -> Unit
+=
+  var v = 1
+  if n > 1
+    unit
+  else
+    v = 2
+
+pub matched(n: Option[Int]) -> Unit
+=
+  var v = 1
+  when n
+    is Some(x) -> unit
+    is None ->
+      v = 2
+
+pub kept[T](x: T) -> Unit
+=
+  var v = x
+  v = x

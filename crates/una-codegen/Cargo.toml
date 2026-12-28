@@ -29,6 +29,9 @@ f64-canonical-modes = []
 # ADR 0107 rule 6 for both whatever the host (#3377). Pure Rust: `disas` stays off, since it
 # pulls in capstone, which is C. Code generation itself compiles for the host only (`isa`).
 cranelift-codegen = { workspace = true, features = ["x86", "arm64"] }
+# The declarations of the host's operations, which the test of `HOST_OPERATIONS` compares.
+una-check.workspace = true
+una-project.workspace = true
 
 [lints]
 workspace = true

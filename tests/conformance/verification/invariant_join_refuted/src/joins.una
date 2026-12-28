@@ -1,0 +1,136 @@
+-- test: a join and a constructor at a kind's invariant argument: a value of a join that needs more than the first one's argument is refuted, in every shape, and so is a constructor whose function needs more than its binder or place gives
+-- spec: spec/12 §3
+-- expect: error U5001 at src/joins.una:70:18
+-- expect: error U5001 at src/joins.una:77:18
+-- expect: error U5001 at src/joins.una:84:18
+-- expect: error U5001 at src/joins.una:91:18
+-- expect: error U5001 at src/joins.una:98:18
+-- expect: error U5001 at src/joins.una:103:34
+-- expect: error U5001 at src/joins.una:108:25
+-- expect: error U5001 at src/joins.una:108:32
+-- expect: error U5001 at src/joins.una:114:34
+-- expect: error U5001 at src/joins.una:119:30
+-- expect: error U5001 at src/joins.una:119:41
+-- expect: error U5001 at src/joins.una:124:39
+-- expect: error U5001 at src/joins.una:124:49
+-- expect: error U5001 at src/joins.una:129:35
+-- expect: error U5001 at src/joins.una:129:45
+-- expect: error U5001 at src/joins.una:135:17
+module joins
+
+pub kind Pos = Int where it > 0
+
+pub kind Big = Int where it > 10
+
+pub kind Oops = | Bad
+
+pub kind Cell[T]
+  run: fn(T) -> Int
+
+pub kind Box[T]
+  item: T
+
+pub kind Hold[T]
+  cell: Cell[T]
+
+strict(p: Big) -> Int = 100 / (p - 10)
+
+plain(k: Int, c: Cell[Pos]) -> Cell[Pos]
+  fails Oops
+=
+  if k > 100 then c else fail Bad
+
+changed(edit k: Int, c: Cell[Pos]) -> Cell[Pos]
+  fails Oops
+=
+  k = k + 1
+  if k > 100 then c else fail Bad
+
+listed(edit k: Int, c: List[Cell[Pos]]) -> List[Cell[Pos]]
+  fails Oops
+=
+  k = k + 1
+  if k > 100 then c else fail Bad
+
+boxed(edit k: Int, c: Box[Cell[Pos]]) -> Box[Cell[Pos]]
+  fails Oops
+=
+  k = k + 1
+  if k > 100 then c else fail Bad
+
+held(edit k: Int, c: Hold[Pos]) -> Hold[Pos]
+  fails Oops
+=
+  k = k + 1
+  if k > 100 then c else fail Bad
+
+pub plain_default(k: Int, g: Cell[Pos], c: Cell[Big]) -> Int
+=
+  const d = plain(k, c: g)
+    if error use c
+  d.run(1)
+
+pub changed_default(k: Int, g: Cell[Pos], c: Cell[Big]) -> Int
+=
+  var n = k
+  const d = changed(edit n, c: g)
+    if error use c
+  d.run(1)
+
+pub listed_default(k: Int, g: List[Cell[Pos]], c: List[Cell[Big]]) -> Int
+=
+  var n = k
+  const d = listed(edit n, c: g)
+    if error use c
+  d.len
+
+pub boxed_default(k: Int, g: Box[Cell[Pos]], c: Box[Cell[Big]]) -> Int
+=
+  var n = k
+  const d = boxed(edit n, c: g)
+    if error use c
+  d.item.run(1)
+
+pub held_default(k: Int, g: Hold[Pos], c: Hold[Big]) -> Int
+=
+  var n = k
+  const d = held(edit n, c: g)
+    if error use c
+  d.cell.run(1)
+
+pub on_one_line(k: Int, g: Cell[Pos], c: Cell[Big]) -> Int
+=
+  const d = if k > 0 then g else c
+  d.run(1)
+
+pub in_a_place(k: Int, g: Cell[Pos], c: Cell[Big]) -> Int
+=
+  var d = if k > 0 then g else c
+  d = d
+  d.run(1)
+
+pub built() -> Cell[Pos]
+=
+  const c: Cell[Pos] = Cell(run: strict)
+  c
+
+pub built_in_a_list() -> List[Cell[Pos]]
+=
+  const c: List[Cell[Pos]] = [Cell(run: strict)]
+  c
+
+pub built_in_a_box() -> Box[Cell[Pos]]
+=
+  const c: Box[Cell[Pos]] = Box(item: Cell(run: strict))
+  c
+
+pub built_in_a_kind() -> Hold[Pos]
+=
+  const c: Hold[Pos] = Hold(cell: Cell(run: strict))
+  c
+
+pub set_in_a_place(g: Cell[Pos]) -> Cell[Pos]
+=
+  var c: Cell[Pos] = g
+  c = Cell(run: strict)
+  c

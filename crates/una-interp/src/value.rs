@@ -678,10 +678,31 @@ fn dense_element<'v, 'p>(dense: &'v Dense<'p>, k: usize) -> Option<Element<'v, '
     }
 }
 
+/// The number of elements of a value that has `shape`, or `None` when it does not fit. A length of
+/// 0 on any axis makes it 0, whatever the product of the lengths before it: the axes of a view can
+/// come in any order. O(rank).
+pub(crate) fn element_count(shape: &[usize]) -> Option<usize> {
+    if shape.contains(&0) {
+        return Some(0);
+    }
+    checked_count(shape)
+}
+
+/// The size of a new value of `shape` as the budget check of a constructor, of `reshape` and of
+/// `contract` computes it: `None`, which is U6003, when the product of the lengths in order
+/// overflows, also before a 0 (ADR 0120, the memory budget before each allocation). Native code
+/// computes it the same way, `Axes::checked_count` in una-rt. O(rank).
+pub(crate) fn checked_count(shape: &[usize]) -> Option<usize> {
+    shape
+        .iter()
+        .try_fold(1_usize, |n, length| n.checked_mul(*length))
+}
+
 impl<'p> Dense<'p> {
-    /// The number of elements: the product of the axes' lengths.
+    /// The number of elements: the product of the axes' lengths. It fits, since the shape was
+    /// checked when the value was made; it saturates otherwise, as in native code.
     pub(crate) fn count(&self) -> usize {
-        self.shape.iter().product()
+        element_count(&self.shape).unwrap_or(usize::MAX)
     }
 
     /// The position in the buffer of the element at `indices`, one per axis, when each is in
@@ -802,6 +823,29 @@ mod tests {
             value = array(vec![value.clone(), value]);
         }
         value
+    }
+
+    #[test]
+    fn a_shape_with_a_length_of_0_has_no_elements_wherever_the_0_is() {
+        const LONG: usize = 1 << 40;
+        for shape in [[0, LONG, LONG], [LONG, 0, LONG], [LONG, LONG, 0]] {
+            assert_eq!(element_count(&shape), Some(0), "{shape:?}");
+            let value = Dense {
+                kind: DenseKind::Tensor,
+                buffer: Rc::new(Elements::F64(Vec::new())),
+                offset: 0,
+                shape: shape.to_vec(),
+                strides: vec![1; shape.len()],
+            };
+            assert_eq!(value.count(), 0, "{shape:?}");
+        }
+        assert_eq!(element_count(&[2, 3, 4]), Some(24));
+        assert_eq!(element_count(&[LONG, LONG]), None);
+        // The wrapped product of these lengths is 0.
+        assert_eq!(element_count(&[1 << 32, 1 << 32]), None);
+        // The size of a new value stops at the overflow, as una-rt's does.
+        assert_eq!(checked_count(&[0, LONG, LONG]), Some(0));
+        assert_eq!(checked_count(&[LONG, LONG, 0]), None);
     }
 
     #[test]

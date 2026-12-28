@@ -1,0 +1,50 @@
+-- test: the twin of `tconc_type_parameter_switch` whose package gives only `public` data to the type parameter: accepted
+-- spec: spec/27 §8
+-- expect: ok
+module rules
+
+import std.time (millisecond)
+
+count(n: Int) -> Int
+=
+  var t = 0
+  for i in 0..<n
+    t = if t > 1000 then 0 else t + 1
+  t
+
+find[T: Eq](xs: List[T], x: T) -> Unit
+=
+  for i in 0..<2000
+    const f = xs.contains(item: x)
+    unit
+
+step(n: Int) -> Unit
+=
+  const r = attempt count(3000) within 15 * millisecond
+  const z = if r.is_ok() then count(100000) else 0
+  unit
+
+say() -> Unit
+  uses @console: Console[print]
+=
+  @console.print("said")
+
+near[T: Eq](xs: List[T], x: T) -> Unit
+  uses @console: Console[print]
+=
+  tasks
+    start step(1)
+    start find(xs, x: x)
+    start say()
+  unit
+
+hand[U: Eq](xs: List[U], x: U) -> Unit
+  uses @console: Console[print]
+=
+  near(xs, x: x)
+
+pub main() -> Unit
+  uses @console: Console[print]
+=
+  const key = 1
+  hand([0, 1], x: key)

@@ -1,0 +1,24 @@
+-- test: a `when` on a value of a type parameter `T` gives a value of another type the label of `T`, and a function value whose parameter does not accept it does not take it: U4001 at the argument, and U4002 at a function that runs once for each item, in edition 0.3
+-- spec: spec/07 §7
+-- expect: error U4001 at src/rules.una:12:5
+-- expect: error U4002 at src/rules.una:18:15
+-- expect: error U4001 at src/rules.una:24:5
+module rules
+
+number[T](x: T, k: fn(Int) -> Int) -> Int
+=
+  let r = when x
+    else -> 1
+  k(r)
+
+each[T](x: T, k: fn(Int) -> Int) -> List[Int]
+=
+  let r = when x
+    else -> [1]
+  r.map(each: k)
+
+other[T, U](x: T, y: U, k: fn(U) -> Int) -> Int
+=
+  let r = when x
+    else -> y
+  k(r)

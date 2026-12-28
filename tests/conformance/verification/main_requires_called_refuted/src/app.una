@@ -1,0 +1,12 @@
+-- test: a call of `main` from a function proves its `requires` clause, besides the host's call
+-- spec: spec/04 §2, §8
+-- expect: error U5001 at src/app.una:7:19
+-- expect: error U5001 at src/app.una:10:12
+module app
+
+again() -> Unit = main()
+
+pub main() -> Unit
+  requires 1 > 2
+=
+  unit

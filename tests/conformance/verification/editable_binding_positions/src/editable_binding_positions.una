@@ -1,0 +1,69 @@
+-- test: an editable binding without an annotation has the type of its first value without a refinement at any position: dropping one is free where the kind holds the parameter as data, and refused where a function type has it; an annotation keeps it (ADR 0103 rules 4 and 5, `spec/17 §2` rule 4)
+-- spec: spec/12 §3
+-- expect: error U5001 at src/editable_binding_positions.una:32:3
+-- expect: error U5001 at src/editable_binding_positions.una:46:9
+-- expect: error U5001 at src/editable_binding_positions.una:52:16
+-- expect: error U5001 at src/editable_binding_positions.una:54:9
+module editable_binding_positions
+
+pub kind Pos = Int where it > 0
+
+pub kind Box[T]
+  item: T
+
+--- A field takes `T`, so an argument of `Sink` compares both ways.
+pub kind Sink[T]
+  put: fn(T) -> Int
+
+--- `r` is a `Box[Int]`: the first value and each update drop the refinement, which is free.
+box_ok(m: Map[Int, Box[Pos]], y: Box[Pos]) -> Box[Int]
+=
+  let edit r = y
+  for e in m.entries()
+    r = e.value
+  r
+
+--- So it is no `Box[Pos]` at the end.
+box_bad(m: Map[Int, Box[Pos]], y: Box[Pos]) -> Box[Pos]
+=
+  let edit r = y
+  for e in m.entries()
+    r = e.value
+  r
+
+--- The annotation keeps the refinement.
+box_written_ok(m: Map[Int, Box[Pos]], y: Box[Pos]) -> Box[Pos]
+=
+  let edit r: Box[Pos] = y
+  for e in m.entries()
+    r = e.value
+  r
+
+box_written_bad(m: Map[Int, Box[Int]], y: Box[Pos]) -> Box[Pos]
+=
+  let edit r: Box[Pos] = y
+  for e in m.entries()
+    r = e.value
+  r
+
+--- `r` is a `Sink[Int]`, which takes every number: neither value does.
+sink_bad(m: Map[Int, Sink[Pos]], y: Sink[Pos]) -> Int
+=
+  let edit r = y
+  for e in m.entries()
+    r = e.value
+  r.put(1)
+
+sink_ok(m: Map[Int, Sink[Int]], y: Sink[Int]) -> Sink[Int]
+=
+  let edit r = y
+  for e in m.entries()
+    r = e.value
+  r
+
+sink_written_ok(m: Map[Int, Sink[Pos]], y: Sink[Pos]) -> Sink[Pos]
+=
+  let edit r: Sink[Pos] = y
+  for e in m.entries()
+    r = e.value
+  r

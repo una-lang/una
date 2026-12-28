@@ -1,0 +1,173 @@
+-- test: a text bound before a `for ever`, and read of all later code only by its `on stop` block, keeps its value there while the body appends to another binding of it: read whole and by a branch, under a precondition proved for it, when the body fails, when a `within` cuts it, when a loop in the body does the appending, for two bindings of one text, and in a loop of an outer loop, in both engines (spec/26 §5, ADR 0116 rule 10)
+-- spec: spec/26 §5
+-- grant: console
+-- expect: run-output "whole: abc! abc!yy"
+-- expect: run-output "branch: true"
+-- expect: run-output "proved 1, and it is 1"
+-- expect: run-output "failed: abc! abc! 0"
+-- expect: run-output "after the failure"
+-- expect: run-output "after the cut"
+-- expect: run-output "inner: abc! 2"
+-- expect: run-output "both: abc! abc!"
+-- expect: run-output "round 0: abc!0"
+-- expect: run-output "round 1: abc!1"
+module kept
+
+import std.time (millisecond)
+
+pub kind Broken = | Snapped
+
+--- The block reads the text whole, beside the state that grew from it.
+whole(word: Text) -> Unit
+  uses @console: Console[print]
+  diverges
+=
+  const first = "{word}!"
+  var t = first
+  var n = 0
+  for ever
+    stop when n == 2
+    n = n + 1
+    t = "{t}y"
+  on stop
+    @console.print("whole: {first} {t}")
+
+--- The block takes a branch on the text.
+branch(word: Text) -> Bool
+  diverges
+=
+  const first = "{word}!"
+  var t = first
+  var n = 0
+  var same = false
+  for ever
+    stop when n == 2
+    n = n + 1
+    t = "{t}y"
+  on stop
+    same = first == "abc!"
+  same
+
+--- Prints a number that every call proves to be 1.
+one(n: Int) -> Unit
+  requires n == 1
+  uses @console: Console[print]
+=
+  @console.print("proved 1, and it is {n}")
+
+--- The block proves a precondition from what the text is known to be.
+proved(word: Text) -> Unit
+  uses @console: Console[print]
+  diverges
+=
+  const first = "{word}!"
+  if first == "abc!"
+    var t = first
+    var n = 0
+    for ever
+      stop when n == 2
+      n = n + 1
+      t = "{t}y"
+    on stop
+      one(n: if first == "abc!" then 1 else 0)
+
+--- The body fails: the block runs with the state from before the loop.
+failing(word: Text) -> Unit
+  uses @console: Console[print]
+  fails Broken
+  diverges
+=
+  const first = "{word}!"
+  var t = first
+  var n = 0
+  for ever
+    if n == 2
+      fail Snapped
+    n = n + 1
+    t = "{t}y"
+  on stop
+    @console.print("failed: {first} {t} {n}")
+  unit
+
+--- A `within` around the call cuts the loop. The block prints only what is wrong: a deadline that
+--- passes before the loop begins, on a loaded machine, runs no block.
+cut(word: Text) -> Unit
+  uses @console: Console[print]
+  diverges
+=
+  const first = "{word}!"
+  var t = first
+  var n = 0
+  for ever
+    n = n + 1
+    t = if t.len < 100 then "{t}y" else t
+  on stop
+    if first != "abc!" or n != 0
+      @console.print("cut: {first} {n}")
+
+--- A loop in the body does the appending.
+inner(word: Text) -> Unit
+  uses @console: Console[print]
+  diverges
+=
+  const first = "{word}!"
+  const second = first
+  var n = 0
+  for ever
+    stop when n == 2
+    var t = second
+    for i in 0..<2
+      t = "{t}y"
+    n = if t.len == 6 then n + 1 else n
+  on stop
+    @console.print("inner: {first} {n}")
+
+--- Two bindings of one text, both read by the block alone.
+both(word: Text) -> Unit
+  uses @console: Console[print]
+  diverges
+=
+  const first = "{word}!"
+  const second = first
+  var t = first
+  var n = 0
+  for ever
+    stop when n == 2
+    n = n + 1
+    t = "{t}y"
+  on stop
+    @console.print("both: {first} {second}")
+
+--- The text is bound anew by each iteration of a loop around it.
+rounds(word: Text) -> Unit
+  uses @console: Console[print]
+  diverges
+=
+  for i in 0..<2
+    const first = "{word}!{i}"
+    var t = first
+    var n = 0
+    for ever
+      stop when n == 2
+      n = n + 1
+      t = "{t}y"
+    on stop
+      @console.print("round {i}: {first}")
+
+pub main() -> Unit
+  uses @console: Console[print]
+  diverges
+=
+  whole("abc")
+  const same = branch("abc")
+  @console.print("branch: {same}")
+  proved("abc")
+  failing("abc")
+    if error use unit
+  @console.print("after the failure")
+  cut("abc") within 20 * millisecond
+    if error use unit
+  @console.print("after the cut")
+  inner("abc")
+  both("abc")
+  rounds("abc")

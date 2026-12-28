@@ -1,0 +1,22 @@
+trusted module release
+
+pub policy shown
+  from Int
+  to Int
+  via written
+  purpose "a test"
+  owner tests
+
+pub deep(n: Int) -> Int
+=
+  if n <= 0
+    0
+  else
+    1 + deep(n - 1)
+
+written(k: Int) -> Int
+  uses @files: Files[read]
+=
+  const text = @files.read("data.txt")
+    if error use ""
+  deep(text.len)

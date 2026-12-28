@@ -1,0 +1,30 @@
+-- test: `tconc_type_parameter_branch` whose two outer functions are `pub` and called nowhere in the package: what their callers give is not known, so it counts as the top label: U4001 at the result of the deadline and at that of the race (also spec/27 §6 rule 8)
+-- spec: spec/27 §11
+-- expect: error U4001 at src/rules.una:16:3
+-- expect: error U4001 at src/rules.una:23:3
+module rules
+
+import std.time (millisecond)
+
+same[V: Eq](x: V, y: V) -> Bool = x == y
+
+idle(n: Int) -> Bool = n > 0
+
+handled[T: Eq](x: T, y: T) -> Bool
+=
+  const r = attempt same(x, y: y) within 3000 * millisecond
+  r.is_ok()
+
+pub both[T: Eq](x: T, y: T) -> Bool
+=
+  const m = first of
+    handled(x, y: y)
+    idle(3)
+  m
+
+pub beside[T: Eq](x: T, y: T) -> Bool
+=
+  together
+    const a = handled(x, y: y)
+    const b = idle(3)
+  a

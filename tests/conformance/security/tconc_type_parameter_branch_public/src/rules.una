@@ -1,0 +1,33 @@
+-- test: a generic function that returns the outcome of its own deadline, called on a branch of a `first of` and of a `together` of other generic functions with a type parameter of the same name, which the package gives `public` data only: accepted
+-- spec: spec/27 §11
+-- expect: ok
+module rules
+
+import std.time (millisecond)
+
+same[V: Eq](x: V, y: V) -> Bool = x == y
+
+idle(n: Int) -> Bool = n > 0
+
+handled[T: Eq](x: T, y: T) -> Bool
+=
+  const r = attempt same(x, y: y) within 3000 * millisecond
+  r.is_ok()
+
+both[T: Eq](x: T, y: T) -> Bool
+=
+  const m = first of
+    handled(x, y: y)
+    idle(3)
+  m
+
+beside[T: Eq](x: T, y: T) -> Bool
+=
+  together
+    const a = handled(x, y: y)
+    const b = idle(3)
+  a
+
+pub paired(key: Int) -> Bool = beside(key, y: 5)
+
+pub joined(key: Int) -> Bool = both(key, y: 5)

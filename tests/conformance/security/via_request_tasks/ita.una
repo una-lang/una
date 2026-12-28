@@ -1,0 +1,12 @@
+ita via_request_tasks
+  version 0.1.0
+  edition 0.5
+
+trusted
+  release
+
+run
+  entry app
+  grants
+    console
+    http "https://api.example.com" get

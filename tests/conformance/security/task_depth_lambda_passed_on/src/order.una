@@ -1,0 +1,36 @@
+-- test: a function that passes its `uses of` parameter on to `map`, which may call it again, is U4002 there when the code behind it can recurse on `internal` data: the parameter runs under the depth floor that the call raises (ADR 0117 amendment of 2026-12-24)
+-- spec: spec/27 §8
+-- expect: error U4002 at src/order.una:22:16
+module order
+
+deep(n: internal Int) -> internal Int
+=
+  if n <= 0
+    0
+  else
+    1 + deep(n - 1)
+
+one(k: Int, key: internal Int) -> internal Int
+  uses @console: Console[print]
+=
+  @console.print("{k}")
+  deep(key * 3000)
+
+every(xs: List[Int], f: fn(Int) -> internal Int) -> List[internal Int]
+  uses of f
+=
+  xs.map(each: f)
+
+worker(key: internal Int) -> Unit
+  uses @console: Console[print]
+=
+  const rows: List[Int] = [1, 2, 3]
+  const shown = every(rows, f: fn(k) -> one(k, key: key))
+  unit
+
+pub main() -> Unit
+  uses @console: Console[print]
+=
+  const key: internal Int = 1
+  tasks
+    start worker(key)

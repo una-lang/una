@@ -823,6 +823,55 @@ fn a_for_ever_within_beside_secret_tasks_names_the_tasks_beside_it() {
     );
 }
 
+/// The manifest of the packages whose `via` function reaches a generic function that starts tasks.
+const VIA_MANIFEST: &str = "[package]\nname = \"t\"\nversion = \"0.1.0\"\nedition = \"0.4\"\n\n[trusted]\nmodules = [\"release\"]\n";
+
+/// The messages of U4001 in `files` that a flow into a declared type gives.
+fn flow_messages(files: &[(&str, &str)]) -> Vec<String> {
+    let (_, types) = run(files, false);
+    types
+        .diagnostics
+        .iter()
+        .filter(|d| d.code.as_str() == "U4001" && d.message.contains("a flow from"))
+        .map(|d| d.message.clone())
+        .collect()
+}
+
+/// `timed` calls no policy and no `via` reaches it; what refuses it is the label of `beside`,
+/// which the `via` function `decide` of `verdict` also calls (`spec/27 §11` rule 4). The message
+/// names the generic function, the policy and the `via`, which the author of `timed` could not
+/// know otherwise.
+#[test]
+fn ordinary_code_refused_because_of_a_via_names_the_policy_and_the_via() {
+    let release = "trusted module release\n\nask(url: Text) -> Unit\n  uses @http: Http[get]\n=\n  let reply = attempt @http.get(url, headers: [], key_name: None)\n  unit\n\npub beside[T: Eq](x: T, url: Text) -> Unit\n  uses @http: Http[get]\n=\n  tasks\n    start ask(url)\n    let same = x == x\n    unit\n\npub policy verdict\n  from Int\n  to Bool\n  via decide\n  purpose \"a test\"\n  owner privacy\n\ndecide(k: Int) -> Bool\n  uses @http: Http[get]\n=\n  beside(k, url: \"http://127.0.0.1:8080\")\n  let pin: secret Int = 40\n  k == pin\n";
+    let app = "module app\n\nimport release (beside, verdict)\nimport std.time (millisecond)\n\nwork(n: Int) -> Int = n * 3\n\npub timed() -> internal Bool\n=\n  let r = attempt work(3) within 15 * millisecond\n  r.is_ok()\n\npub flow() -> Unit\n  uses @http: Http[get]\n=\n  beside(1, url: \"http://127.0.0.1:8080\")\n  let a = verdict(1)\n  unit\n";
+    let messages = flow_messages(&[
+        ("una.toml", VIA_MANIFEST),
+        ("src/release.una", release),
+        ("src/app.una", app),
+    ]);
+    assert_eq!(messages.len(), 1, "{messages:?}");
+    assert!(
+        messages[0].contains("`beside` counts as working on all that the policy `verdict` can hold, since its `via` function `decide` reaches it"),
+        "{messages:?}"
+    );
+}
+
+/// The same where the work runs beside the deadline itself: the clause names what raises the
+/// label of that work.
+#[test]
+fn a_deadline_beside_work_that_a_via_raises_names_the_policy_and_the_via() {
+    let release = "trusted module release\n\nimport std.time (millisecond)\n\nwork(n: Int) -> Int = n * 3\n\nmet[T](n: T) -> Bool\n=\n  let r = attempt work(3) within 15 * millisecond\n  r.is_ok()\n\ncheck[T: Eq](x: T, y: T) -> Bool\n=\n  together\n    let a = met(1)\n    let b = x == y\n  a\n\npub policy verdict\n  from secret Int\n  to Bool\n  via decide\n  purpose \"a test\"\n  owner privacy\n\ndecide(k: secret Int) -> Bool\n=\n  let j: Int = k * 3 + 1\n  check(j, y: 1)\n";
+    let messages = flow_messages(&[("una.toml", VIA_MANIFEST), ("src/release.una", release)]);
+    assert_eq!(messages.len(), 1, "{messages:?}");
+    assert!(
+        messages[0].contains("tasks that can run beside this code raise the timing label")
+            && messages[0].contains("the policy `verdict` can hold")
+            && messages[0].contains("its `via` function `decide` reaches it"),
+        "{messages:?}"
+    );
+}
+
 /// A package of edition 0.4 whose functions call a `uses of` parameter, or pass it on, under
 /// the timing floor of a `within` with a `secret` deadline and of a `first of` beside `secret`
 /// work, and once outside both.
@@ -1027,5 +1076,35 @@ fn a_labeled_json_names_the_constructor_argument_that_labeled_it() {
             "U4001 5:68 5:93 the `secret` argument of `Str`",
             "U4001 7:39 ",
         ]
+    );
+}
+
+#[test]
+fn a_list_of_lambdas_in_edition_0_1_carries_the_labels_of_every_type_argument() {
+    // `spec/07 §7` rule 8: a lambda in a list literal takes the parameter types of the expected
+    // function type without their labels, and each call of the generic function raises what comes
+    // out of its result. Here the types of the lambda given to `fold` are inferred; the cases
+    // `security/list_lambda_labels_0_1` and `security/list_lambda_result_0_1` write them.
+    let shown = |read: &str| -> Vec<String> {
+        let source = format!(
+            "module t\n\ncompared[T](x: T) -> List[fn(T, T) -> Bool] = [fn(a, b) -> a == b]\n\n{read} = compared(key).fold(initial: false, step: fn(acc, f) -> f(key, low))\n"
+        );
+        let (names, types) = run(&[("t.una", &source)], true);
+        names
+            .iter()
+            .chain(&types.diagnostics)
+            .map(|d| {
+                format!(
+                    "{} {}:{}",
+                    d.code, d.primary.start.line, d.primary.start.col
+                )
+            })
+            .collect()
+    };
+    let public = shown("pub read(key: Int, low: Int) -> Bool");
+    assert!(public.is_empty(), "{public:?}");
+    assert_eq!(
+        shown("pub read(key: secret Int, low: secret Int) -> secret Bool"),
+        ["U4001 5:102", "U4001 5:105"]
     );
 }

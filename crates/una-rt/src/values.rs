@@ -1488,15 +1488,6 @@ pub fn tag(value: i64) -> i64 {
     .unwrap_or(0)
 }
 
-/// The address of a closure's code.
-pub fn closure_code(value: i64) -> i64 {
-    with(value, |object| match object {
-        Object::Closure { code, .. } => code.word(),
-        _ => 0,
-    })
-    .unwrap_or(0)
-}
-
 /// The compiled lambda of the closure `value` and the number of its parameters besides the
 /// closure; `None` when `value` is no closure.
 pub(crate) fn closure_target(value: i64) -> Option<(Code, usize)> {

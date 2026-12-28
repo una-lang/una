@@ -1,0 +1,153 @@
+-- test: in edition 0.5, a refinement of the result of a function with `edit` parameters, of the value a handling clause gives in place of it, and of the new value of an `edit` parameter is proven like any other, in every shape; with proof the same functions are accepted
+-- spec: spec/12 §3
+-- expect: error U5001 at src/through_edit.una:34:3
+-- expect: error U5001 at src/through_edit.una:39:3
+-- expect: error U5001 at src/through_edit.una:44:14
+-- expect: error U5001 at src/through_edit.una:50:8
+-- expect: error U5001 at src/through_edit.una:61:5
+-- expect: error U5001 at src/through_edit.una:66:3
+-- expect: error U5001 at src/through_edit.una:84:3
+-- expect: error U5001 at src/through_edit.una:89:23
+-- expect: error U5001 at src/through_edit.una:98:3
+-- expect: error U5001 at src/through_edit.una:103:7
+-- expect: error U5001 at src/through_edit.una:108:9
+-- expect: error U5001 at src/through_edit.una:114:9
+-- expect: error U5001 at src/through_edit.una:119:7
+-- expect: error U5001 at src/through_edit.una:123:12
+-- expect: error U5001 at src/through_edit.una:131:20
+module through_edit
+
+import std.collections (Stack, empty_stack)
+import std.time (second)
+
+kind Positive = Int where it > 0
+
+kind Full = | TooMany
+
+kind Slot
+  size: Positive
+
+--- What a function with `edit` parameters gives is proven as any other result.
+plain(edit n: Int, x: Int) -> Positive
+=
+  n = n + 1
+  x
+
+element(edit n: Int, xs: List[Int]) -> List[Positive]
+=
+  n = n + 1
+  xs
+
+field(edit n: Int, x: Int) -> Slot
+=
+  n = n + 1
+  Slot(size: x)
+
+second_of_two(edit n: Int, edit t: Text, x: Int) -> Option[Positive]
+=
+  n = n + 1
+  t = "{t}x"
+  Some(x)
+
+in_one_arm(edit n: Int, x: Int) -> Positive
+  fails Full
+=
+  n = n + 1
+  if n > 5
+    fail TooMany
+  else if n > 3
+    1
+  else
+    x
+
+function(edit n: Int, g: fn(Positive) -> Int) -> fn(Int) -> Int
+=
+  n = n + 1
+  g
+
+--- The calls below are of this function, which is right.
+taken(edit n: Int) -> Positive
+  fails Full
+=
+  n = n + 1
+  if n > 5
+    fail TooMany
+  else
+    1
+
+--- The value of a clause takes the place of the result.
+default_of_a_failure() -> Int
+=
+  var n = 9
+  const r = taken(edit n)
+    if error use 0
+  100 / r
+
+default_of_a_deadline() -> Int
+=
+  var n = 9
+  const r: Positive = taken(edit n) within 5 * second
+    if error use 0
+  100 / r
+
+default_of_a_removal(xs: List[Int]) -> List[Positive]
+=
+  var held: Stack[List[Positive]] = empty_stack()
+  const r = edit held.pop()
+    if none use xs
+  r
+
+--- The new value of an `edit` parameter is proven when the function returns it.
+set_to_zero(edit k: Positive) -> Unit
+=
+  k = 0
+
+set_in_one_arm(edit k: Positive, x: Int) -> Int
+=
+  if x > 3
+    k = x - 4
+  x
+
+set_in_a_loop(edit k: Positive, xs: List[Int]) -> Unit
+=
+  for x in xs
+    k = x
+
+set_after_another(edit n: Int, edit k: Positive) -> Unit
+=
+  n = 0
+  k = n
+
+set_in_a_field(edit s: Slot, x: Int) -> Unit
+=
+  s.size = x
+
+set_generic[T](edit k: T, x: T) -> Unit
+=
+  k = x
+
+set_by_a_generic(edit k: Positive, x: Int) -> Unit
+=
+  set_generic(edit k, x: x)
+
+--- The same with proof.
+proven(edit n: Int, edit k: Positive, x: Positive) -> Positive
+=
+  n = n + 1
+  k = x + 1
+  x
+
+pub all_right(xs: List[Positive]) -> Int
+=
+  var n = 0
+  var k: Positive = 1
+  const a = proven(edit n, k: edit k, x: 2)
+  const b = taken(edit n)
+    if error use 3
+  var held: Stack[List[Positive]] = empty_stack()
+  const c = edit held.pop()
+    if none use xs
+  100 / a + 100 / b + 100 / k + c.len
+
+-- The functions that show the rule are `element`, `function`, `default_of_a_failure` and
+-- `default_of_a_deadline`. The others were also refused before it: they are controls.

@@ -1,0 +1,9 @@
+-- test: a policy of a dependency that the root trusts is held to the rule as the root's own is: U4005 at `from`, in the dependency's file (rule 10)
+-- spec: spec/07 §5
+-- expect: error U4005 at deps/lib/src/release.una:6:8
+module main
+
+import lib.release (look)
+import std.host (Exchange)
+
+pub ask(x: internal Exchange) -> Int = look(x)

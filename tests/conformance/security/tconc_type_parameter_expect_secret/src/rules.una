@@ -1,0 +1,43 @@
+-- test: `tconc_type_parameter_expect_public` whose `expect` line gives `secret` data, which counts as in a `do` line: U4001 at the result of the deadline
+-- spec: spec/27 §11
+-- expect: error U4001 at src/rules.una:24:3
+module rules
+
+import std.time (millisecond)
+
+busy(n: Int) -> Int
+=
+  var t = 0
+  for i in 0..<n
+    t = if t > 1000 then 0 else t + 1
+  t
+
+same[T: Eq](x: T, y: T) -> Unit
+=
+  for i in 0..<2000
+    const f = x == y
+    unit
+
+step[T](n: T) -> Bool
+=
+  const r = attempt busy(3000) within 15 * millisecond
+  r.is_ok()
+
+quiet[T: Eq](x: T) -> Bool
+=
+  together
+    const h = same(x, y: x)
+    const s = step(1)
+  s
+
+code() -> secret Int = 1
+
+test "quiet at any time"
+  do step(1)
+  expect quiet(code()) or true
+
+pub main() -> Unit
+  uses @console: Console[print]
+=
+  const s = quiet(1)
+  @console.print("{s}")

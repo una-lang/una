@@ -391,22 +391,72 @@ pub(crate) struct OfCallee {
 /// The argument being checked, given for a parameter that an `of` clause names.
 #[derive(Clone, Debug)]
 pub(crate) struct OfArgument {
+    /// The parameter it is given for.
+    pub(crate) target: usize,
     /// Whether the parameter is named by `uses of`, so the argument may perform effects.
     pub(crate) uses: bool,
     /// Whether it is named by `fails of`, so the argument may fail.
     pub(crate) fails: bool,
     /// The error kind it must fail with, the callee's own.
     pub(crate) kind: Option<Ty>,
-    /// The label that raises the program counter of a lambda's body: for the prelude, what
-    /// decides how often it runs.
-    pub(crate) raise: Label,
-    /// For `first_where`, whose calls stop at the first accepted element: the lambda's result
-    /// label raises the program counter of its effects too.
-    pub(crate) by_result: bool,
-    /// What `raise` was resolved from, resolved again once the declaration ends (#2853).
-    pub(crate) source: OfRaise,
     /// The call the argument is given to.
     pub(crate) call: Span,
+    /// The label the callee runs it under, or `None` while an argument that decides it is not
+    /// checked: there is no label to read then.
+    decided: Option<OfDecided>,
+    /// Whether every other argument of the call is checked.
+    complete: bool,
+}
+
+/// What decides how an argument for an `of` parameter runs, once it is known.
+#[derive(Clone, Debug)]
+pub(crate) struct OfDecided {
+    /// The label that raises the program counter of a lambda's body: for the prelude, what
+    /// decides how often it runs.
+    raise: Label,
+    /// For `first_where`, whose calls stop at the first accepted element: the lambda's result
+    /// label raises the program counter of its effects too.
+    by_result: bool,
+    /// What `raise` was resolved from, resolved again once the declaration ends (#2853).
+    source: OfRaise,
+}
+
+impl OfArgument {
+    /// What decides how a function value or a parameter passed on runs, when every argument of
+    /// the call is checked: until then, it waits as an [`OfPending`].
+    fn settled(&self) -> Option<OfDecided> {
+        self.decided.clone().filter(|_| self.complete)
+    }
+
+    /// The argument with what decides how a lambda runs, when that is known. A lambda is
+    /// checked after the arguments that are not lambdas.
+    pub(crate) fn running(self) -> Option<(Self, OfDecided)> {
+        let decided = self.decided.clone()?;
+        Some((self, decided))
+    }
+}
+
+/// An argument for an `of` parameter that was checked before another argument of its call. The
+/// label it runs under is decided by the call's arguments, in whatever order they are written
+/// (`spec/07 §3` rule 4, `§7` rule 9), so what that label decides waits for the last of them.
+#[derive(Clone, Debug)]
+pub(crate) struct OfPending {
+    /// The parameter it is given for.
+    pub(crate) target: usize,
+    /// The program counter and the floors where it is written, as in a branch of an `if`.
+    pub(crate) ctx: super::check::Ctx,
+    pub(crate) span: Span,
+    pub(crate) what: OfGiven,
+}
+
+/// What an [`OfPending`] argument is.
+#[derive(Clone, Debug)]
+pub(crate) enum OfGiven {
+    /// A function value, of this type.
+    Function(Ty),
+    /// A parameter of the function being checked that an `of` clause names, passed on: its
+    /// name, its index and its type.
+    Param(String, usize, Ty),
 }
 
 /// What decides the label an argument for an `of` parameter runs under. A type variable in it
@@ -418,12 +468,148 @@ pub(crate) enum OfRaise {
     Public,
     /// A function of the package: its decisions on type parameters, instantiated.
     Decided(Label),
-    /// `map`, `filter` and `fold`: the top label of the list.
-    Top(Ty),
+    /// `map`, `filter` and `fold`, and the dense methods: the top labels of the values they
+    /// visit.
+    Top(Vec<Ty>),
     /// `first_where`: the deep label of the list.
     Deep(Ty),
     /// The `update` of a map: the map's top label, its key position's labels and the key's.
     Update(Ty, Option<Ty>),
+    /// A standard function whose raise is not declared ([`Decides::of`]): every label of its
+    /// other arguments, so an undeclared one is raised too much, never too little.
+    Every(Vec<Ty>),
+}
+
+impl OfCallee {
+    /// Whether an `of` clause names the parameter `target`. O(u) for `u` such parameters.
+    pub(crate) fn names(&self, target: usize) -> bool {
+        self.fails_of == Some(target) || self.uses_of.contains(&target)
+    }
+}
+
+/// What decides how often, and whether, a standard function calls its function argument
+/// (`spec/07 §7` rule 9).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Decides {
+    /// The top label of the first argument, whose elements it visits in order.
+    First,
+    /// The labels of the first argument and of its elements, and of the function's own result,
+    /// since it stops at the first element the function accepts.
+    Accepted,
+    /// The map's top label, its key position's labels and the key's (ADR 0119 IF7).
+    Key,
+    /// The top labels of the dense values it visits, by parameter (ADR 0120 IF5).
+    Shapes(&'static [&'static str]),
+}
+
+impl Decides {
+    /// What decides the calls that the standard function `name` makes of its function argument.
+    /// Every standard function with a parameter of function type is listed here
+    /// (`every_standard_function_argument_has_a_declared_raise`).
+    pub(crate) fn of(name: &str) -> Option<Self> {
+        Some(match name {
+            "map" | "filter" | "fold" => Self::First,
+            "first_where" => Self::Accepted,
+            "update" => Self::Key,
+            "dense_array_map" | "dense_array_update" | "dense_array_fold" => Self::Shapes(&["a"]),
+            "dense_array_zip_map" => Self::Shapes(&["a", "with_"]),
+            "dense_matrix_map" | "dense_matrix_update" | "dense_matrix_fold" => {
+                Self::Shapes(&["m"])
+            }
+            "dense_matrix_zip_map" => Self::Shapes(&["m", "with_"]),
+            "dense_tensor_map" | "dense_tensor_update" | "dense_tensor_fold" => {
+                Self::Shapes(&["t"])
+            }
+            "dense_tensor_zip_map" => Self::Shapes(&["t", "with_"]),
+            _ => return None,
+        })
+    }
+
+    /// Whether one of the arguments that decide those calls is a parameter of the standard
+    /// function `name` that `waits` holds of: while one is not checked, no label is known. For
+    /// a function that is not listed, every parameter but `target`, the function argument,
+    /// decides them.
+    fn undecided(
+        name: &str,
+        target: usize,
+        params: &[super::env::ParamDef<'_>],
+        waits: impl Fn(usize) -> bool,
+    ) -> bool {
+        let named = |param: &str| {
+            params
+                .iter()
+                .position(|p| p.name == param)
+                .is_some_and(&waits)
+        };
+        match Self::of(name) {
+            Some(Self::First | Self::Accepted) => waits(0),
+            Some(Self::Key) => waits(0) || named("key"),
+            Some(Self::Shapes(names)) => names.iter().any(|name| named(name)),
+            None => (0..params.len()).any(|index| index != target && waits(index)),
+        }
+    }
+
+    /// Whether the standard function `name` may stop by the result of its function argument, as
+    /// `first_where` does: also when it is not listed, since nothing says that it does not.
+    fn by_result(name: &str) -> bool {
+        Self::of(name).is_none_or(|decides| decides == Self::Accepted)
+    }
+}
+
+/// What raises the program counter of the function argument of the standard function `name`,
+/// from the arguments `checked`, among them each one that decides it ([`Decides::undecided`]):
+/// the one place that says so, for the checks of the argument's effects and for the `quiet`
+/// mark of the call. `target` is the function argument, when the call's other ones do not
+/// matter. A call without an argument that decides the raise is rejected for it.
+pub(crate) fn standard_raise(
+    name: &str,
+    target: Option<usize>,
+    params: &[super::env::ParamDef<'_>],
+    checked: &[super::call::Checked<'_>],
+) -> OfRaise {
+    let argument = |param: &str| {
+        checked
+            .iter()
+            .find(|(_, _, _, name)| *name == param)
+            .map(|(_, found, _, _)| found.clone())
+    };
+    let first = || params.first().and_then(|first| argument(first.name));
+    let raise = match Decides::of(name) {
+        Some(Decides::First) => first().map(|list| OfRaise::Top(vec![list])),
+        Some(Decides::Accepted) => first().map(OfRaise::Deep),
+        Some(Decides::Key) => first().map(|map| OfRaise::Update(map, argument("key"))),
+        Some(Decides::Shapes(names)) => names
+            .iter()
+            .map(|name| argument(name))
+            .collect::<Option<Vec<Ty>>>()
+            .map(OfRaise::Top),
+        None => {
+            let own = target
+                .and_then(|target| params.get(target))
+                .map(|param| param.name);
+            let others = checked
+                .iter()
+                .filter(|(_, _, _, name)| Some(*name) != own)
+                .map(|(_, found, _, _)| found.clone())
+                .collect();
+            Some(OfRaise::Every(others))
+        }
+    };
+    raise.unwrap_or(OfRaise::Public)
+}
+
+/// A call of a standard function that applies a function argument, kept until the declaration
+/// ends, when the labels that raise that argument's program counter are final
+/// ([`Checker::settle_callbacks`]).
+#[derive(Clone, Debug)]
+pub(crate) struct CallbackCall {
+    span: Span,
+    callee: usize,
+    raise: OfRaise,
+    /// The types of the function arguments.
+    functions: Vec<Ty>,
+    /// Whether the call stops by the function's result, as `first_where` does.
+    by_result: bool,
 }
 
 impl OfRaise {
@@ -432,7 +618,8 @@ impl OfRaise {
         match self {
             Self::Public => false,
             Self::Decided(label) => label.symbols.iter().any(|s| s.starts_with('?')),
-            Self::Top(ty) | Self::Deep(ty) | Self::Update(ty, None) => varies(ty),
+            Self::Top(tys) | Self::Every(tys) => tys.iter().any(varies),
+            Self::Deep(ty) | Self::Update(ty, None) => varies(ty),
             Self::Update(map, Some(key)) => varies(map) || varies(key),
         }
     }
@@ -665,7 +852,7 @@ impl Checker<'_, '_, '_> {
                 self.flow_error(
                     Code::U4002,
                     span,
-                    format!("`{name}` runs effects and failures that this function cannot see, and the callee runs it under a `{raise}` condition, such as the length of a `{raise}` list, which they would reveal"),
+                    format!("`{name}` runs effects and failures that this function cannot see, and the callee runs it under a `{raise}` condition that the call's other arguments decide, which they would reveal"),
                     super::flow::Carrier::Condition,
                     raise,
                     &Label::public(),
@@ -682,11 +869,14 @@ impl Checker<'_, '_, '_> {
 impl<'a> Checker<'_, 'a, '_> {
     /// The argument for parameter `target` of `of`, when an `of` clause names it, with the
     /// label that raises the program counter of a lambda given there (`spec/07 §7` rule 9).
+    /// `waiting` are the arguments of the call that are not in `checked` yet, each with its
+    /// parameter: while one of them decides the label, there is none.
     pub(crate) fn of_slot(
         &self,
         of: &OfCallee,
         target: usize,
         checked: &[super::call::Checked<'a>],
+        waiting: &[(usize, &Arg, Option<usize>)],
         params: &[super::env::ParamDef<'a>],
         call: Span,
     ) -> Option<OfArgument> {
@@ -695,40 +885,78 @@ impl<'a> Checker<'_, 'a, '_> {
         if !uses && !fails {
             return None;
         }
-        // The prelude's functions call their argument once per element of `xs`, and
-        // `first_where` stops at the first accepted one.
-        let list = params
-            .first()
-            .and_then(|first| checked.iter().find(|(_, _, _, name)| *name == first.name))
-            .map(|(_, found, _, _)| found.clone());
-        let key = || {
-            checked
-                .iter()
-                .find(|(_, _, _, name)| *name == "key")
-                .map(|(_, found, _, _)| found.clone())
-        };
-        let (source, by_result) = match (of.prelude.as_deref(), list) {
-            (Some("map" | "filter" | "fold"), Some(list)) => (OfRaise::Top(list), false),
-            (Some("first_where"), Some(list)) => (OfRaise::Deep(list), true),
-            (Some("update"), Some(map)) => (OfRaise::Update(map, key()), false),
-            (None, _) => (
+        let undecided = of.prelude.as_deref().is_some_and(|name| {
+            Decides::undecided(name, target, params, |index| {
+                waiting.iter().any(|(_, _, other)| *other == Some(index))
+            })
+        });
+        let source = || match of.prelude.as_deref() {
+            Some(name) => (
+                standard_raise(name, Some(target), params, checked),
+                Decides::by_result(name),
+            ),
+            // A function of the package decides on its type parameters, whose variables are
+            // resolved again once the declaration ends ([`Checker::settle_raises`]).
+            None => (
                 of.raises
                     .get(&target)
                     .map_or(OfRaise::Public, |raise| OfRaise::Decided(raise.clone())),
                 false,
             ),
-            _ => (OfRaise::Public, false),
         };
-        let raise = self.of_raise(&source);
+        let decided = (!undecided).then(|| {
+            let (source, by_result) = source();
+            OfDecided {
+                raise: self.of_raise(&source),
+                by_result,
+                source,
+            }
+        });
         Some(OfArgument {
+            target,
             uses,
             fails,
             kind: if fails { of.own_fails.clone() } else { None },
-            raise,
-            by_result,
-            source,
             call,
+            decided,
+            complete: waiting.iter().all(|(_, _, other)| other.is_none()),
         })
+    }
+
+    /// Checks each of `pending`, the arguments for `of` parameters that another argument of the
+    /// call at `call` followed, under the label that every argument, now in `checked`, decides.
+    /// The diagnostics are at the argument, as when it is written last. O(p · n) for `p` such
+    /// arguments of `n`.
+    pub(crate) fn settle_pending(
+        &mut self,
+        of: &OfCallee,
+        pending: Vec<OfPending>,
+        checked: &[super::call::Checked<'a>],
+        params: &[super::env::ParamDef<'a>],
+        call: Span,
+    ) {
+        for argument in pending {
+            let Some(slot) = self.of_slot(of, argument.target, checked, &[], params, call) else {
+                continue;
+            };
+            let span = argument.span;
+            let Some(decided) = slot.settled() else {
+                self.report.error(
+                    Code::U8001,
+                    span,
+                    "internal error: every argument of this call is checked, and the label its callee runs this one under is not known",
+                );
+                continue;
+            };
+            self.within(argument.ctx, |checker| match &argument.what {
+                OfGiven::Function(found) => {
+                    checker.function_value_runs(span, found, &slot, &decided);
+                }
+                OfGiven::Param(name, index, ty) => {
+                    checker.of_param_given(name, *index, span, ty, &slot);
+                }
+            });
+        }
     }
 
     /// The label that raises the program counter of an argument for an `of` parameter,
@@ -739,19 +967,20 @@ impl<'a> Checker<'_, 'a, '_> {
             OfRaise::Decided(raise) => self.top_of(&Ty::Bool.with_label(raise)),
             // The prelude's functions call their argument once per element of `xs`, and
             // `first_where` stops at the first accepted one.
-            OfRaise::Top(list) => self.top_of(list),
+            OfRaise::Top(values) => values.iter().fold(Label::public(), |label, value| {
+                label.join(&self.top_of(value))
+            }),
             OfRaise::Deep(list) => self.deep(list),
             // The `update` of a map or a hash map calls `change` once, with the stored value
             // or `initial` depending on whether the map holds the key: under the map's top
             // label, its key position's labels and the key's (ADR 0119 IF7).
             OfRaise::Update(map, key) => {
                 let map = self.labeled(map);
-                let kinds = &self.env.kind_labels;
                 let keys = match map.unlabeled() {
-                    Ty::Map(key, _) => key.every_label(kinds),
+                    Ty::Map(key, _) => self.raise_of_every(key),
                     Ty::Coll(una_core::Coll::HashMap, kv) => kv
                         .first()
-                        .map_or_else(Label::public, |key| key.every_label(kinds)),
+                        .map_or_else(Label::public, |key| self.raise_of_every(key)),
                     _ => Label::public(),
                 };
                 let key = key
@@ -759,7 +988,78 @@ impl<'a> Checker<'_, 'a, '_> {
                     .map_or_else(Label::public, |key| self.deep(key));
                 map.top_label().join(&keys).join(&key)
             }
+            OfRaise::Every(values) => values.iter().fold(Label::public(), |label, value| {
+                label.join(&self.raise_of_every(&self.labeled(value)))
+            }),
         }
+    }
+
+    /// Every label of `ty`, for the raise of an `of` parameter's argument: starred, with the
+    /// plain `ℓ_T` of its own positions beside it, which [`Self::split_decisions`] leaves to
+    /// be checked in this function (U4002) rather than at its callers.
+    fn raise_of_every(&self, ty: &Ty) -> Label {
+        let kinds = &self.env.kind_labels;
+        ty.every_label(kinds).join(&ty.compared_label(kinds))
+    }
+
+    /// Records the call at `span` of `def`, a standard function that applies a function
+    /// argument, with the arguments `checked`: the argument runs under the call's program
+    /// counter joined with what decides its calls and with its own label (`spec/07 §3` rule 4,
+    /// `§7` rule 9), and the call is `quiet` when that is above `public` (`spec/26 §6` rule 4),
+    /// in whatever form the function is given.
+    pub(crate) fn callback_call(
+        &mut self,
+        span: Span,
+        callee: usize,
+        def: &super::env::FnDef<'_>,
+        checked: &[super::call::Checked<'_>],
+    ) {
+        if self.pass != super::authority::Pass::Check
+            || !super::timing::applies_function(self.env, def)
+        {
+            return;
+        }
+        self.callback_calls.push(CallbackCall {
+            span,
+            callee,
+            raise: standard_raise(def.name, None, &def.params, checked),
+            functions: checked
+                .iter()
+                .filter(|(_, _, param, _)| matches!(param.unlabeled(), Ty::Fn(_)))
+                .map(|(_, found, _, _)| found.clone())
+                .collect(),
+            by_result: Decides::by_result(def.name),
+        });
+    }
+
+    /// Marks each [`CallbackCall`] of the declaration whose function argument runs under a label
+    /// above `public`, with the final labels of the declaration's variables. No program is
+    /// known whose labels rise between the call and this point, since this pass starts with
+    /// the solved labels of each `var`; the mark is made here so that it need not rely on that.
+    /// Labels only rise, and a mark refuses nothing, so reading them here is no read of a
+    /// lambda parameter's labels (#3101). O(C × S) for `C` such calls with arguments of size `S`.
+    pub(crate) fn settle_callbacks(&mut self) {
+        let calls = std::mem::take(&mut self.callback_calls);
+        if calls.is_empty() {
+            return;
+        }
+        let saved = self.vars.set_mode(super::unify::ReadMode::Off);
+        for call in calls {
+            let mut raise = self.of_raise(&call.raise);
+            for function in &call.functions {
+                let function = self.labeled(function);
+                raise = raise.join(&function.top_label());
+                if call.by_result
+                    && let Ty::Fn(function) = function.unlabeled()
+                {
+                    raise = raise.join(&function.result.top_label());
+                }
+            }
+            if !raise.is_public() {
+                self.findings.quiet_calls.insert(call.span, call.callee);
+            }
+        }
+        self.vars.set_mode(saved);
     }
 
     /// Records that the argument at `span` for an `of` parameter of the call at `call` ran
@@ -895,7 +1195,7 @@ impl<'a> Checker<'_, 'a, '_> {
                     span,
                     format!("{what} can fail, and its parameter has no `fails of` clause, so the callee cannot pass the failure"),
                 ),
-                (Some(found_kind), true, Some(kind)) if self.resolve(found_kind) != self.resolve(kind) => {
+                (Some(found_kind), true, Some(kind)) if self.resolve_unlabeled(found_kind) != self.resolve_unlabeled(kind) => {
                     let (found_kind, kind) = (self.show(found_kind), self.show(kind));
                     self.report.error(
                         Code::U3009,
@@ -914,59 +1214,74 @@ impl<'a> Checker<'_, 'a, '_> {
         }
     }
 
-    /// A function value given for an `of` parameter at `span`: the callee performs its
-    /// effects and failures, so its `uses` are needed here, under the program counter
-    /// raised by `raise`, and are taken out of the type that flows into the parameter.
-    #[allow(clippy::too_many_arguments)]
+    /// A function value given for the `of` parameter of `slot` at `span`: the callee performs its
+    /// effects and failures, so its `uses` are needed here, under the program counter that the
+    /// call raises ([`Self::function_value_runs`]), and are taken out of the type that flows
+    /// into the parameter.
     pub(crate) fn of_function_value(
         &mut self,
         span: Span,
         found: &Ty,
         named: bool,
-        uses: bool,
-        fails: bool,
-        kind: Option<&Ty>,
-        raise: &Label,
-        by_result: bool,
-        source: &OfRaise,
-        call: Span,
+        slot: &OfArgument,
     ) -> Ty {
         // The labels stay: those of the value's parameter and result types, symbolic ones of
         // type parameters included, flow into the parameter's type as for any argument (#210).
         let (label, Ty::Fn(function)) = self.vars.resolve_labels(found) else {
             return found.clone();
         };
-        // Running a labeled function value is running it under its label (`spec/07 §3` rule 4).
-        let raise = &value_raise(raise, &label);
         let mut function = (*function).clone();
-        let slot = OfArgument {
-            uses,
-            fails,
-            kind: kind.cloned(),
-            raise: raise.clone(),
-            by_result: false,
-            source: OfRaise::Public,
-            call,
-        };
         let value = OfFound {
             effects: !function.uses.is_empty(),
             fails: function.fails.clone(),
         };
         // A named function's `uses` were needed where it is named, which is here.
-        if uses && !named && !function.uses.is_empty() {
+        if slot.uses && !named && !function.uses.is_empty() {
             let level = self.frames.len();
             self.needs_site("this function", &function.uses, span, level);
         }
-        // The callee runs it under the program counter raised by `raise`: its effects and its
-        // failure are checked there, as for a call (`spec/07 §7` rule 9).
-        let effects: &[super::ty::FnUse] = if uses { &function.uses } else { &[] };
-        let fallible = fails && function.fails.is_some();
+        match slot.settled() {
+            Some(decided) => self.function_value_runs(span, found, slot, &decided),
+            None => self.of_pending.push(OfPending {
+                target: slot.target,
+                ctx: self.ctx.clone(),
+                span,
+                what: OfGiven::Function(found.clone()),
+            }),
+        }
+        self.record_of(slot, value, span, "this function");
+        if slot.uses {
+            function.uses = Vec::new();
+        }
+        if slot.fails {
+            function.fails = None;
+        }
+        Ty::Fn(Shared::new(function)).with_label(&label)
+    }
+
+    /// The callee runs the function value `found`, given at `span`, under the program counter
+    /// raised by `slot`: its effects and its failure are checked there, as for a call
+    /// (`spec/07 §7` rule 9).
+    fn function_value_runs(
+        &mut self,
+        span: Span,
+        found: &Ty,
+        slot: &OfArgument,
+        decided: &OfDecided,
+    ) {
+        let (label, Ty::Fn(function)) = self.vars.resolve_labels(found) else {
+            return;
+        };
+        // Running a labeled function value is running it under its label (`spec/07 §3` rule 4).
+        let raise = &value_raise(&decided.raise, &label);
+        let effects: &[super::ty::FnUse] = if slot.uses { &function.uses } else { &[] };
+        let fallible = slot.fails && function.fails.is_some();
         if !effects.is_empty() || fallible {
             self.call_under_pc(span, "this function", effects, fallible, false, raise);
         }
         // As for a lambda: `first_where` stops at the first element the function accepts, so
         // its effects and failures reveal its labeled result (ADR 0067 L4).
-        let result = (by_result && (!function.uses.is_empty() || function.fails.is_some()))
+        let result = (decided.by_result && (!function.uses.is_empty() || function.fails.is_some()))
             .then(|| self.top_of(&function.result).join(&label));
         if let Some(result) = &result {
             self.stops_by_result(span, result, "this function");
@@ -978,21 +1293,58 @@ impl<'a> Checker<'_, 'a, '_> {
             let result = result.map(|label| (function.result.clone(), label));
             self.unsettled_raise(
                 span,
-                call,
-                source,
+                slot.call,
+                &decided.source,
                 OfSite::Function(found.clone()),
                 checked,
                 result,
             );
         }
-        self.record_of(&slot, value, span, "this function");
-        if uses {
-            function.uses = Vec::new();
+    }
+
+    /// The parameter `name` of the function being checked, of type `ty` and named by an `of`
+    /// clause, given at `span` for the `of` parameter of `slot`: the callee runs it there.
+    pub(crate) fn of_param_given(
+        &mut self,
+        name: &str,
+        index: usize,
+        span: Span,
+        ty: &Ty,
+        slot: &OfArgument,
+    ) {
+        // Another argument of the call is still to come, and may decide the label that the
+        // callee runs the parameter under.
+        let Some(decided) = slot.settled() else {
+            self.of_pending.push(OfPending {
+                target: slot.target,
+                ctx: self.ctx.clone(),
+                span,
+                what: OfGiven::Param(name.to_owned(), index, ty.clone()),
+            });
+            return;
+        };
+        let own = self.top_of(ty);
+        let found = self.run_of_param(name, index, span, &decided.raise, &own);
+        if found.effects || found.fails.is_some() {
+            // As for a lambda: `first_where` stops at the first element the parameter accepts,
+            // so its effects and failures reveal its labeled result (ADR 0067 L4). The part
+            // that is a decision on this function's own type parameters is its callers' to
+            // check, as for the raise.
+            if decided.by_result
+                && let (_, Ty::Fn(function)) = self.vars.resolve_labels(ty)
+            {
+                let result = self.top_of(&function.result);
+                let (own_decisions, rest) = self.split_decisions(&result);
+                self.raise_of(index, &own_decisions);
+                self.stops_by_result(span, &rest, &format!("`{name}`"));
+            }
+            // The raise as resolved now; a variable in it may rise later (#2853). The result's
+            // label is declared, so it cannot.
+            let checked = self.top_of(&Ty::Bool.with_label(&decided.raise));
+            let site = OfSite::Param(name.to_owned(), index);
+            self.unsettled_raise(span, slot.call, &decided.source, site, checked, None);
         }
-        if fails {
-            function.fails = None;
-        }
-        Ty::Fn(Shared::new(function)).with_label(&label)
+        self.record_of(slot, found, span, &format!("`{name}`"));
     }
 }
 
@@ -1005,7 +1357,7 @@ impl<'a> Checker<'_, 'a, '_> {
     #[allow(clippy::too_many_arguments)]
     pub(crate) fn inherited_lambda(
         &mut self,
-        argument: OfArgument,
+        (argument, decided): (OfArgument, OfDecided),
         _params: &[una_syntax::ast::LambdaParam],
         body: &Expr,
         span: Span,
@@ -1013,7 +1365,7 @@ impl<'a> Checker<'_, 'a, '_> {
         result: Option<Ty>,
         mark: usize,
     ) -> Ty {
-        let pc_from = if argument.raise.is_public() {
+        let pc_from = if decided.raise.is_public() {
             self.ctx.pc_from
         } else {
             Some(span)
@@ -1021,7 +1373,7 @@ impl<'a> Checker<'_, 'a, '_> {
         let ctx = super::check::Ctx {
             fails: argument.kind.clone(),
             top: true,
-            pc: self.ctx.pc.join(&argument.raise),
+            pc: self.ctx.pc.join(&decided.raise),
             pc_from,
             // No `result`, `it` or `error` in the body, as for any lambda (`spec/02 §8`), and
             // labels checked in a lambda written in a `via` body (D5.2).
@@ -1037,8 +1389,10 @@ impl<'a> Checker<'_, 'a, '_> {
             effects: false,
             fails: None,
         });
-        // A lambda's body runs where it is called: its depth floor is its own (B.3).
-        let depth_floor = self.depth_floor.take();
+        // A lambda's body never runs before the place where it is written, so it starts under
+        // the depth floor there; what its own calls raise ends with it, since the call that runs
+        // it raises that floor after it (ADR 0117 amendment of 2026-12-24).
+        let depth_outside = self.depth_lambda();
         self.depth_lambdas.push(span);
         let body_ty = self.within(ctx, |checker| {
             let found = checker.expr(body, result.as_ref());
@@ -1049,7 +1403,7 @@ impl<'a> Checker<'_, 'a, '_> {
             found
         });
         self.depth_lambdas.pop();
-        self.depth_floor = depth_floor;
+        self.depth_lambda_end(depth_outside);
         let lambda = self.of_lambdas.pop();
         self.inherited -= 1;
         self.lambda_depth -= 1;
@@ -1060,19 +1414,19 @@ impl<'a> Checker<'_, 'a, '_> {
         // effects and failures run under the label of its result too (`spec/07 §7` rule 9,
         // ADR 0067 L4).
         let stops =
-            (argument.by_result && (effects || fails.is_some())).then(|| self.top_of(&body_ty));
+            (decided.by_result && (effects || fails.is_some())).then(|| self.top_of(&body_ty));
         if let Some(label) = &stops {
             self.stops_by_result(span, label, "this lambda");
         }
         // The body was checked under the raise as it was then: a later argument, or the
         // lambda's own result, may raise a variable in it (#2853).
         if effects || fails.is_some() {
-            let checked = self.ctx.pc.join(&argument.raise);
+            let checked = self.ctx.pc.join(&decided.raise);
             let stops = stops.map(|label| (body_ty.clone(), label));
             self.unsettled_raise(
                 span,
                 argument.call,
-                &argument.source,
+                &decided.source,
                 OfSite::Lambda(effects),
                 checked,
                 stops,
@@ -1154,10 +1508,70 @@ mod tests {
         }
     }
 
+    /// The standard functions with a parameter of function type, by a scan of the signatures of
+    /// `src/std`.
+    fn standard_functions_with_a_function_parameter() -> std::collections::BTreeSet<String> {
+        let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src/std");
+        let mut found = std::collections::BTreeSet::new();
+        for entry in std::fs::read_dir(dir).expect("the standard sources") {
+            let path = entry.expect("an entry").path();
+            if path.extension().is_none_or(|e| e != "una") {
+                continue;
+            }
+            let text = std::fs::read_to_string(&path).expect("a source");
+            let code: Vec<&str> = text
+                .lines()
+                .map(|line| line.split("--").next().unwrap_or(""))
+                .collect();
+            for item in code.join("\n").split("\npub ").skip(1) {
+                let word = item.split_whitespace().next().unwrap_or("");
+                if matches!(
+                    word,
+                    "kind" | "capability" | "handler" | "predicate" | "policy"
+                ) {
+                    continue;
+                }
+                let Some((name, rest)) = item.split_once('(') else {
+                    continue;
+                };
+                let mut depth = 1usize;
+                let params: String = rest
+                    .chars()
+                    .take_while(|c| {
+                        match c {
+                            '(' => depth += 1,
+                            ')' => depth -= 1,
+                            _ => {}
+                        }
+                        depth > 0
+                    })
+                    .collect();
+                if params.contains("fn(") {
+                    found.insert(name.split('[').next().unwrap_or("").trim().to_owned());
+                }
+            }
+        }
+        found
+    }
+
+    #[test]
+    fn every_standard_function_argument_has_a_declared_raise() {
+        // A standard function that takes a function value says what decides its calls
+        // (`spec/07 §7` rule 9). An undeclared one is raised by every label of its arguments.
+        let found = standard_functions_with_a_function_parameter();
+        assert!(found.len() >= 17, "{found:?}");
+        let undeclared: Vec<&String> = found.iter().filter(|n| Decides::of(n).is_none()).collect();
+        assert!(undeclared.is_empty(), "{undeclared:?}");
+        assert!(Decides::of("a_function_of_no_module").is_none());
+        let every = standard_raise("a_function_of_no_module", None, &[], &[]);
+        assert!(matches!(every, OfRaise::Every(_)));
+        assert!(Decides::by_result("a_function_of_no_module"));
+    }
+
     #[test]
     fn a_function_value_runs_under_its_own_label() {
-        // #216: no source form reaches `of_function_value` with a labeled function that has
-        // effects (U3006 stops it first), so the join is checked here.
+        // #216: a labeled function value is refused where it is given (U4001); the join is
+        // checked here on its own.
         let secret = at(Level::Secret);
         assert_eq!(value_raise(&Label::public(), &secret), secret);
         assert_eq!(value_raise(&secret, &Label::public()), secret);

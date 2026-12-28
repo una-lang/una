@@ -1,0 +1,10 @@
+-- test: the result of a sum along an axis is checked against the memory budget before it is allocated, so a sum of a tensor with no elements whose result would have 2^64 stops the run with U6003 at the sum. The case that prints before it stops is `tensor_axis_sum_budget_0_6`
+-- spec: spec/29 §17
+-- expect: error U6003 at src/dense.una:9:17
+module dense
+
+pub main() -> Unit
+=
+  const empty = tensor_filled(shape: [0, 4294967296, 4294967296], value: 0.0)
+  const along = empty.sum(axis: 0)
+  unit

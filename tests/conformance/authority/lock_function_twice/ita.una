@@ -1,0 +1,9 @@
+ita case
+  version 0.1.0
+  edition 0.5
+
+contracts
+  m.low
+    @log: Log[write where n > 10]
+  m.low
+    @log: Log[write]

@@ -99,6 +99,34 @@ impl OpenWithin {
 }
 
 impl Checker<'_, '_, '_> {
+    /// The timing label that the probe of pass 2 found for the site at `key`, `public` in the
+    /// first probe, as the code that holds the site reads it ([`Checker::own_timing`]).
+    pub(crate) fn site_timing(&mut self, key: Span) -> Label {
+        let label = self.env.within_timing.get(&key).cloned();
+        label.map_or_else(Label::public, |label| self.own_timing(key, label))
+    }
+
+    /// `label`, which an analysis of the whole package gives to the code at `span`: each of its
+    /// symbolic labels must be of the function that holds the code, or of a handler's own
+    /// carried parameter, since none leaves its function ([`super::timing::Outside`]). Another
+    /// one is U8001, never read as this function's. O(n · P) for `n` symbols and `P` type
+    /// parameters, and most labels have no symbol.
+    pub(crate) fn own_timing(&mut self, span: Span, label: Label) -> Label {
+        let stray = label.symbols.iter().find(|symbol| {
+            let name = symbol.trim_end_matches('*');
+            !symbol.starts_with('?')
+                && !self.type_params.contains(&name)
+                && (self.current.is_some() || self.locals.position(name).is_none())
+        });
+        if let Some(stray) = stray {
+            let message = format!(
+                "internal error: the timing label here has the symbolic label `label({stray})` of another function (`spec/27 §11` rule 4)"
+            );
+            self.report.error(Code::U8001, span, message);
+        }
+        label
+    }
+
     /// Opens `e within d` at `span`: checks `d`, starts the timing label's seed, and raises the
     /// timing floor of `e` by `τ(e)`. `e` is checked between this and [`Self::within_close`].
     pub(crate) fn within_open(&mut self, deadline: &Expr, span: Span) -> OpenWithin {
@@ -106,12 +134,7 @@ impl Checker<'_, '_, '_> {
         // S-39: under a raised program counter, its `timeout` event and those of what it runs
         // are left out of the trace; keyed by the deadline, as elaboration finds it.
         self.quiet_site(deadline.span);
-        let tau = self
-            .env
-            .within_timing
-            .get(&deadline.span)
-            .cloned()
-            .unwrap_or_else(Label::public);
+        let tau = self.site_timing(deadline.span);
         self.timing_start();
         self.timing_source(label, "the deadline".to_owned());
         let floor = match self.ctx.timing.clone() {
@@ -154,12 +177,7 @@ impl Checker<'_, '_, '_> {
         // S-39: under a raised program counter, the `cancelled` events of its branches are left
         // out of the trace.
         self.quiet_site(span);
-        let tau = self
-            .env
-            .within_timing
-            .get(&key)
-            .cloned()
-            .unwrap_or_else(Label::public);
+        let tau = self.site_timing(key);
         self.timing_start();
         let floor = match self.ctx.timing.clone() {
             _ if tau.is_public() => self.ctx.timing.clone(),
@@ -241,7 +259,7 @@ impl Checker<'_, '_, '_> {
     pub(crate) fn within_pass(&mut self, span: Span, inner: Option<&Ty>, open: &OpenWithin) {
         // What the elaboration maps the time-out to: the function's own error kind.
         if let Some(declared) = self.ctx.fails.clone() {
-            let declared = self.resolve(&declared);
+            let declared = self.resolve_unlabeled(&declared);
             self.records.within_passes.insert(open.key, declared);
         }
         if self.in_on_stop && self.authority() {
@@ -264,7 +282,11 @@ impl Checker<'_, '_, '_> {
         if !self.authority() {
             return;
         }
-        let declared = self.ctx.fails.clone().map(|kind| self.resolve(&kind));
+        let declared = self
+            .ctx
+            .fails
+            .clone()
+            .map(|kind| self.resolve_unlabeled(&kind));
         let Some(declared) = declared else {
             self.report.error(
                 Code::U3008,
@@ -296,7 +318,7 @@ impl Checker<'_, '_, '_> {
             return;
         }
         if let Some(inner) = inner {
-            let inner = self.resolve(inner);
+            let inner = self.resolve_unlabeled(inner);
             if inner != declared && !matches!(inner, Ty::Error(_)) {
                 let passed = self.show(&inner);
                 self.report.error(

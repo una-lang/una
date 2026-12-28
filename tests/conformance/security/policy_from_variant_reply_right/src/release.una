@@ -1,0 +1,26 @@
+-- test: a policy whose `from` is a kind with an `Exchange` in the field of one variant is U4005 at `from` (rule 10)
+-- spec: spec/07 §5
+-- expect: error U4005 at src/release.una:11:8
+trusted module release
+
+import std.host (Exchange)
+
+pub kind Slot = Empty | Full(exchange: internal Exchange)
+
+pub policy look
+  from Slot
+  to Int
+  via work
+  purpose "a test"
+  owner privacy
+
+key(n: Int) -> secret Int = n
+
+drop_it(e: Slot) -> Unit = unit
+
+work(e: Slot) -> Int
+=
+  if key(3) > 2
+    tasks
+      start drop_it(e)
+  0

@@ -1461,7 +1461,7 @@ impl Checker<'_, '_, '_> {
                     return Ty::error();
                 }
                 let base = self.element_base(element);
-                let scalar_base = self.resolve(scalar_ty);
+                let scalar_base = self.resolve_unlabeled(scalar_ty);
                 // The scalar's unit multiplies the elements', or divides them (ADR 0120 rule
                 // 64): the magnitudes are one type.
                 let units = base.has_units() || scalar_base.has_units();
@@ -1572,7 +1572,7 @@ impl Checker<'_, '_, '_> {
         if self.element_class(element).is_some() {
             return true;
         }
-        if matches!(self.resolve(element), Ty::Error(_) | Ty::Never) {
+        if matches!(self.resolve_unlabeled(element), Ty::Error(_) | Ty::Never) {
             return false;
         }
         let shown = self.show(element);
@@ -1589,7 +1589,7 @@ impl Checker<'_, '_, '_> {
     /// The element type's base: its variables solved, its labels and refinements dropped. The
     /// result of an operator holds new values, which keep no refinement of the operands.
     fn element_base(&self, element: &Ty) -> Ty {
-        self.resolve(element)
+        self.resolve_unlabeled(element)
     }
 
     /// The label of an element position.
@@ -1619,7 +1619,7 @@ impl Checker<'_, '_, '_> {
         if self.element_class(&element).is_some() {
             return;
         }
-        let resolved = self.resolve(&element);
+        let resolved = self.resolve_unlabeled(&element);
         if matches!(resolved, Ty::Error(_) | Ty::Never | Ty::Var(_)) {
             return;
         }

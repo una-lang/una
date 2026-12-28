@@ -1,0 +1,46 @@
+-- test: a `via` function gives a generic function what a lambda makes of a binding it captures, `secret` data under a type without a label: the generic function counts as given all that the `via` can hold, so the deadline beside its work is refused (twin of via_held_lambda_captured_public; also spec/07 §5 rule 3)
+-- spec: spec/27 §11
+-- expect: error U4001 at src/release.una:18:13
+-- expect: error U4001 at src/release.una:19:3
+trusted module release
+
+import std.time (millisecond)
+
+count(n: Int) -> Int
+=
+  var t = 0
+  for i in 0..<n
+    t = if t > 1000 then 0 else t + 1
+  t
+
+met[T](n: T) -> Bool
+=
+  const r = attempt count(3000) within 15 * millisecond
+  r.is_ok()
+
+matched[T: Eq](x: T, y: T) -> Bool
+=
+  const n = if x == y then count(20000) else count(1)
+  n >= 0
+
+check[T: Eq](x: T, y: T) -> Bool
+=
+  together
+    const a = met(1)
+    const b = matched(x, y: y)
+  a
+
+key() -> secret Int = 40
+
+pub policy verdict
+  from Int
+  to List[Bool]
+  via decide
+  purpose "a test of the timing rules"
+  owner privacy
+
+decide(k: Int) -> List[Bool]
+=
+  const pin = key()
+  const js: List[Int] = [1].map(each: fn(n) -> pin + n)
+  js.map(each: fn(j) -> check(j, y: 1))

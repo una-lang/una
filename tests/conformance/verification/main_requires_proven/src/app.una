@@ -1,0 +1,23 @@
+-- test: a `main` whose `requires` clauses hold by themselves is accepted and runs
+-- spec: spec/04 §2, §8
+-- grant: console
+-- expect: ok
+-- expect: run-output "3"
+module app
+
+const limit: Int = 3
+
+predicate reflect small(n: Int) -> Bool = n < 5
+
+below(n: Int) -> Int
+  requires n < limit + 1
+=
+  n
+
+pub main() -> Unit
+  requires 1 < 2
+  requires limit > 2
+  requires small(limit)
+  uses @console: Console[print]
+=
+  @console.print("{below(limit)}")

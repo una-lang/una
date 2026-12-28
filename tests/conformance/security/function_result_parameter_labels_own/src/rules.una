@@ -1,0 +1,44 @@
+-- test: a returned function that accepts data of a type parameter at its own parameter is given out with the declared parameter: whichever branch is first, its caller gives it no `secret` argument there (spec/07 §7 rule 2)
+-- spec: spec/07 §7
+-- expect: error U4001 at src/rules.una:33:5
+-- expect: error U4001 at src/rules.una:38:5
+module rules
+
+takes[B](b: B) -> fn(B) -> Int = fn(c) -> 3
+
+ignored[T: Ord](x: T, y: T, n: Int) -> fn(Bool) -> Int
+=
+  if n > 0
+    takes(x < y)
+  else
+    takes(true)
+
+giving_first[T: Ord](x: T, y: T, n: Int) -> fn(Bool) -> Int
+=
+  if n > 0
+    takes(x < y)
+  else
+    fn(c) -> if c then 1 else 0
+
+giving_last[T: Ord](x: T, y: T, n: Int) -> fn(Bool) -> Int
+=
+  if n > 0
+    fn(c) -> if c then 1 else 0
+  else
+    takes(x < y)
+
+pub use_first(key: secret Int, low: secret Int) -> Int
+=
+  const f = giving_first(key, y: low, n: 1)
+  f(key < low)
+
+pub use_last(key: secret Int, low: secret Int) -> Int
+=
+  const f = giving_last(key, y: low, n: 1)
+  f(key < low)
+
+pub accepted(key: secret Int, low: secret Int) -> Int
+=
+  const f = ignored(key, y: low, n: 1)
+  const g = giving_first(key, y: low, n: 1)
+  f(true) + g(false)

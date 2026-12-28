@@ -1,0 +1,39 @@
+module srv
+
+import std.host (Exchange, HttpServer, Reply)
+
+--- Answers every request with 200.
+answer(exchange: internal Exchange) -> Unit
+  uses @server: HttpServer[reply]
+=
+  @server.reply(to: exchange.right, reply: Reply(status: 200, headers: [], body: "ok"))
+    if error use unit
+
+--- `first` is bound before the loop, and of all later code only the `on stop` block reads it;
+--- `log` is another binding of the same text, which the body appends to at each request. The
+--- block finds `first` whole at the host stop (`spec/26 §5` rule 4).
+serving(word: Text) -> Unit
+  uses @server: HttpServer[next, reply, close]
+  uses @console: Console[print]
+  diverges
+=
+  const first = "{word}!"
+  var log = first
+  tasks
+    for ever
+      const next = attempt @server.next()
+      when next
+        is Ok(exchange) ->
+          log = "{log}y"
+          start answer(exchange)
+        is Err(failure) -> unit
+    on stop
+      @server.close()
+      @console.print("stopped: {first} {log}")
+
+pub main() -> Unit
+  uses @server: HttpServer[next, reply, close]
+  uses @console: Console[print]
+  diverges
+=
+  serving("abc")

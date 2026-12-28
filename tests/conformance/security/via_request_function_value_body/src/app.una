@@ -1,0 +1,12 @@
+-- test: the same program as `via_request_function_value` with the request in the body of the `via` itself: the label of the requests on a grant with limits counts the code of that body, the function value included, so the request is refused by that rule alone, which stood before the one on requests in a `via`
+-- spec: spec/27 §9
+-- expect: error U4001 at src/release.una:15:25
+module app
+
+import release (shown)
+
+pub both(n: Int) -> Int
+  uses @http: Http[get]
+=
+  const b = shown(n)
+  b

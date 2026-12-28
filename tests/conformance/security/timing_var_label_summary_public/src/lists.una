@@ -1,0 +1,59 @@
+-- test: a `var` that takes the outcome of a `within` from a callee gives a `public` result for `public` arguments, also through two callees and where `uses` is inferred (ADR 0075 rules 2 and 5, spec/07 §7 rule 8) (also spec/27 §5)
+-- spec: spec/07 §7
+-- expect: ok
+module lists
+
+import std.time (millisecond)
+
+capability Seed
+  op get() -> Int
+    accepts public
+
+spin(n: Int) -> Int
+=
+  var acc = 0
+  for i in 0..<n
+    acc = acc + 1
+  acc
+
+work[T: Ord](x: T, y: T) -> Int
+=
+  const spent = if x < y then spin(100000000) else 0
+  1
+
+handled[T: Ord](x: T, y: T) -> Int
+=
+  const r = work(x, y: y) within 300 * millisecond
+    if error use 0
+  r
+
+through[T: Ord](x: T, y: T) -> Int = handled(x, y: y)
+
+gathered[T: Ord](x: T, y: T) -> List[Int]
+=
+  var r = []
+  r = r.append(item: handled(x, y: y))
+  r
+
+passed[T: Ord](x: T, y: T) -> List[Int]
+=
+  var r = []
+  r = r.append(item: through(x, y: y))
+  r
+
+--- Its `uses` is inferred.
+rows(key: Int) -> List[Int]
+=
+  const n = @seed.get()
+  var m = []
+  m = m.append(item: handled(key, y: 5) + n)
+  m
+
+pub first(key: Int) -> List[Int] = gathered(key, y: 5)
+
+pub second(key: Int) -> List[Int] = passed(key, y: 5)
+
+pub third(key: Int) -> List[Int]
+  uses @seed: Seed[get]
+=
+  rows(key)

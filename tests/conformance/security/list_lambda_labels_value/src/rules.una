@@ -1,0 +1,26 @@
+-- test: in a list literal of a generic function, a lambda that gives one of its arguments back, a named function that does, and a lambda whose result no argument decides, alone, in a branch or in a kind, are accepted for `secret` arguments too (spec/07 §7 rules 2 and 8)
+-- spec: spec/07 §7
+-- expect: ok
+module rules
+
+kind Rule[A]
+  holds: fn(A, A) -> Bool
+
+kind Rules[A]
+  checks: List[fn(A, A) -> Bool]
+
+larger[T: Ord](x: T) -> List[fn(T, T) -> T] = [fn(a, b) -> if a < b then b else a]
+
+same[T](x: T) -> List[fn(T) -> T] = [fn(n) -> n]
+
+bigger[U: Ord](a: U, b: U) -> U = if a < b then b else a
+
+named[T: Ord](x: T) -> List[fn(T, T) -> T] = [bigger]
+
+steady[T](x: T) -> List[List[fn(T, T) -> Bool]] = [if true then [fn(a, b) -> true] else []]
+
+in_a_kind[T](x: T) -> List[Rule[T]] = [Rule(holds: fn(a, b) -> true)]
+
+listed_in_a_kind[T](x: T) -> List[Rules[T]] = [Rules(checks: [fn(a, b) -> true])]
+
+pub largest(key: secret Int) -> List[secret Int] = larger(key).map(each: fn(f) -> f(key, 0))

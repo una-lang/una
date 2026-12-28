@@ -1,0 +1,6 @@
+ita policy_from_exchange_0_4
+  version 0.1.0
+  edition 0.4
+
+trusted
+  release

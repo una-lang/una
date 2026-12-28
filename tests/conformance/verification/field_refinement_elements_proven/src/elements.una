@@ -1,0 +1,50 @@
+-- test: an element of an array has the refinements of its fields where its index is in range: a path that reads the element knows them, for a record, a field of a record, a sum and an array after a `set`
+-- spec: spec/12 §3
+-- expect: ok
+module elements
+
+kind Never = Int where it > 0 and it < 9
+
+kind Rec
+  n: Never
+
+kind Pair
+  rec: Rec
+  k: Int
+
+kind Both = Left(n: Never) | Right(n: Never)
+
+pub element(a: Array[Rec], i: Int) -> Int
+  requires i >= 0
+  ensures result >= 1 and result <= 8
+=
+  if i < a.len
+    const x = a.get(index: i)
+    x.n
+  else
+    1
+
+pub field_of_an_element(a: Array[Pair], i: Int) -> Int
+  requires i >= 0 and i < a.len
+  ensures result >= 1 and result <= 8
+=
+  const x = a.get(index: i)
+  if x.k > 5 then x.rec.n else 9 - x.rec.n
+
+pub element_of_a_sum(a: Array[Both], i: Int) -> Int
+  requires i >= 0 and i < a.len
+  ensures result >= 1 and result <= 8
+=
+  const x = a.get(index: i)
+  when x
+    is Left(n) -> n
+    is Right(n) -> 9 - n
+
+pub changed(a: Array[Rec], r: Rec, i: Int) -> Int
+  requires i >= 0 and i < a.len
+  ensures result >= 1 and result <= 8
+=
+  var b = a
+  edit b.set(index: i, item: r)
+  const x = b.get(index: i)
+  x.n

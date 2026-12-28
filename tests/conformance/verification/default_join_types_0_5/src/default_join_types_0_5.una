@@ -1,0 +1,276 @@
+-- test: a `use` default that is itself a join flows into the given type branch by branch, whatever the type of the call's value, tighter than the given one or the same: with an `edit` argument as without, a wrong branch is refuted and the correct twin is accepted (ADR 0103, amendment of 2026-12-20, item 1)
+-- spec: spec/12 §3
+-- expect: error U5001 at src/default_join_types_0_5.una:138:35
+-- expect: error U5001 at src/default_join_types_0_5.una:145:35
+-- expect: error U5001 at src/default_join_types_0_5.una:164:35
+-- expect: error U5001 at src/default_join_types_0_5.una:171:35
+-- expect: error U5001 at src/default_join_types_0_5.una:189:29
+-- expect: error U5001 at src/default_join_types_0_5.una:196:29
+-- expect: error U5001 at src/default_join_types_0_5.una:215:29
+-- expect: error U5001 at src/default_join_types_0_5.una:222:29
+-- expect: error U5001 at src/default_join_types_0_5.una:241:29
+-- expect: error U5001 at src/default_join_types_0_5.una:248:29
+-- expect: error U5001 at src/default_join_types_0_5.una:267:29
+-- expect: error U5001 at src/default_join_types_0_5.una:274:29
+module default_join_types_0_5
+
+pub kind Pos = Int where it > 0
+
+pub kind Big = Int where it > 10
+
+pub kind Boom = | Bang
+
+list_pos_plain(c: Bool, v: List[Pos]) -> List[Pos]
+  fails Boom
+=
+  if c then v else fail Bang
+
+list_pos_edit(edit n: Int, c: Bool, v: List[Pos]) -> List[Pos]
+  fails Boom
+=
+  n = 1
+  if c then v else fail Bang
+
+list_big_plain(c: Bool, v: List[Big]) -> List[Big]
+  fails Boom
+=
+  if c then v else fail Bang
+
+list_big_edit(edit n: Int, c: Bool, v: List[Big]) -> List[Big]
+  fails Boom
+=
+  n = 1
+  if c then v else fail Bang
+
+list_int_plain(c: Bool, v: List[Int]) -> List[Int]
+  fails Boom
+=
+  if c then v else fail Bang
+
+list_int_edit(edit n: Int, c: Bool, v: List[Int]) -> List[Int]
+  fails Boom
+=
+  n = 1
+  if c then v else fail Bang
+
+result_pos_plain(c: Bool, v: fn(Int) -> Pos) -> fn(Int) -> Pos
+  fails Boom
+=
+  if c then v else fail Bang
+
+result_pos_edit(edit n: Int, c: Bool, v: fn(Int) -> Pos) -> fn(Int) -> Pos
+  fails Boom
+=
+  n = 1
+  if c then v else fail Bang
+
+result_big_plain(c: Bool, v: fn(Int) -> Big) -> fn(Int) -> Big
+  fails Boom
+=
+  if c then v else fail Bang
+
+result_big_edit(edit n: Int, c: Bool, v: fn(Int) -> Big) -> fn(Int) -> Big
+  fails Boom
+=
+  n = 1
+  if c then v else fail Bang
+
+result_int_plain(c: Bool, v: fn(Int) -> Int) -> fn(Int) -> Int
+  fails Boom
+=
+  if c then v else fail Bang
+
+result_int_edit(edit n: Int, c: Bool, v: fn(Int) -> Int) -> fn(Int) -> Int
+  fails Boom
+=
+  n = 1
+  if c then v else fail Bang
+
+param_pos_plain(c: Bool, v: fn(Pos) -> Int) -> fn(Pos) -> Int
+  fails Boom
+=
+  if c then v else fail Bang
+
+param_pos_edit(edit n: Int, c: Bool, v: fn(Pos) -> Int) -> fn(Pos) -> Int
+  fails Boom
+=
+  n = 1
+  if c then v else fail Bang
+
+param_big_plain(c: Bool, v: fn(Big) -> Int) -> fn(Big) -> Int
+  fails Boom
+=
+  if c then v else fail Bang
+
+param_big_edit(edit n: Int, c: Bool, v: fn(Big) -> Int) -> fn(Big) -> Int
+  fails Boom
+=
+  n = 1
+  if c then v else fail Bang
+
+param_int_plain(c: Bool, v: fn(Int) -> Int) -> fn(Int) -> Int
+  fails Boom
+=
+  if c then v else fail Bang
+
+param_int_edit(edit n: Int, c: Bool, v: fn(Int) -> Int) -> fn(Int) -> Int
+  fails Boom
+=
+  n = 1
+  if c then v else fail Bang
+
+pub list_pos_plain_ok(c: Bool, v: List[Pos], x: List[Big], y: List[Pos]) -> Int
+=
+  const r: List[Pos] = list_pos_plain(c, v)
+    if error use if c then x else y
+  0
+
+pub list_pos_edit_ok(c: Bool, v: List[Pos], x: List[Big], y: List[Pos]) -> Int
+=
+  var n = 0
+  const r: List[Pos] = list_pos_edit(edit n, c, v)
+    if error use if c then x else y
+  0
+
+pub list_pos_plain_bad(c: Bool, v: List[Pos], x: List[Big], y: List[Int]) -> Int
+=
+  const r: List[Pos] = list_pos_plain(c, v)
+    if error use if c then x else y
+  0
+
+pub list_pos_edit_bad(c: Bool, v: List[Pos], x: List[Big], y: List[Int]) -> Int
+=
+  var n = 0
+  const r: List[Pos] = list_pos_edit(edit n, c, v)
+    if error use if c then x else y
+  0
+
+pub list_big_plain_ok(c: Bool, v: List[Big], x: List[Big], y: List[Pos]) -> Int
+=
+  const r: List[Pos] = list_big_plain(c, v)
+    if error use if c then x else y
+  0
+
+pub list_big_edit_ok(c: Bool, v: List[Big], x: List[Big], y: List[Pos]) -> Int
+=
+  var n = 0
+  const r: List[Pos] = list_big_edit(edit n, c, v)
+    if error use if c then x else y
+  0
+
+pub list_big_plain_bad(c: Bool, v: List[Big], x: List[Big], y: List[Int]) -> Int
+=
+  const r: List[Pos] = list_big_plain(c, v)
+    if error use if c then x else y
+  0
+
+pub list_big_edit_bad(c: Bool, v: List[Big], x: List[Big], y: List[Int]) -> Int
+=
+  var n = 0
+  const r: List[Pos] = list_big_edit(edit n, c, v)
+    if error use if c then x else y
+  0
+
+pub result_pos_plain_ok(c: Bool, v: fn(Int) -> Pos, x: fn(Int) -> Big, y: fn(Int) -> Pos) -> Int
+=
+  const r: fn(Int) -> Pos = result_pos_plain(c, v)
+    if error use if c then x else y
+  0
+
+pub result_pos_edit_ok(c: Bool, v: fn(Int) -> Pos, x: fn(Int) -> Big, y: fn(Int) -> Pos) -> Int
+=
+  var n = 0
+  const r: fn(Int) -> Pos = result_pos_edit(edit n, c, v)
+    if error use if c then x else y
+  0
+
+pub result_pos_plain_bad(c: Bool, v: fn(Int) -> Pos, x: fn(Int) -> Big, y: fn(Int) -> Int) -> Int
+=
+  const r: fn(Int) -> Pos = result_pos_plain(c, v)
+    if error use if c then x else y
+  0
+
+pub result_pos_edit_bad(c: Bool, v: fn(Int) -> Pos, x: fn(Int) -> Big, y: fn(Int) -> Int) -> Int
+=
+  var n = 0
+  const r: fn(Int) -> Pos = result_pos_edit(edit n, c, v)
+    if error use if c then x else y
+  0
+
+pub result_big_plain_ok(c: Bool, v: fn(Int) -> Big, x: fn(Int) -> Big, y: fn(Int) -> Pos) -> Int
+=
+  const r: fn(Int) -> Pos = result_big_plain(c, v)
+    if error use if c then x else y
+  0
+
+pub result_big_edit_ok(c: Bool, v: fn(Int) -> Big, x: fn(Int) -> Big, y: fn(Int) -> Pos) -> Int
+=
+  var n = 0
+  const r: fn(Int) -> Pos = result_big_edit(edit n, c, v)
+    if error use if c then x else y
+  0
+
+pub result_big_plain_bad(c: Bool, v: fn(Int) -> Big, x: fn(Int) -> Big, y: fn(Int) -> Int) -> Int
+=
+  const r: fn(Int) -> Pos = result_big_plain(c, v)
+    if error use if c then x else y
+  0
+
+pub result_big_edit_bad(c: Bool, v: fn(Int) -> Big, x: fn(Int) -> Big, y: fn(Int) -> Int) -> Int
+=
+  var n = 0
+  const r: fn(Int) -> Pos = result_big_edit(edit n, c, v)
+    if error use if c then x else y
+  0
+
+pub param_pos_plain_ok(c: Bool, v: fn(Pos) -> Int, x: fn(Int) -> Int, y: fn(Pos) -> Int) -> Int
+=
+  const r: fn(Pos) -> Int = param_pos_plain(c, v)
+    if error use if c then x else y
+  0
+
+pub param_pos_edit_ok(c: Bool, v: fn(Pos) -> Int, x: fn(Int) -> Int, y: fn(Pos) -> Int) -> Int
+=
+  var n = 0
+  const r: fn(Pos) -> Int = param_pos_edit(edit n, c, v)
+    if error use if c then x else y
+  0
+
+pub param_pos_plain_bad(c: Bool, v: fn(Pos) -> Int, x: fn(Int) -> Int, y: fn(Big) -> Int) -> Int
+=
+  const r: fn(Pos) -> Int = param_pos_plain(c, v)
+    if error use if c then x else y
+  0
+
+pub param_pos_edit_bad(c: Bool, v: fn(Pos) -> Int, x: fn(Int) -> Int, y: fn(Big) -> Int) -> Int
+=
+  var n = 0
+  const r: fn(Pos) -> Int = param_pos_edit(edit n, c, v)
+    if error use if c then x else y
+  0
+
+pub param_int_plain_ok(c: Bool, v: fn(Int) -> Int, x: fn(Int) -> Int, y: fn(Pos) -> Int) -> Int
+=
+  const r: fn(Pos) -> Int = param_int_plain(c, v)
+    if error use if c then x else y
+  0
+
+pub param_int_edit_ok(c: Bool, v: fn(Int) -> Int, x: fn(Int) -> Int, y: fn(Pos) -> Int) -> Int
+=
+  var n = 0
+  const r: fn(Pos) -> Int = param_int_edit(edit n, c, v)
+    if error use if c then x else y
+  0
+
+pub param_int_plain_bad(c: Bool, v: fn(Int) -> Int, x: fn(Int) -> Int, y: fn(Big) -> Int) -> Int
+=
+  const r: fn(Pos) -> Int = param_int_plain(c, v)
+    if error use if c then x else y
+  0
+
+pub param_int_edit_bad(c: Bool, v: fn(Int) -> Int, x: fn(Int) -> Int, y: fn(Big) -> Int) -> Int
+=
+  var n = 0
+  const r: fn(Pos) -> Int = param_int_edit(edit n, c, v)
+    if error use if c then x else y
+  0

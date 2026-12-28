@@ -1,0 +1,15 @@
+-- test: the same label under forty kinds that take their argument in a function flows, and so does the same type without one (ADR 0046 rule 1)
+-- spec: spec/07 §2
+-- expect: ok
+module deep
+
+pub kind C[T]
+  run: fn(T) -> Int
+
+pub labeled(c: C[C[C[C[C[C[C[C[C[C[C[C[C[C[C[C[C[C[C[C[C[C[C[C[C[C[C[C[C[C[C[C[C[C[C[C[C[C[C[C[secret Int]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]) -> C[C[C[C[C[C[C[C[C[C[C[C[C[C[C[C[C[C[C[C[C[C[C[C[C[C[C[C[C[C[C[C[C[C[C[C[C[C[C[C[secret Int]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]] = c
+
+pub labeled_through(c: C[fn(C[fn(C[fn(C[fn(C[fn(C[fn(C[fn(C[fn(C[fn(C[fn(C[fn(C[fn(C[fn(C[fn(C[fn(C[fn(C[fn(C[fn(C[fn(C[fn(C[fn(C[fn(C[fn(C[fn(C[fn(C[fn(C[fn(C[fn(C[fn(C[fn(C[fn(C[fn(C[fn(C[fn(C[fn(C[fn(C[fn(C[fn(C[fn(C[fn(secret Int) -> Int]) -> Int]) -> Int]) -> Int]) -> Int]) -> Int]) -> Int]) -> Int]) -> Int]) -> Int]) -> Int]) -> Int]) -> Int]) -> Int]) -> Int]) -> Int]) -> Int]) -> Int]) -> Int]) -> Int]) -> Int]) -> Int]) -> Int]) -> Int]) -> Int]) -> Int]) -> Int]) -> Int]) -> Int]) -> Int]) -> Int]) -> Int]) -> Int]) -> Int]) -> Int]) -> Int]) -> Int]) -> Int]) -> Int]) -> Int]) -> C[fn(C[fn(C[fn(C[fn(C[fn(C[fn(C[fn(C[fn(C[fn(C[fn(C[fn(C[fn(C[fn(C[fn(C[fn(C[fn(C[fn(C[fn(C[fn(C[fn(C[fn(C[fn(C[fn(C[fn(C[fn(C[fn(C[fn(C[fn(C[fn(C[fn(C[fn(C[fn(C[fn(C[fn(C[fn(C[fn(C[fn(C[fn(C[fn(C[fn(secret Int) -> Int]) -> Int]) -> Int]) -> Int]) -> Int]) -> Int]) -> Int]) -> Int]) -> Int]) -> Int]) -> Int]) -> Int]) -> Int]) -> Int]) -> Int]) -> Int]) -> Int]) -> Int]) -> Int]) -> Int]) -> Int]) -> Int]) -> Int]) -> Int]) -> Int]) -> Int]) -> Int]) -> Int]) -> Int]) -> Int]) -> Int]) -> Int]) -> Int]) -> Int]) -> Int]) -> Int]) -> Int]) -> Int]) -> Int]) -> Int] = c
+
+pub plain(c: C[C[C[C[C[C[C[C[C[C[C[C[C[C[C[C[C[C[C[C[C[C[C[C[C[C[C[C[C[C[C[C[C[C[C[C[C[C[C[C[Int]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]) -> C[C[C[C[C[C[C[C[C[C[C[C[C[C[C[C[C[C[C[C[C[C[C[C[C[C[C[C[C[C[C[C[C[C[C[C[C[C[C[C[Int]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]] = c
+
+pub labeled_twice(c: C[C[secret Int]]) -> C[C[secret Int]] = c

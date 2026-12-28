@@ -1,0 +1,23 @@
+-- test: a generic function of a dependency, named as a value with type arguments above `internal`, is U4002 at the name when they decide check points in the code it runs (spec/27 §8 rule 5)
+-- spec: spec/27 §8
+-- expect: error U4002 at src/main.una:15:20
+module main
+
+import fns.fns (mid)
+
+lo() -> secret Int = 5
+
+run_it(f: fn(secret Int, secret Int) -> Int, key: secret Int) -> Int = f(key, lo())
+
+worker(key: secret Int) -> Unit
+  uses @console: Console[print]
+=
+  const r = run_it(mid, key: key)
+  unit
+
+pub main() -> Unit
+  uses @console: Console[print]
+=
+  const key: secret Int = 90
+  tasks
+    start worker(key)

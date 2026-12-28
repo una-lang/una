@@ -1,0 +1,68 @@
+-- test: a type parameter after `fails` is refused where it is written, whatever a use would make of the failure: a refined kind by the result, a binding, an argument, a callback or a value beside it, or another type by `error`
+-- spec: spec/04 §2
+-- expect: error U2002 at src/fails_uses.una:18:33
+-- expect: error U2002 at src/fails_uses.una:23:32
+-- expect: error U2002 at src/fails_uses.una:28:32
+-- expect: error U2002 at src/fails_uses.una:33:33
+module fails_uses
+
+pub kind Bad = Broken | Worse(n: Int)
+
+pub kind Plain = Bad where it is Broken
+
+boom() -> Int
+  fails Bad
+=
+  fail Worse(0)
+
+catch[E](run: fn() -> Int fails E) -> Result[Int, E]
+=
+  const r = attempt run()
+  r
+
+told[E](run: fn() -> Int fails E, tell: fn(Result[Int, E]) -> Int) -> restricted Int
+=
+  const r = attempt run()
+  tell(r)
+
+near[E](run: fn() -> Int fails E, other: E) -> Result[Int, E]
+=
+  const r = attempt run()
+  r
+
+shown[E](run: fn() -> Int fails E, hint: List[E]) -> restricted Int
+=
+  const v = run()
+    if error use number(error)
+  v
+
+number(n: Int) -> Int = n
+
+plain(r: Result[Int, Plain]) -> Int = 1
+
+pub by_result() -> Result[Int, Plain] = catch(boom)
+
+pub by_binding() -> Int
+=
+  const r: Result[Int, Plain] = catch(boom)
+  plain(r)
+
+pub by_argument() -> Int = plain(catch(boom))
+
+pub by_callback() -> restricted Int = told(boom, tell: plain)
+
+pub by_value(p: Plain) -> Result[Int, Plain] = near(boom, other: p)
+
+pub by_open_binding(p: Plain) -> Int
+=
+  const r = near(boom, other: p)
+  plain(r)
+
+pub by_error() -> restricted Int = shown(boom, hint: [1])
+
+catch_bad(run: fn() -> Int fails Bad) -> Result[Int, Bad]
+=
+  const r = attempt run()
+  r
+
+pub named_ok() -> Result[Int, Bad] = catch_bad(boom)

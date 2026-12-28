@@ -68,7 +68,11 @@ pub fn field_reads(expr: &Expr, out: &mut FieldReads) {
 /// Calls `read` with each binder `expr` reads, in it and in the lambdas, predicates and tasks it
 /// makes, and with the position of the field when the read is the record of `a.f` in code that
 /// runs in place: a read inside a lambda, a `checked` predicate or a task ([`captured`]) is whole.
-fn visit(expr: &Expr, read: &mut dyn FnMut(&str, Option<usize>)) {
+///
+/// A block of `n` statements is a chain of `n` expressions, each the last part of the one before
+/// ([`crate::depth`]), so the chain is walked in a loop: the stack grows with the nesting that the
+/// source writes, not with the length of a block.
+pub(crate) fn visit(mut expr: &Expr, read: &mut dyn FnMut(&str, Option<usize>)) {
     let atoms = |list: &[Atom], read: &mut dyn FnMut(&str, Option<usize>)| {
         for atom in list {
             if let Atom::Var(name) = atom {
@@ -76,122 +80,131 @@ fn visit(expr: &Expr, read: &mut dyn FnMut(&str, Option<usize>)) {
             }
         }
     };
-    match expr {
-        Expr::Atom { atom, .. } => atoms(std::slice::from_ref(atom), read),
-        Expr::Let { value, body, .. } => {
-            match value.as_ref() {
-                Bound::Rhs(rhs) => visit_rhs(rhs, read),
-                Bound::Expr(inner) => visit(inner, read),
+    loop {
+        match expr {
+            Expr::Atom { atom, .. } => atoms(std::slice::from_ref(atom), read),
+            Expr::Let { value, body, .. } => {
+                match value.as_ref() {
+                    Bound::Rhs(rhs) => visit_rhs(rhs, read),
+                    Bound::Expr(inner) => visit(inner, read),
+                }
+                expr = body;
+                continue;
             }
-            visit(body, read);
-        }
-        Expr::If {
-            cond,
-            then,
-            otherwise,
-        } => {
-            atoms(std::slice::from_ref(cond), read);
-            visit(then, read);
-            visit(otherwise, read);
-        }
-        Expr::Case {
-            scrutinee,
-            arms,
-            otherwise,
-        } => {
-            atoms(std::slice::from_ref(scrutinee), read);
-            for arm in arms {
-                visit(&arm.body, read);
-            }
-            if let Some(otherwise) = otherwise {
+            Expr::If {
+                cond,
+                then,
+                otherwise,
+            } => {
+                atoms(std::slice::from_ref(cond), read);
+                visit(then, read);
                 visit(otherwise, read);
             }
-        }
-        Expr::Fail { args, .. } => atoms(args, read),
-        Expr::Exit { state, .. } => atoms(state, read),
-        Expr::Handle { body, handler, .. } => {
-            visit(body, read);
-            visit(handler, read);
-        }
-        Expr::Attempt { body, .. } => visit(body, read),
-        Expr::Within { deadline, body, .. } => {
-            atoms(std::slice::from_ref(deadline), read);
-            visit(body, read);
-        }
-        Expr::Tasks { bound, body, .. } => {
-            if let Some((bound, _)) = bound {
-                atoms(std::slice::from_ref(bound), read);
-            }
-            visit(body, read);
-        }
-        // A task captures what it reads, whole (`spec/27 §7`), and `start` walks the captures for
-        // the reply rights it moves (`spec/31 §1` rule 3 item 2): a field read there is a whole
-        // read (#3065).
-        Expr::Start { task, rights, .. } => {
-            for name in rights {
-                read(name, None);
-            }
-            captured(task, read);
-        }
-        Expr::Quiet { body, .. } => visit(body, read),
-        Expr::LetTuple { value, body, .. } => {
-            atoms(std::slice::from_ref(value), read);
-            visit(body, read);
-        }
-        Expr::Loop {
-            source,
-            init,
-            body,
-            on_stop,
-            ..
-        } => {
-            match source.as_ref() {
-                LoopSource::List(list) => atoms(std::slice::from_ref(list), read),
-                LoopSource::Range { low, high, .. } => {
-                    atoms(std::slice::from_ref(low), read);
-                    atoms(std::slice::from_ref(high), read);
+            Expr::Case {
+                scrutinee,
+                arms,
+                otherwise,
+            } => {
+                atoms(std::slice::from_ref(scrutinee), read);
+                for arm in arms {
+                    visit(&arm.body, read);
                 }
-                LoopSource::Until { cond, .. } => visit(cond, read),
-                LoopSource::Ever { within } => {
-                    if let Some((deadline, _)) = within {
-                        atoms(std::slice::from_ref(deadline), read);
-                    }
+                if let Some(otherwise) = otherwise {
+                    visit(otherwise, read);
                 }
             }
-            atoms(init, read);
-            visit(body, read);
-            if let Some(on_stop) = on_stop {
-                visit(&on_stop.body, read);
+            Expr::Fail { args, .. } => atoms(args, read),
+            Expr::Exit { state, .. } => atoms(state, read),
+            Expr::Handle { body, handler, .. } => {
+                visit(body, read);
+                visit(handler, read);
             }
-        }
-        Expr::Together { tasks, .. } | Expr::FirstOf { tasks, .. } => {
-            for task in tasks {
+            Expr::Attempt { body, .. } => visit(body, read),
+            Expr::Within { deadline, body, .. } => {
+                atoms(std::slice::from_ref(deadline), read);
+                visit(body, read);
+            }
+            Expr::Tasks { bound, body, .. } => {
+                if let Some((bound, _)) = bound {
+                    atoms(std::slice::from_ref(bound), read);
+                }
+                visit(body, read);
+            }
+            // A task captures what it reads, whole (`spec/27 §7`), and `start` walks the captures for
+            // the reply rights it moves (`spec/31 §1` rule 3 item 2): a field read there is a whole
+            // read (#3065).
+            Expr::Start { task, rights, .. } => {
+                for name in rights {
+                    read(name, None);
+                }
                 captured(task, read);
             }
-        }
-        Expr::TogetherFor { source, task, .. } => {
-            match source.as_ref() {
-                LoopSource::List(list) => atoms(std::slice::from_ref(list), read),
-                LoopSource::Range { low, high, .. } => {
-                    atoms(std::slice::from_ref(low), read);
-                    atoms(std::slice::from_ref(high), read);
-                }
-                LoopSource::Until { cond, .. } => visit(cond, read),
-                LoopSource::Ever { within } => {
-                    if let Some((deadline, _)) = within {
-                        atoms(std::slice::from_ref(deadline), read);
+            Expr::Quiet { body, .. } => {
+                expr = body;
+                continue;
+            }
+            Expr::LetTuple { value, body, .. } => {
+                atoms(std::slice::from_ref(value), read);
+                expr = body;
+                continue;
+            }
+            Expr::Loop {
+                source,
+                init,
+                body,
+                on_stop,
+                ..
+            } => {
+                match source.as_ref() {
+                    LoopSource::List(list) => atoms(std::slice::from_ref(list), read),
+                    LoopSource::Range { low, high, .. } => {
+                        atoms(std::slice::from_ref(low), read);
+                        atoms(std::slice::from_ref(high), read);
+                    }
+                    LoopSource::Until { cond, .. } => visit(cond, read),
+                    LoopSource::Ever { within } => {
+                        if let Some((deadline, _)) = within {
+                            atoms(std::slice::from_ref(deadline), read);
+                        }
                     }
                 }
+                atoms(init, read);
+                visit(body, read);
+                if let Some(on_stop) = on_stop {
+                    visit(&on_stop.body, read);
+                }
             }
-            captured(task, read);
-        }
-        Expr::With { source, body, .. } => {
-            if let Source::Handler { args, .. } = source {
-                atoms(args, read);
+            Expr::Together { tasks, .. } | Expr::FirstOf { tasks, .. } => {
+                for task in tasks {
+                    captured(task, read);
+                }
             }
-            visit(body, read);
+            Expr::TogetherFor { source, task, .. } => {
+                match source.as_ref() {
+                    LoopSource::List(list) => atoms(std::slice::from_ref(list), read),
+                    LoopSource::Range { low, high, .. } => {
+                        atoms(std::slice::from_ref(low), read);
+                        atoms(std::slice::from_ref(high), read);
+                    }
+                    LoopSource::Until { cond, .. } => visit(cond, read),
+                    LoopSource::Ever { within } => {
+                        if let Some((deadline, _)) = within {
+                            atoms(std::slice::from_ref(deadline), read);
+                        }
+                    }
+                }
+                captured(task, read);
+            }
+            Expr::With { source, body, .. } => {
+                if let Source::Handler { args, .. } = source {
+                    atoms(args, read);
+                }
+                expr = body;
+                continue;
+            }
+            Expr::Unreachable { .. } => {}
         }
-        Expr::Unreachable { .. } => {}
+        return;
     }
 }
 

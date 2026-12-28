@@ -1,0 +1,18 @@
+-- test: the twin of `via_request_constant_count` whose constant is `public`: accepted
+-- spec: spec/27 §9
+-- expect: ok
+module app
+
+import release (shown)
+
+known(n: Int) -> Int
+  uses @http: Http[get]
+=
+  const reply = attempt @http.get("https://api.example.com/known/{n}", headers: [], key_name: None)
+  n
+
+pub both(n: Int) -> Int
+  uses @http: Http[get]
+=
+  const b = shown(n)
+  known(b)

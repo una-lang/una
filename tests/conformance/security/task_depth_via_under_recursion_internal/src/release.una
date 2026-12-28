@@ -1,0 +1,24 @@
+trusted module release
+
+pub policy shown
+  from Int
+  to Int
+  via written
+  purpose "a test"
+  owner tests
+
+three(n: Int) -> Int = n + 1
+
+two(n: Int) -> Int = three(n) + 1
+
+one(n: Int) -> Int = two(n) + 1
+
+written(k: Int) -> Int
+  uses @files: Files[read]
+=
+  const text = @files.read("data.txt")
+    if error use ""
+  if text.len > 5
+    one(k)
+  else
+    0

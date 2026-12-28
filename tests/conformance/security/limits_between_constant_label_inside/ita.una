@@ -1,0 +1,9 @@
+ita limits_between_constant_label_inside
+  version 0.1.0
+  edition 0.5
+
+run
+  entry app
+  grants
+    http "https://api.example.com" get
+      at most 1 per second

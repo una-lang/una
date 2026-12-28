@@ -5,6 +5,7 @@
 use std::collections::BTreeMap;
 
 use una_diag::{Code, ObligationKind};
+use una_project::Edition;
 use una_syntax::Span;
 use una_syntax::ast::{
     AssignStmt, Bind, Block, BlockExpr, Body, CapBindingValue, ElseBranch, EverStmt, Expr,
@@ -79,15 +80,7 @@ impl<'a> Checker<'_, 'a, '_> {
         for (index, stmt) in block.stmts.iter().enumerate() {
             self.ctx.rl = rl;
             let is_last = index == last;
-            // IF3: after a `skip` under a branch, the rest of the body runs under it.
-            if let Some((label, from)) = self
-                .innermost_loop()
-                .and_then(|frame| frame.skipped.clone())
-                && !label.flows_to(&self.ctx.pc)
-            {
-                self.ctx.pc = self.ctx.pc.join(&label);
-                self.ctx.pc_from = from.or(self.ctx.pc_from);
-            }
+            self.after_skip();
             let handled = match stmt {
                 Stmt::Handled(handled) => Some(handled),
                 Stmt::Let(stmt) => match &stmt.value {
@@ -119,28 +112,18 @@ impl<'a> Checker<'_, 'a, '_> {
                     };
                     self.hoist_close(hoist, stmt.span.start, value);
                 }
-                // `place = value`; as a block's last line, the block's value is `unit`
-                // (`spec/17 §1`).
+                // `place = value` (`spec/17 §1`).
                 Stmt::Assign(stmt) => {
                     self.outside_rl(stmt.span, || "an assignment".to_owned());
                     self.assign(stmt);
-                    if is_last && tail {
-                        self.returned_value(stmt.span, &Ty::Unit, expected, role);
-                    }
                 }
                 Stmt::IfThen(stmt) => {
                     self.outside_rl(stmt.span, || "`if` without `else`".to_owned());
                     self.if_then(stmt);
-                    if is_last && tail {
-                        self.returned_value(stmt.span, &Ty::Unit, expected, role);
-                    }
                 }
                 Stmt::For(stmt) => {
                     self.outside_rl(stmt.span, || "`for`".to_owned());
                     self.for_stmt(stmt);
-                    if is_last && tail {
-                        self.returned_value(stmt.span, &Ty::Unit, expected, role);
-                    }
                 }
                 // The last line of a block only when its body holds a statement other than
                 // `let`, which `together` reports (U2024); otherwise the parser does.
@@ -166,28 +149,17 @@ impl<'a> Checker<'_, 'a, '_> {
                     let value = self.block_expr(expr, None, Role::Plain, false);
                     self.discarded(block_expr_span(expr), &value);
                 }
-                // A block that ends in `stop` or `skip` has `unit` as its value (ADR 0116 rule
-                // 5).
                 Stmt::Stop(stmt) => {
                     self.outside_rl(stmt.span, || "`stop`".to_owned());
                     self.stop_stmt(stmt);
-                    if is_last && tail {
-                        self.returned_value(stmt.span, &Ty::Unit, expected, role);
-                    }
                 }
                 Stmt::Until(stmt) => {
                     self.outside_rl(stmt.span, || "`for until`".to_owned());
                     self.until_stmt(stmt);
-                    if is_last && tail {
-                        self.returned_value(stmt.span, &Ty::Unit, expected, role);
-                    }
                 }
                 Stmt::Ever(stmt) => {
                     self.outside_rl(stmt.span, || "`for ever`".to_owned());
                     self.ever_stmt(stmt);
-                    if is_last && tail {
-                        self.returned_value(stmt.span, &Ty::Unit, expected, role);
-                    }
                 }
                 Stmt::OnStop(on_stop) => {
                     self.report.error(
@@ -201,32 +173,58 @@ impl<'a> Checker<'_, 'a, '_> {
                 Stmt::Skip(span) => {
                     self.outside_rl(*span, || "`skip`".to_owned());
                     self.skip_stmt(*span);
-                    if is_last && tail {
-                        self.returned_value(*span, &Ty::Unit, expected, role);
-                    }
                 }
-                // A block that ends in `tasks` or `start` has `unit` as its value (ADR 0117
-                // rule 7).
                 Stmt::Tasks(stmt) => {
                     self.outside_rl(stmt.span, || "`tasks`".to_owned());
                     self.tasks_stmt(stmt);
-                    if is_last && tail {
-                        self.returned_value(stmt.span, &Ty::Unit, expected, role);
-                    }
                 }
                 Stmt::Start(stmt) => {
                     self.outside_rl(stmt.span, || "`start`".to_owned());
                     self.start_stmt(stmt);
-                    if is_last && tail {
-                        self.returned_value(stmt.span, &Ty::Unit, expected, role);
-                    }
                 }
             }
+        }
+        if let Some(span) = block.stmts.last().and_then(unit_statement) {
+            ty = match expected {
+                // A misplaced exit is U2034 alone: its value is taken as the expected one.
+                Some(expected) if self.misplaced_exit(span) => expected.clone(),
+                _ => self.unit_value(span, expected, role, tail),
+            };
         }
         self.ctx.rl = rl;
         self.locals.truncate(mark);
         self.unreachable_after_exit(block);
         ty
+    }
+
+    /// The value of a block that ends in the statement at `span`: `unit`, whatever the statement
+    /// ([`unit_statement`]). It meets the expected type as `unit` written there does (`spec/10
+    /// §8`): U2001 where that is another type, in a return position and in any other. The flow
+    /// of a return ([`Self::returned_value`]) compares labels only.
+    fn unit_value(&mut self, span: Span, expected: Option<&Ty>, role: Role<'_>, tail: bool) -> Ty {
+        let ty = match expected {
+            Some(expected) if !self.unify_at(span, expected, &Ty::Unit, role) => expected.clone(),
+            _ => Ty::Unit,
+        };
+        if tail {
+            self.returned_value(span, &ty, expected, role);
+        }
+        ty
+    }
+
+    /// IF3: after a `skip` under a branch, the rest of the loop's body runs only when the branch
+    /// was not taken, so under its label. Called before each statement, and by a statement that
+    /// acts after a block of its own, which may hold the `skip`: an assignment, whose place takes
+    /// the block's value ([`Self::assign`]). O(1) label joins.
+    fn after_skip(&mut self) {
+        if let Some((label, from)) = self
+            .innermost_loop()
+            .and_then(|frame| frame.skipped.clone())
+            && !label.flows_to(&self.ctx.pc)
+        {
+            self.ctx.pc = self.ctx.pc.join(&label);
+            self.ctx.pc_from = from.or(self.ctx.pc_from);
+        }
     }
 
     /// Whether code here may run forever: in a function that says `diverges`, or in the `do`
@@ -310,6 +308,8 @@ impl<'a> Checker<'_, 'a, '_> {
         let before = self.taken_state();
         let before_len = self.locals.len();
         let mark = self.locals.len();
+        // IF4: the body starts under the program counter here, and so does what follows it.
+        let saved = (self.ctx.pc.clone(), self.ctx.pc_from);
         self.loops.push(LoopFrame {
             pc: self.ctx.pc.clone(),
             depth: (self.task_depth, self.lambda_depth),
@@ -328,12 +328,7 @@ impl<'a> Checker<'_, 'a, '_> {
             self.findings.ever_within = true;
             self.timing_start();
             self.timing_source(label.clone(), "the deadline".to_owned());
-            let tau = self
-                .env
-                .within_timing
-                .get(&within.span)
-                .cloned()
-                .unwrap_or_else(Label::public);
+            let tau = self.site_timing(within.span);
             // The words `for ever within d`, where the diagnostics point to the loop.
             let words = Span::new(stmt.span.file, stmt.span.start, within.span.end);
             let floor = match self.deadline_floor.clone() {
@@ -360,6 +355,9 @@ impl<'a> Checker<'_, 'a, '_> {
         }
         self.in_ever = in_ever;
         let frame = self.loops.pop();
+        // A `skip` ends one iteration, and a `stop` under a raised program counter is U4002, so
+        // neither `on stop` nor the code after the loop depends on what the body raised (IF2, IF3).
+        self.restore_pc(saved);
         self.locals.truncate(mark);
         self.discarded(value_span(&stmt.block), &ty);
         self.loop_ended(&before, before_len, frame);
@@ -394,9 +392,9 @@ impl<'a> Checker<'_, 'a, '_> {
     /// the same way (ADR 0117 rule 5); `what` names the construct.
     pub(crate) fn deadline(&mut self, within: &Expr, what: &str) -> Label {
         let found = self.expr(within, None);
-        // The label first: `resolve` keeps the type, not its labels.
+        // The label first: `resolve_unlabeled` keeps the type, not its labels.
         let label = self.deep(&found);
-        let found = self.resolve(&found);
+        let found = self.resolve_unlabeled(&found);
         if matches!(found.unlabeled(), Ty::Error(_)) {
             return label;
         }
@@ -438,6 +436,14 @@ impl<'a> Checker<'_, 'a, '_> {
         label
     }
 
+    /// Whether the statement at `span` is a `stop` or a `skip` that [`Self::exit_in_loop`]
+    /// refused (U2034).
+    fn misplaced_exit(&self, span: Span) -> bool {
+        self.misplaced_exits
+            .iter()
+            .any(|exit| exit.start == span.start)
+    }
+
     /// U2040: statements after an unconditional `stop` or `skip` in the same block never run
     /// (ADR 0116, amendment of 2026-10-19). The repair removes them. `stop when c` is
     /// conditional, so the statements after it stay.
@@ -462,11 +468,7 @@ impl<'a> Checker<'_, 'a, '_> {
         };
         let exit_span = stmt_span(exit);
         // A misplaced exit is U2034 alone.
-        if self
-            .misplaced_exits
-            .iter()
-            .any(|span| span.start == exit_span.start)
-        {
+        if self.misplaced_exit(exit_span) {
             return;
         }
         let mut diagnostic = self.report.make(
@@ -524,6 +526,7 @@ impl<'a> Checker<'_, 'a, '_> {
             .as_ref()
             .map(|declared| self.env.top_refined(declared));
         let role = Role::Annotation(name);
+        let before = self.recorded();
         let (ty, value) = match &stmt.value {
             LetValue::Handled(handled) => {
                 let probe = handled.with.is_empty()
@@ -558,6 +561,9 @@ impl<'a> Checker<'_, 'a, '_> {
             self.flow(value, &ty, &declared.base, &format!("`{name}`"));
             self.fn_flow(value, &declared.base, &ty);
             self.annotated(stmt.name.span, declared);
+            if let LetValue::Handled(handled) = &stmt.value {
+                self.built_at(handled, &declared.base, before);
+            }
         }
         // The local keeps the labels its value has now; later unifications do not change them.
         let refined = declared
@@ -572,10 +578,27 @@ impl<'a> Checker<'_, 'a, '_> {
         // ADR 0103 rule 5: it drops every refinement of its initial value, at every position,
         // as it drops the refinement at its top (`spec/17 §2` rule 4).
         let bound = if stmt.editable && !annotated {
-            // Its value flows into the base: no refined position, so no flow at it.
+            // Its value flows into the base, which a refinement at a contravariant or an invariant
+            // position of the value enters too (rule 4).
             self.records.refined_flows.retain(|flow| flow.span != value);
-            self.open_label_positions(bound.without_refinements(), stmt.name.span)
+            let base = bound.without_refinements();
+            let mut values = Vec::new();
+            match &stmt.value {
+                LetValue::Handled(handled) if branches(&handled.expr).is_some() => {
+                    self.branch_values(&handled.expr, &ty, &mut values);
+                }
+                _ => values.push((value, ty.clone())),
+            }
+            for (at, own) in values {
+                self.record_flow(at, &base, &own);
+            }
+            self.open_label_positions(base, stmt.name.span)
         } else {
+            // The value of a call with an `edit` argument enters the binder's type, which has a
+            // position that is not covariant at its base (ADR 0103 rules 4 and 5).
+            if !annotated && self.edit_results.contains_key(&value) {
+                self.record_flow(value, &ty, &ty);
+            }
             bound
         };
         self.typed(stmt.name.span, &bound);
@@ -600,18 +623,14 @@ impl<'a> Checker<'_, 'a, '_> {
             }
             return;
         };
+        let before = self.recorded();
         let (value, span) = match &stmt.value {
             LetValue::Handled(handled) => {
                 let value = self.handled(handled, Some(&place_ty), Role::Plain, false);
                 // ADR 0117 IF2: whether the place changes depends on whether `e` met its
                 // deadline.
                 if let Some(deadline) = &handled.within {
-                    let tau = self
-                        .env
-                        .within_timing
-                        .get(&deadline.span)
-                        .cloned()
-                        .unwrap_or_else(Label::public);
+                    let tau = self.site_timing(deadline.span);
                     self.within_place(&stmt.place, tau, handled.expr.span.to(deadline.span));
                 }
                 (value, handled.expr.span)
@@ -621,7 +640,12 @@ impl<'a> Checker<'_, 'a, '_> {
                 block_expr_span(expr),
             ),
         };
+        // The place changes only when the value's block did not `skip`.
+        self.after_skip();
         self.rebind(&stmt.place, &place_ty, &value, span);
+        if let LetValue::Handled(handled) = &stmt.value {
+            self.built_at(handled, &place_ty, before);
+        }
     }
 
     /// `if` with a block and no `else`: a `Unit` statement run under the condition's label
@@ -832,7 +856,7 @@ impl<'a> Checker<'_, 'a, '_> {
             ..self.ctx.clone()
         };
         let measure = self.within(ctx, |checker| checker.expr(&stmt.measure, None));
-        let measure = self.resolve(&measure);
+        let measure = self.resolve_unlabeled(&measure);
         if !matches!(measure.unlabeled(), Ty::Error(_))
             && !super::fixed::is_integer(measure.magnitude())
         {
@@ -946,7 +970,7 @@ impl<'a> Checker<'_, 'a, '_> {
             self.switch_site(bound.span, &label, || {
                 "how many tasks this `tasks` statement runs at once".to_owned()
             });
-            let found = self.resolve(&found);
+            let found = self.resolve_unlabeled(&found);
             if !matches!(found.unlabeled(), Ty::Error(_)) {
                 if matches!(found.magnitude(), Ty::Int) {
                     self.obligation(ObligationKind::Refinement, bound.span, None);
@@ -964,7 +988,9 @@ impl<'a> Checker<'_, 'a, '_> {
         let construct = self.construct_open(ConstructKind::Tasks, stmt.span);
         self.part_open(construct);
         self.tasks_frames.push((self.task_depth, self.lambda_depth));
+        self.depth_block_open(stmt.block.span);
         let ty = self.block(&stmt.block, None, Role::Plain, false);
+        self.depth_block_close();
         self.tasks_frames.pop();
         self.part_close();
         let seed = self.timing_end();
@@ -1040,6 +1066,9 @@ impl<'a> Checker<'_, 'a, '_> {
         // that task, so the started expression inherits its floor; what the expression raises
         // ends with it, since the code after the `start` runs in the task that started it (B.3).
         let depth_floor = self.depth_floor.clone();
+        // Whether the started task runs to its end depends also on the calls of the statement's
+        // block, which may end the task that waits for it (amendment of 2026-12-24, T).
+        self.depth_start(stmt.span);
         self.task_depth += 1;
         // ADR 0123 IF6: what the started expression captures.
         self.start_capture_open();
@@ -1047,6 +1076,7 @@ impl<'a> Checker<'_, 'a, '_> {
         self.task_depth -= 1;
         let within = stmt.handled.within.as_ref().map(|deadline| deadline.span);
         self.start_capture_close(stmt.keyword, within);
+        self.depth_silent(stmt.span);
         self.depth_floor = depth_floor;
         self.in_start = in_start;
         self.task_word = word;
@@ -1199,7 +1229,7 @@ impl<'a> Checker<'_, 'a, '_> {
             let ty = self.handled(handled, joined.as_ref(), Role::Plain, false);
             // A branch's own names end with it.
             self.locals.truncate(mark);
-            if joined.is_none() && self.resolve(&ty) != Ty::Never {
+            if joined.is_none() && self.resolve_unlabeled(&ty) != Ty::Never {
                 joined = Some(ty.clone());
             }
             types.push((handled.expr.span, ty));
@@ -1214,7 +1244,7 @@ impl<'a> Checker<'_, 'a, '_> {
         self.construct_seed(construct, seed);
         let reached: Vec<(Span, Ty)> = types
             .iter()
-            .filter(|(_, ty)| self.resolve(ty) != Ty::Never)
+            .filter(|(_, ty)| self.resolve_unlabeled(ty) != Ty::Never)
             .cloned()
             .collect();
         let value = match reached.split_first() {
@@ -1251,20 +1281,30 @@ impl<'a> Checker<'_, 'a, '_> {
         if let Some(current) = self.current {
             self.findings.task_functions.insert(current);
         }
-        // S-39: as for `tasks`.
-        self.quiet_site(together.span);
         // ADR 0116 P2: the seed of `κ` covers the list too.
         self.timing_start();
         // B.3: one task per element, one after another: the floor of a call in the block holds
         // from its entry.
         self.depth_loop(together.span);
         let (var_ty, label, from) = self.loop_source(&together.source);
+        // S-39: as for `tasks`, under the label that decides how many tasks there are, which
+        // their bodies run under (`spec/19 §3` rule 1). The source is evaluated before the
+        // statement, outside the mark.
+        self.quiet_site_under(together.span, &label);
         let var_ty = var_ty.with_label(&label);
         self.typed(together.var.span, &var_ty);
-        let element_expected = expected.and_then(|ty| match self.resolve(ty).unlabeled() {
-            Ty::List(element) => Some(element.as_ref().clone()),
-            _ => None,
-        });
+        // As a list literal's items, each task's value takes the element type as a hint.
+        let returned = matches!(role, Role::Return(_) | Role::ReturnedPart);
+        let part = if returned {
+            Role::ReturnedPart
+        } else {
+            Role::Plain
+        };
+        let element_expected =
+            expected.and_then(|ty| match self.returned_hint(ty, returned).unlabeled() {
+                Ty::List(element) => Some(element.as_ref().clone()),
+                _ => None,
+            });
         let saved_pc = self.raise_pc(&label, from);
         let mark = self.locals.len();
         let saved_mark = self.task_mark.replace(mark);
@@ -1277,12 +1317,7 @@ impl<'a> Checker<'_, 'a, '_> {
         let construct = self.construct_open(ConstructKind::TogetherFor, together.span);
         self.part_open(construct);
         self.bind_loop_var(self.name(&together.var), var_ty, "a `together for`");
-        let element = self.block(
-            &together.block,
-            element_expected.as_ref(),
-            Role::Plain,
-            false,
-        );
+        let element = self.block(&together.block, element_expected.as_ref(), part, false);
         self.part_close();
         // ADR 0103, amendment of 2026-12-20 (item 4's note): each task's value flows into the
         // element type of the list, a forecast of tier 1's flow.
@@ -1360,7 +1395,7 @@ impl<'a> Checker<'_, 'a, '_> {
                 let label = labeled.top_label();
                 let element = match labeled.unlabeled() {
                     Ty::List(element) => element.as_ref().clone(),
-                    _ => self.resolve(&element),
+                    _ => self.resolve_unlabeled(&element),
                 };
                 (element, label, list.span)
             }
@@ -1381,7 +1416,7 @@ impl<'a> Checker<'_, 'a, '_> {
                 };
                 let first_ty = self.expr(first, None);
                 // ADR 0104 rule 3: both bounds have one unit, and the loop's value has it.
-                let base = match self.resolve(&first_ty).unlabeled() {
+                let base = match self.resolve_unlabeled(&first_ty).unlabeled() {
                     fixed @ Ty::Fixed(_) => fixed.clone(),
                     // Only an integer magnitude ranges (ADR 0114 rule 12.1).
                     measured @ Ty::Measured(_, magnitude)
@@ -1624,8 +1659,20 @@ impl<'a> Checker<'_, 'a, '_> {
         }
         let mut before_clause = end;
         let mut current = ty;
-        for handling in &handled.handlings {
+        // The types of the call's value, and of the values of the defaults that join it.
+        let mut own = current.clone();
+        let mut defaults: Vec<(Span, Ty)> = Vec::new();
+        for (index, handling) in handled.handlings.iter().enumerate() {
             let mark = self.report.diagnostics.len();
+            // The statement's expected type is a default's own unless a later `if none` unwraps
+            // the option that the default is.
+            let unwrapped = handled.handlings.iter().skip(index + 1).any(|later| {
+                matches!(
+                    later.kind,
+                    HandlingKind::NoneFail(_) | HandlingKind::NoneUse(_)
+                )
+            });
+            let expected_value = expected.filter(|_| !unwrapped);
             match &handling.kind {
                 HandlingKind::ErrorFail(variant) => {
                     self.impure(handling.span, || "`if error fail`".to_owned());
@@ -1662,7 +1709,7 @@ impl<'a> Checker<'_, 'a, '_> {
                     let used = self.within(ctx, |checker| {
                         {
                             // The default's flow is the binder's (ADR 0103).
-                            checker.flow_hints.insert(value.span);
+                            checker.default_hints(value);
                             checker.expr_as(value, Some(&expected), Role::Plain)
                         }
                     });
@@ -1672,6 +1719,10 @@ impl<'a> Checker<'_, 'a, '_> {
                     }
                     let before = current;
                     current = self.vars.join(&before, &used);
+                    self.default_values(value, &used, &mut defaults);
+                    self.records.defaults.insert(value.span, current.clone());
+                    self.given_default(value.span, expected_value);
+                    self.joined_default(&current, handled, value, &used, expected_value);
                     self.join_flows(
                         &current,
                         vec![(handled.expr.span, before), (value.span, used)],
@@ -1693,19 +1744,28 @@ impl<'a> Checker<'_, 'a, '_> {
                         .unwrap_option(&current, handled.expr.span)
                         .with_label(&option);
                     self.raise(variant);
+                    own = current.clone();
+                    defaults.clear();
                 }
                 HandlingKind::NoneUse(value) => {
                     let option = self.top_of(&current);
                     current = self.unwrap_option(&current, handled.expr.span);
+                    own = current.clone();
+                    defaults.clear();
                     let expected = current.clone();
                     let saved = self.raise_pc(&option, handled.expr.span);
                     // The default's flow is the binder's (ADR 0103).
-                    self.flow_hints.insert(value.span);
+                    self.default_hints(value);
                     let conditional = self.enter_conditional(super::check::Conditional::NoneClause);
                     let used = self.expr_as(value, Some(&expected), Role::Plain);
                     self.conditional = conditional;
                     self.restore_pc(saved);
                     let joined = self.vars.join(&current, &used);
+                    self.default_values(value, &used, &mut defaults);
+                    self.default_enters_call(handled, &current, &defaults);
+                    self.records.defaults.insert(value.span, joined.clone());
+                    self.given_default(value.span, expected_value);
+                    self.joined_default(&joined, handled, value, &used, expected_value);
                     self.join_flows(
                         &joined,
                         vec![(handled.expr.span, current), (value.span, used)],
@@ -1746,6 +1806,12 @@ impl<'a> Checker<'_, 'a, '_> {
         }
         if framed {
             self.frames.pop();
+        }
+        if let Some(expected) = expected
+            && !defaults.is_empty()
+            && self.is_given(expected)
+        {
+            self.default_flows(handled.expr.span, expected, &own, defaults);
         }
         if unwraps && let Some(expected) = expected {
             self.unify_at(handled.expr.span, expected, &current, role);
@@ -1828,6 +1894,245 @@ impl<'a> Checker<'_, 'a, '_> {
         self.call_fails.get(&inner.span).cloned()
     }
 
+    /// Leaves the flows of the values of the `use` default `expr` to [`Self::default_flows`].
+    fn default_hints(&mut self, expr: &Expr) {
+        self.flow_hints.insert(expr.span);
+        if let Some((then, otherwise)) = branches(expr) {
+            self.default_hints(then);
+            self.default_hints(otherwise);
+        }
+    }
+
+    /// Adds to `found` the values of the `use` default `expr`, of type `ty`: its own, or those
+    /// of its branches when it is itself a join (ADR 0103, amendment of 2026-12-20, item 1).
+    fn default_values(&mut self, expr: &Expr, ty: &Ty, found: &mut Vec<(Span, Ty)>) {
+        self.records.default_types.insert(expr.span, ty.clone());
+        let Some((then, otherwise)) = branches(expr) else {
+            found.push((expr.span, ty.clone()));
+            return;
+        };
+        for branch in [then, otherwise] {
+            let own = self.records.types.get(&branch.span).unwrap_or(ty).clone();
+            self.default_values(branch, &own, found);
+        }
+    }
+
+    /// Records the pending flows into `expected` of the call at `span`, whose value has the type
+    /// `own`, and of the values of its `use` defaults, each on its own (ADR 0103, amendment of
+    /// 2026-12-20, item 1), in place of the flow of the join of them all.
+    fn default_flows(&mut self, span: Span, expected: &Ty, own: &Ty, defaults: Vec<(Span, Ty)>) {
+        self.record_flow(span, expected, own);
+        for (at, ty) in defaults {
+            self.record_flow(at, expected, &ty);
+            if self.pass == super::authority::Pass::Check
+                && let Some(flow) = self.records.refined_flows.last_mut()
+                && flow.span == at
+            {
+                flow.statement = Some(span);
+            }
+        }
+        self.flow_hints.insert(span);
+    }
+
+    /// Records, in editions `0.1` and `0.2`, the pending flow of the values `defaults` of an
+    /// `if none use` clause into the type of the call with an `edit` argument that `handled` is,
+    /// at the call: those editions keep that type for the value of the two (ADR 0103 rule 6,
+    /// amendment of 2026-12-08). `own` is the type that the check gave the call's value.
+    fn default_enters_call(&mut self, handled: &Handled, own: &Ty, defaults: &[(Span, Ty)]) {
+        if self.pass != super::authority::Pass::Check
+            || self.edition() >= Edition::V0_3
+            || !super::elab::marked(&handled.expr)
+        {
+            return;
+        }
+        let span = handled.expr.span;
+        let own = self.resolve_unlabeled(self.edit_results.get(&span).unwrap_or(own));
+        let kinds = &self.env.kind_labels;
+        let pending = defaults
+            .iter()
+            .any(|(_, ty)| super::call::refinement_flow(&own, &self.resolve_unlabeled(ty), kinds));
+        if pending {
+            self.obligation(ObligationKind::Refinement, span, None);
+        }
+    }
+
+    /// Adds to `found` the values of `expr`, of type `ty`: its own, or those of its branches
+    /// when it is itself a join.
+    pub(crate) fn branch_values(&self, expr: &Expr, ty: &Ty, found: &mut Vec<(Span, Ty)>) {
+        let Some((then, otherwise)) = branches(expr) else {
+            // A list literal is built at the type of the join: its items enter that type.
+            if !matches!(unparenthesized(expr).kind, ExprKind::List(_))
+                && self.resolve_unlabeled(ty) != Ty::Never
+            {
+                found.push((expr.span, ty.clone()));
+            }
+            return;
+        };
+        for branch in [then, otherwise] {
+            let own = self.records.types.get(&branch.span).unwrap_or(ty).clone();
+            self.branch_values(branch, &own, found);
+        }
+    }
+
+    /// Records the pending flows of `values` into `joined`, the type of a join that nothing
+    /// else gives one. The join keeps what all of them have, except at an invariant parameter
+    /// of a kind, where it has the first one's argument (ADR 0046 rule 3): there each of them
+    /// enters it (ADR 0103 rule 4). A join of a type without such a parameter has no flow. The
+    /// function types of each value flow at `statement`, or at the value itself without one,
+    /// and the refinements at the top are the binder's.
+    pub(crate) fn join_values(
+        &mut self,
+        joined: &Ty,
+        values: Vec<(Span, Ty)>,
+        statement: Option<Span>,
+    ) {
+        if self.pass != super::authority::Pass::Check
+            || self.edition() < Edition::V0_3
+            || !self.holds_invariant(&self.resolve_unlabeled(joined))
+        {
+            return;
+        }
+        for (at, ty) in values {
+            self.record_flow(at, joined, &ty);
+            if let Some(flow) = self.records.refined_flows.last_mut() {
+                flow.statement = Some(statement.unwrap_or(at));
+            }
+        }
+    }
+
+    /// Whether `ty` holds a kind with an invariant parameter (ADR 0046), outside the function
+    /// types, whose refinements a join joins or meets. Linear in the size of the type.
+    fn holds_invariant(&self, ty: &Ty) -> bool {
+        match ty.unlabeled() {
+            Ty::Kind(kind, args) => args.iter().enumerate().any(|(index, arg)| {
+                self.env.kind_labels.is_invariant(*kind, index) || self.holds_invariant(arg)
+            }),
+            Ty::Coll(_, args) => args.iter().any(|arg| self.holds_invariant(arg)),
+            Ty::List(element) | Ty::Dense(_, element) => self.holds_invariant(element),
+            Ty::Map(key, value) => self.holds_invariant(key) || self.holds_invariant(value),
+            _ => false,
+        }
+    }
+
+    /// Records what the `use` default `value` of `handled`, of type `used`, owes `joined`, the
+    /// join of it and the call's value, when no type is `given` to the statement. The default
+    /// of a call with an `edit` argument is one value, of the type of its own join; without
+    /// one, each of its branches enters `joined`.
+    fn joined_default(
+        &mut self,
+        joined: &Ty,
+        handled: &Handled,
+        value: &Expr,
+        used: &Ty,
+        given: Option<&Ty>,
+    ) {
+        if given.is_some_and(|given| self.is_given(given)) {
+            return;
+        }
+        let mut values = Vec::new();
+        self.branch_values(value, used, &mut values);
+        if super::elab::marked(&handled.expr) {
+            if branches(value).is_some() {
+                self.join_values(used, values, None);
+                values = vec![(value.span, used.clone())];
+            }
+            self.join_values(joined, values, None);
+        } else {
+            self.join_values(joined, values, Some(handled.expr.span));
+        }
+    }
+
+    /// The flows of `handled`, when it is a constructor alone, as the value of a binder or a
+    /// place of the type `place`. That type fixes the type arguments, refinements included
+    /// (ADR 0103 rule 5), at an invariant parameter of the kind too, which the check of the
+    /// constructor leaves at its base. So each argument enters its field at the arguments of
+    /// `place`, and the value itself, built at `place`, enters nothing. `before` is how many
+    /// flows and obligations were recorded before it: only its own are read, in time linear
+    /// in them for each argument.
+    fn built_at(&mut self, handled: &Handled, place: &Ty, before: (usize, usize)) {
+        if self.pass != super::authority::Pass::Check
+            || self.edition() < Edition::V0_3
+            || !handled.with.is_empty()
+            || handled.within.is_some()
+            || !handled.handlings.is_empty()
+        {
+            return;
+        }
+        let value = unparenthesized(&handled.expr);
+        let ExprKind::Call { args, .. } = &value.kind else {
+            return;
+        };
+        let Some(&Res::Ctor { kind, variant }) = self.records.res.get(&value.span) else {
+            return;
+        };
+        let place = self.resolve_unlabeled(place);
+        // The refinements at the top of `place` are obligations of the value itself.
+        if place.refinements().is_some_and(|own| !own.is_empty()) {
+            return;
+        }
+        let targs = match place.unlabeled() {
+            Ty::Kind(id, targs) if *id == kind => targs.to_vec(),
+            _ => return,
+        };
+        let kinds = self.env.kind_labels.clone();
+        if !(0..targs.len()).any(|index| kinds.is_invariant(kind, index)) {
+            return;
+        }
+        let Some(def) = self.env.kinds.get(kind) else {
+            return;
+        };
+        let fields = match variant {
+            Some(index) => def
+                .variants
+                .get(index)
+                .map(|variant| variant.fields.clone()),
+            None => def.record.clone(),
+        };
+        let (Some(fields), Some(order)) = (fields, self.records.args.get(&value.span).cloned())
+        else {
+            return;
+        };
+        let flows = &mut self.records.refined_flows;
+        let own = flows.split_off(before.0.min(flows.len()));
+        flows.extend(
+            own.into_iter()
+                .filter(|flow| flow.span != handled.expr.span && flow.span != value.span),
+        );
+        for (arg, target) in args.iter().zip(order) {
+            let Some(field) = target.and_then(|target| fields.get(target)) else {
+                continue;
+            };
+            // A lambda's flow and those of a list literal's items have its span, and they
+            // enter another type than the field's.
+            if matches!(
+                unparenthesized(&arg.value).kind,
+                ExprKind::Lambda { .. } | ExprKind::List(_)
+            ) {
+                continue;
+            }
+            let span = arg.value.span;
+            let into = field.ty.base.substitute(&targs);
+            let mut entered = false;
+            for flow in self.records.refined_flows.iter_mut().skip(before.0) {
+                if flow.span == span {
+                    flow.target = into.clone();
+                    entered = true;
+                }
+            }
+            if field.ty.is_refined() || !entered {
+                continue;
+            }
+            // What the check of the constructor recorded compares the argument with the field at
+            // its base. The flow above is decided over Core IR, by the rule tier 1 uses.
+            let sites = &mut self.findings.obligations;
+            let own = sites.split_off(before.1.min(sites.len()));
+            sites.extend(
+                own.into_iter()
+                    .filter(|(what, at, _)| *what != ObligationKind::Refinement || *at != span),
+            );
+        }
+    }
+
     /// `if none`: the value is an `Option[T]`, and the result a `T` (`spec/06 §3`).
     fn unwrap_option(&mut self, ty: &Ty, span: Span) -> Ty {
         let Some(option) = self.env.prelude_kind("Option") else {
@@ -1835,7 +2140,20 @@ impl<'a> Checker<'_, 'a, '_> {
         };
         let labeled = self.labeled(ty);
         match labeled.unlabeled().clone() {
-            Ty::Kind(id, args) if id == option => args.first().cloned().unwrap_or(Ty::error()),
+            Ty::Kind(id, args) if id == option => {
+                // The value of a call with an `edit` argument is unwrapped with it.
+                let own = self
+                    .edit_results
+                    .get(&span)
+                    .map(|own| own.unlabeled().clone());
+                if let Some(Ty::Kind(own, inner)) = own
+                    && own == option
+                    && let Some(inner) = inner.first()
+                {
+                    self.edit_results.insert(span, inner.clone());
+                }
+                args.first().cloned().unwrap_or(Ty::error())
+            }
             Ty::Error(_) | Ty::Never => Ty::error(),
             Ty::Var(_) => {
                 let origin = Origin::Instance {
@@ -1896,7 +2214,7 @@ impl<'a> Checker<'_, 'a, '_> {
         let then_ty = self.block(&block.then_block, joined.as_ref(), role, tail);
         let mut merged = self.taken_state();
         self.restore_taken(&before);
-        if joined.is_none() && self.resolve(&then_ty) != Ty::Never {
+        if joined.is_none() && self.resolve_unlabeled(&then_ty) != Ty::Never {
             joined = Some(then_ty.clone());
         }
         let else_ty = match block.otherwise.as_ref() {
@@ -1908,8 +2226,8 @@ impl<'a> Checker<'_, 'a, '_> {
         self.restore_pc(saved);
         // The value joins both branches, raised by the condition (T-If).
         let value = match (
-            self.resolve(&then_ty) == Ty::Never,
-            self.resolve(&else_ty) == Ty::Never,
+            self.resolve_unlabeled(&then_ty) == Ty::Never,
+            self.resolve_unlabeled(&else_ty) == Ty::Never,
         ) {
             (false, false) => {
                 let value = self.vars.join(&then_ty, &else_ty);
@@ -1935,7 +2253,7 @@ impl<'a> Checker<'_, 'a, '_> {
 
     /// The sum kind of a type, with its arguments.
     fn sum_of(&self, ty: &Ty) -> Option<(KindId, Vec<Ty>)> {
-        match self.resolve(ty) {
+        match self.resolve_unlabeled(ty) {
             Ty::Kind(id, args) if self.env.kinds.get(id).is_some_and(KindDef::is_sum) => {
                 Some((id, args.to_vec()))
             }
@@ -2050,7 +2368,7 @@ impl<'a> Checker<'_, 'a, '_> {
                         self.text(text);
                     }
                     // A literal arm over a fixed-width value takes its type (`spec/18 §2`).
-                    let literal_ty = match (literal, self.resolve(&scrutinee)) {
+                    let literal_ty = match (literal, self.resolve_unlabeled(&scrutinee)) {
                         (Literal::Int(digits), Ty::Fixed(int)) => {
                             self.int_literal_type(false, digits, pattern, Some(&Ty::Fixed(int)))
                         }
@@ -2098,7 +2416,7 @@ impl<'a> Checker<'_, 'a, '_> {
                     if let Some(number) = integer.filter(|_| float_bounds) {
                         super::range::check_bounds(self.report, number, range, "");
                         problem = true;
-                    } else if let Ty::Fixed(int) = self.resolve(&scrutinee) {
+                    } else if let Ty::Fixed(int) = self.resolve_unlabeled(&scrutinee) {
                         // A range arm over a fixed-width value: its bounds take its type
                         // (`spec/18 §2`).
                         self.range_bounds(range, int);
@@ -2159,7 +2477,7 @@ impl<'a> Checker<'_, 'a, '_> {
             };
             let ty = self.body(&arm.body, joined.as_ref(), role, tail);
             self.conditional = conditional;
-            if self.resolve(&ty) != Ty::Never {
+            if self.resolve_unlabeled(&ty) != Ty::Never {
                 if joined.is_none() {
                     joined = Some(ty.clone());
                 }
@@ -2185,7 +2503,27 @@ impl<'a> Checker<'_, 'a, '_> {
                 self.obligation(ObligationKind::Exhaustive, when.keyword, None);
             }
         }
-        value.or(joined).unwrap_or(Ty::Never).with_label(&label)
+        let value = value.or(joined).unwrap_or(Ty::Never);
+        // A scrutinee of a type parameter `T` carries `ℓ_T`, which is enough only on a value of
+        // `T`; any other value is labeled `ℓ*_T` (`spec/07 §7` rule 8). Such a `when` has only
+        // an `else` arm, since no pattern tests a value of `T`, so it decides nothing that the
+        // plain label leaves out. The plain label stays beside the starred one, which it is
+        // below, so the value is no decision that a function value may take
+        // ([`Checker::split_decisions`]): that call is refused in every edition, as before
+        // (ADR 0121 rules 16 and 18). Core IR holds the starred one alone.
+        //
+        // Before edition 0.4 the plain label stays alone on every value, so a stable edition
+        // and 0.3 accept nothing new and refuse nothing more (ADR 0121 rules 16 and 18,
+        // `spec/13 §7`). Core IR has it starred ([`super::elab`]).
+        let in_place = matches!(
+            (self.resolve_unlabeled(&scrutinee), self.resolve_unlabeled(&value)),
+            (Ty::Param(from), Ty::Param(to)) if from == to
+        );
+        if in_place || self.edition() < una_project::Edition::V0_4 {
+            value.with_label(&label)
+        } else {
+            value.with_label(&label.join(&super::ty::starred(&label)))
+        }
     }
 
     /// U2007: a `when` with variant arms and no `else` matches every variant.
@@ -2372,6 +2710,41 @@ fn value_span(block: &Block) -> Span {
         Some(Stmt::Handled(handled)) => handled.expr.span,
         Some(Stmt::BlockExpr(expr)) => block_expr_span(expr),
         _ => block.span,
+    }
+}
+
+/// The span of `stmt` when a block that ends in it has `unit` as its value: an assignment
+/// (`spec/17 §1`), an `if` without `else`, a loop, `stop` and `skip` (ADR 0116 rule 5), `tasks`
+/// and `start` (ADR 0117 rule 7). `None` for a statement that gives a value of its own, whose
+/// check compares it, and for one that is refused as a last line.
+fn unit_statement(stmt: &Stmt) -> Option<Span> {
+    match stmt {
+        Stmt::Assign(stmt) => Some(stmt.span),
+        Stmt::IfThen(stmt) => Some(stmt.span),
+        Stmt::For(stmt) => Some(stmt.span),
+        Stmt::Until(stmt) => Some(stmt.span),
+        Stmt::Ever(stmt) => Some(stmt.span),
+        Stmt::Stop(stmt) => Some(stmt.span),
+        Stmt::Skip(span) => Some(*span),
+        Stmt::Tasks(stmt) => Some(stmt.span),
+        Stmt::Start(stmt) => Some(stmt.span),
+        // The parser refuses a `let` there, U2024 a `together` and U2034 an `on stop`.
+        Stmt::Handled(_)
+        | Stmt::BlockExpr(_)
+        | Stmt::Let(_)
+        | Stmt::Together(_)
+        | Stmt::OnStop(_) => None,
+    }
+}
+
+/// The two branches of `expr` when it is an `if ... then ... else`, in parentheses or not.
+fn branches(expr: &Expr) -> Option<(&Expr, &Expr)> {
+    match &expr.kind {
+        ExprKind::Paren(inner) => branches(inner),
+        ExprKind::IfLine {
+            then, otherwise, ..
+        } => Some((then, otherwise)),
+        _ => None,
     }
 }
 

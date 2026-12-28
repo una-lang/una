@@ -1,0 +1,33 @@
+trusted module release
+
+kind Bad = | Gone(code: secret Int)
+
+raw() -> Int
+  fails Bad
+=
+  fail Gone(code: 5)
+
+pub policy shown
+  from Int
+  to Int
+  via written
+  purpose "a test"
+  owner tests
+
+deep(n: Int) -> Int
+=
+  if n <= 0
+    0
+  else
+    1 + deep(n - 1)
+
+written(k: Int) -> Int
+=
+  const r = attempt raw()
+  const a: secret Int = when r
+    is Ok(v) -> 0
+    is Err(e) ->
+      when e
+        is Gone(c) -> c
+  const d = deep(a)
+  0

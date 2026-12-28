@@ -1,0 +1,17 @@
+trusted module release
+
+const limit: secret Int = 5
+
+pub policy shown
+  from Int
+  to Int
+  via written
+  purpose "a test"
+  owner tests
+
+written(k: Int) -> Int
+=
+  var t = 0
+  for i in 0..<limit
+    t = if t > 1000 then 0 else t + 1
+  k mod 2

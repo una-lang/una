@@ -1,0 +1,21 @@
+-- test: a policy whose `from` is a generic kind with a harmless argument is accepted in a package that has reply rights: the argument decides (twin of policy_from_generic_argument_reply_right) (rule 10)
+-- spec: spec/07 §5
+-- expect: ok
+trusted module release
+
+import std.host (Exchange)
+
+pub kind Pair[T]
+  name: Text
+  item: T
+
+pub policy look
+  from Pair[Int]
+  to Int
+  via work
+  purpose "a test"
+  owner privacy
+
+work(p: Pair[Int]) -> Int = p.item
+
+pub size(x: internal Exchange) -> internal Int = x.request.body.len

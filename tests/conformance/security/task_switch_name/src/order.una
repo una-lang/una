@@ -1,0 +1,45 @@
+-- test: a generic function named as a value gets its type arguments at the name, so a loop that they decide, in a function it calls, counts there: with a type argument above `internal` it is U4002 at the name, as it is at a call (spec/27 §8 rule 5); the twin `security/task_switch_name_internal` is accepted
+-- spec: spec/27 §8
+-- expect: error U4002 at src/order.una:30:49
+module order
+
+lo() -> secret Int = 5
+
+spin(n: Int) -> Int
+=
+  var acc = 0
+  for i in 0..<n
+    acc = step(acc)
+  acc
+
+step(i: Int) -> Int = if i > 5 then 0 else i + 1
+
+mid[T: Ord](x: T, lo: T) -> Unit = held(x, lo: lo)
+
+held[T: Ord](x: T, lo: T) -> Unit
+=
+  if x < lo
+    unit
+  else
+    const s = spin(5000)
+    unit
+
+first(key: secret Int) -> Unit
+  uses @console: Console[print]
+=
+  const g: fn(secret Int, secret Int) -> Unit = mid
+  g(key, lo())
+  @console.print("a")
+
+second() -> Unit
+  uses @console: Console[print]
+=
+  @console.print("b")
+
+pub main() -> Unit
+  uses @console: Console[print]
+=
+  const key: secret Int = 90
+  tasks at most 2 at once
+    start first(key)
+    start second()

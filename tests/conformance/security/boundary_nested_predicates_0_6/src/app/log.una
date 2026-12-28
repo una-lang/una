@@ -1,0 +1,4 @@
+module app.log
+
+pub capability Log
+  op write(n: Int) -> Int

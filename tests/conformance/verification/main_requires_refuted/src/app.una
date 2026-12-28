@@ -1,0 +1,32 @@
+-- test: the host's call of `main` proves each of its `requires` clauses, with no hypothesis
+-- spec: spec/04 §2, §8
+-- expect: error U5001 at src/app.una:24:12
+-- expect: error U5001 at src/app.una:25:12
+-- expect: error U5001 at src/app.una:26:12
+-- expect: error U5001 at src/app.una:28:12
+module app
+
+pub kind Small = Int in 0..5
+
+const limit: Int = 3
+
+predicate reflect small(n: Int) -> Bool = n < 5
+
+need(n: Small) -> Int = n
+
+part(n: Int) -> Int
+  requires n != 0
+=
+  10 / n
+
+pub main() -> Unit
+  -- Each of these is refuted: a false one would make every goal of the body hold.
+  requires 1 > 2
+  requires limit > 3
+  requires small(9)
+  requires small(limit)
+  requires not small(limit) or limit == 4
+  uses @console: Console[print]
+=
+  @console.print("{need(900)}")
+  @console.print("{part(0)}")

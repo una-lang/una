@@ -1,0 +1,194 @@
+-- test: an assignment whose value is a block that may `skip` changes its place under the label of the condition of the `skip`, whatever the place, the form of the block, the branch that holds the `skip` and the kind of the loop: a place below that label is refused at the value
+-- spec: spec/26 §3
+-- expect: error U4001 at src/m.una:26:9
+-- expect: error U4001 at src/m.una:38:9
+-- expect: error U4001 at src/m.una:50:11
+-- expect: error U4001 at src/m.una:62:9
+-- expect: error U4001 at src/m.una:74:9
+-- expect: error U4001 at src/m.una:89:9
+-- expect: error U4001 at src/m.una:105:9
+-- expect: error U4001 at src/m.una:122:9
+-- expect: error U4001 at src/m.una:138:9
+-- expect: error U4001 at src/m.una:152:9
+-- expect: error U4001 at src/m.una:164:9
+-- expect: error U4001 at src/m.una:176:9
+-- expect: error U4001 at src/m.una:189:9
+module m
+
+pub kind Rec
+  a: Int
+  b: Int
+
+pub name_if(s: secret Bool, p: Bool) -> Int
+=
+  let edit y = 0
+  for i in 1..1
+    y = if p
+      if s
+        skip
+      5
+    else
+      6
+  y
+
+pub name_when(s: secret Bool, p: Option[Int]) -> Int
+=
+  let edit y = 0
+  for i in 1..1
+    y = when p
+      is Some(value: v) ->
+        if s
+          skip
+        v
+      else -> 6
+  y
+
+pub field(s: secret Bool, p: Bool) -> Int
+=
+  let edit r = Rec(a: 0, b: 0)
+  for i in 1..1
+    r.a = if p
+      if s
+        skip
+      5
+    else
+      6
+  r.a
+
+pub record(s: secret Bool, p: Bool) -> Int
+=
+  let edit r = Rec(a: 0, b: 0)
+  for i in 1..1
+    r = if p
+      if s
+        skip
+      Rec(a: 5, b: 1)
+    else
+      r
+  r.a
+
+pub nested_value(s: secret Bool, p: Bool) -> Int
+=
+  let edit y = 0
+  for i in 1..1
+    y = if p
+      if p
+        if s
+          skip
+        5
+      else
+        7
+    else
+      6
+  y
+
+pub bound_inside(s: secret Bool, p: Bool) -> Int
+=
+  let edit y = 0
+  for i in 1..1
+    y = if p
+      let q = if p
+        if s
+          skip
+        5
+      else
+        7
+      q
+    else
+      6
+  y
+
+pub after_an_inner_loop(s: secret Bool, p: Bool) -> Int
+=
+  let edit y = 0
+  for i in 1..1
+    y = if p
+      for j in 1..2
+        if p
+          skip
+      if s
+        skip
+      5
+    else
+      6
+  y
+
+pub until(s: secret Bool, p: Bool) -> Int
+=
+  let edit y = 0
+  let edit n = 3
+  for until n <= 0 decreases n
+    n = n - 1
+    y = if p
+      if s
+        skip
+      5
+    else
+      6
+  y
+
+pub ever(s: secret Bool, p: Bool) -> Int
+  diverges
+=
+  let edit y = 0
+  let edit n = 0
+  for ever
+    stop when n > 0
+    n = n + 1
+    y = if p
+      if s
+        skip
+      5
+    else
+      6
+  y
+
+pub declared_in_the_body(s: secret Bool, p: Bool) -> Int
+=
+  let edit t = 0
+  for i in 1..1
+    t = t + 1
+    let edit y = 0
+    y = if p
+      if s
+        skip
+      5
+    else
+      6
+  t
+
+pub in_else(s: secret Bool, p: Bool) -> Int
+=
+  let edit y = 0
+  for i in 1..1
+    y = if p
+      6
+    else
+      if s
+        skip
+      5
+  y
+
+pub in_else_if(s: secret Bool, p: Bool, q: Bool) -> Int
+=
+  let edit y = 0
+  for i in 1..1
+    y = if p
+      6
+    else if q
+      if s
+        skip
+      5
+    else
+      7
+  y
+
+pub edited_parameter(s: secret Bool, p: Bool, edit y: Int) -> Unit
+=
+  for i in 1..1
+    y = if p
+      if s
+        skip
+      5
+    else
+      6

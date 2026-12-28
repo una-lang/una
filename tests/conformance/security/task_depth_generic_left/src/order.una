@@ -1,0 +1,27 @@
+-- test: a lambda written in a generic function recurses on data of its type parameter, and another function runs it: there the depth floor is the label that the calls of the package give to the type parameter, here `internal` (ADR 0117 amendment of 2026-12-24, item 2; spec/27 §8 rule 5); the twin `security/task_depth_generic_left_public` is accepted
+-- spec: spec/27 §8
+-- expect: error U4002 at src/order.una:20:3
+module order
+
+below[T: Ord](x: T, low: T, n: Int) -> Unit
+=
+  if n <= 0 or x < low
+    unit
+  else
+    below(x, low: low, n: n - 1)
+
+later[T: Ord](x: T, low: T) -> fn() -> Unit = fn() -> below(x, low: low, n: 20)
+
+work(key: internal Int, low: internal Int) -> Unit
+  uses @console: Console[print]
+=
+  const run = later(key, low: low)
+  run()
+  @console.print("done")
+
+pub main() -> Unit
+  uses @console: Console[print]
+=
+  const key: internal Int = 90
+  tasks
+    start work(key, low: 5)

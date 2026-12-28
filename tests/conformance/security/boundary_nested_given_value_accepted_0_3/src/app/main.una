@@ -1,0 +1,18 @@
+-- test: a function value that a call into a boundary gives to a named function may be used there in another such call, while the project declares a policy (ADR 0093 rules 8 and 14)
+-- spec: spec/07 §6
+-- expect: ok
+module app.main
+
+import vendor.inner (inner_id)
+import vendor.outer (outer_gives)
+
+at_one(g: fn(Int) -> Int) -> Int = inner_id(g(1))
+
+at_two(g: fn(Int) -> Int) -> Int
+=
+  let v = g(2)
+  inner_id(v)
+
+pub given_to_a_named_function(n: Int) -> Int = outer_gives(n, f: at_one)
+
+pub given_to_a_named_function_with_statements(n: Int) -> Int = outer_gives(n, f: at_two)

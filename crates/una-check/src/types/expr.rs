@@ -15,13 +15,65 @@ use una_syntax::ast::{
 use super::authority::{Base, Bound, Frame, Pass};
 use super::check::{Checker, Ctx, Rl, Role, Site};
 use super::closest;
-use super::crossing::{Granting, Node, Owner};
+use super::crossing::{Node, Owner};
 use super::env::{Constraint, Entity, FnKind, KindDef};
 use super::fixed;
+use super::granting::Granting;
 use super::label::Label;
 use super::records::Res;
 use super::ty::{Flagged, FnRefinements, FnTy, FnUse, KindId, Refinement, Shared, Ty};
 use super::unify::Origin;
+
+/// Whether the value of an expression of `kind` is one written in it, so that a lambda or a
+/// parameter in it is what an argument gives: a name, a lambda, and either of them in
+/// parentheses or in a branch of an `if`. Every form is listed: a new one has to be decided.
+fn gives_its_value(kind: &ExprKind) -> bool {
+    match kind {
+        ExprKind::Name(_)
+        | ExprKind::Lambda { .. }
+        | ExprKind::Paren(_)
+        | ExprKind::IfLine { .. } => true,
+        ExprKind::Checked { .. }
+        | ExprKind::Attempt { .. }
+        | ExprKind::Fail(_)
+        | ExprKind::Binary { .. }
+        | ExprKind::Unary { .. }
+        | ExprKind::Is { .. }
+        | ExprKind::In { .. }
+        | ExprKind::Field { .. }
+        | ExprKind::Old(_)
+        | ExprKind::MethodCall { .. }
+        | ExprKind::Call { .. }
+        | ExprKind::UpperName(_)
+        | ExprKind::CapOp { .. }
+        | ExprKind::CapRef(_)
+        | ExprKind::List(_)
+        | ExprKind::Result
+        | ExprKind::It
+        | ExprKind::Error
+        | ExprKind::Literal(_) => false,
+    }
+}
+
+/// Whether an expression of `kind` gives the values written in it, or holds them, so that they
+/// are parts of what it gives: a list literal, a constructor, and either of them in parentheses
+/// or in a branch of an `if`.
+fn holds_values(kind: &ExprKind) -> bool {
+    match kind {
+        ExprKind::Paren(_) | ExprKind::IfLine { .. } | ExprKind::List(_) => true,
+        ExprKind::Call { callee, .. } => matches!(callee.kind, ExprKind::UpperName(_)),
+        _ => false,
+    }
+}
+
+/// The role of a part of a value, which is a `returned` one or not.
+fn returned_part(returned: bool) -> Role<'static> {
+    if returned {
+        Role::ReturnedPart
+    } else {
+        Role::Plain
+    }
+}
 
 impl<'a> Checker<'_, 'a, '_> {
     /// Checks `expr` against `expected` when given, and returns its type.
@@ -38,6 +90,7 @@ impl<'a> Checker<'_, 'a, '_> {
                 self.given_join(expr.span, expected);
             }
         }
+        self.at_return |= matches!(role, Role::Return(_) | Role::ReturnedPart);
         let ty = self.infer(expr, expected);
         match expected {
             Some(expected) if !self.unify_at(expr.span, expected, &ty, role) => expected.clone(),
@@ -55,7 +108,30 @@ impl<'a> Checker<'_, 'a, '_> {
             handled: std::mem::replace(&mut self.ctx.handled, false),
             argument: std::mem::replace(&mut self.ctx.argument, false),
         };
+        // Only a value the callee runs takes the place of an argument for an `of` parameter:
+        // the parts of any other expression run where they are written (`spec/07 §7` rule 9).
+        let put_aside = if self.of_argument.is_some() && !gives_its_value(&expr.kind) {
+            self.of_argument.take()
+        } else {
+            None
+        };
+        // ADR 0117 amendment of 2026-12-24: an argument that a standard function may call again
+        // starts under the floor its own calls raise. For a lambda it holds in its body alone:
+        // the call raises it for the code after.
+        let written = matches!(expr.kind, ExprKind::Lambda { .. });
+        let outside = written.then(|| self.depth_floor.clone());
+        self.depth_enter(expr.span);
+        // Only a literal that holds values, or a choice between them, hands it on.
+        self.at_return &= holds_values(&expr.kind);
         let ty = self.infer_kind(expr, expected, site);
+        self.at_return = false;
+        if let Some(outside) = outside {
+            self.depth_floor = outside;
+        }
+        let ty = self.clause_type(expr, ty);
+        if put_aside.is_some() {
+            self.of_argument = put_aside;
+        }
         // ADR 0117 amendment of 2026-12-11 (B.3): after a call whose depth labeled data decide,
         // the rest of the started task runs under its depth floor.
         self.depth_after(expr.span);
@@ -78,7 +154,18 @@ impl<'a> Checker<'_, 'a, '_> {
             ExprKind::Literal(literal) => self.literal(literal, span, expected),
             ExprKind::Paren(inner) => {
                 self.pass_site(site);
-                self.infer(inner, expected)
+                let ty = self.infer(inner, expected);
+                // The lambda that the parentheses hold, for the resolved graph of the depth
+                // floor (ADR 0117 amendment of 2026-12-11, B.1).
+                let lambda = match &inner.kind {
+                    ExprKind::Lambda { .. } => Some(inner.span),
+                    ExprKind::Paren(_) => self.findings.depth_parens.get(&inner.span).copied(),
+                    _ => None,
+                };
+                if let Some(lambda) = lambda {
+                    self.findings.depth_parens.insert(span, lambda);
+                }
+                ty
             }
             ExprKind::Name(ident) => self.name_value(ident, site),
             ExprKind::UpperName(ident) => self.upper_value(ident, expected),
@@ -136,7 +223,7 @@ impl<'a> Checker<'_, 'a, '_> {
                         if let Some(ty) = self.dense_negation(&found, span) {
                             return ty;
                         }
-                        let resolved = self.resolve(&found);
+                        let resolved = self.resolve_unlabeled(&found);
                         let ty = match resolved {
                             // `-` keeps a unit (ADR 0104 rule 3), on a complex value too
                             // (ADR 0120 rule 64), which stays code only.
@@ -146,7 +233,7 @@ impl<'a> Checker<'_, 'a, '_> {
                                         "negation of a complex value".to_owned()
                                     });
                                 }
-                                measured
+                                self.clause_magnitude(measured)
                             }
                             // In a clause, every integer type reads as `Int` (`spec/18 §2`).
                             Ty::Fixed(_) if self.in_clause() => Ty::Int,
@@ -192,7 +279,7 @@ impl<'a> Checker<'_, 'a, '_> {
             ExprKind::In { value, range } => {
                 let found = self.infer(value, None);
                 let float_bounds = range.low.float || range.high.float;
-                match self.resolve(&found).magnitude().clone() {
+                match self.resolve_unlabeled(&found).magnitude().clone() {
                     // A range test over an `F64` or an `F32` compares by totalOrder with float
                     // bounds (ADR 0114 rule 5.6, ADR 0120 rule 5), measured or not.
                     number @ (Ty::F64 | Ty::F32) => {
@@ -215,9 +302,9 @@ impl<'a> Checker<'_, 'a, '_> {
                     }
                     // An integer value has integer bounds: a float bound is U2001.
                     Ty::Int | Ty::Fixed(_) if float_bounds => {
-                        if let Some(number) =
-                            super::range::RangeNumber::of(self.resolve(&found).magnitude())
-                        {
+                        if let Some(number) = super::range::RangeNumber::of(
+                            self.resolve_unlabeled(&found).magnitude(),
+                        ) {
                             super::range::check_bounds(self.report, number, range, "");
                         }
                     }
@@ -226,7 +313,7 @@ impl<'a> Checker<'_, 'a, '_> {
                     // value's unit (ADR 0104 rule 3).
                     Ty::Fixed(int) if !self.in_clause() => self.range_bounds(range, int),
                     Ty::Fixed(_) => {}
-                    Ty::Int if self.resolve(&found).unit().is_some() => {}
+                    Ty::Int if self.resolve_unlabeled(&found).unit().is_some() => {}
                     // Float bounds make a value not yet known an `F64` (ADR 0114 rule 2.6); any
                     // other type, a decimal included, is U2001 there.
                     _ if float_bounds => {
@@ -262,9 +349,13 @@ impl<'a> Checker<'_, 'a, '_> {
                 otherwise,
             } => {
                 self.outside_rl(span, || "`if ... then ... else`".to_owned());
+                let part = returned_part(std::mem::take(&mut self.at_return));
+                // The condition runs here, not in the callee.
+                let argument = self.of_argument.take();
                 let label = self.condition_label(condition, "the condition of `if`");
+                self.of_argument = argument;
                 let saved = self.raise_pc(&label, condition.span);
-                let value = self.branches(&[then, otherwise], expected, Role::Plain, false);
+                let value = self.branches(&[then, otherwise], span, expected, part, false);
                 self.restore_pc(saved);
                 value.with_label(&label)
             }
@@ -410,7 +501,7 @@ impl<'a> Checker<'_, 'a, '_> {
             };
             let ty = self.expr(expr, None);
             label = label.join(&self.deep(&ty));
-            match self.resolve(&ty) {
+            match self.resolve_unlabeled(&ty) {
                 // A measured value writes its magnitude (ADR 0104 rule 5).
                 Ty::Int
                 | Ty::Fixed(_)
@@ -555,24 +646,7 @@ impl<'a> Checker<'_, 'a, '_> {
             // ADR 0123 rule 5: a `uses of` parameter passed on in a branch runs there (U3033).
             self.branch_server_of_param(name, ident.span);
             match self.of_argument.take() {
-                Some(slot) => {
-                    let own = self.top_of(&ty);
-                    let found = self.run_of_param(name, index, ident.span, &slot.raise, &own);
-                    // The raise as resolved now; a variable in it may rise later (#2853).
-                    if found.effects || found.fails.is_some() {
-                        let checked = self.top_of(&Ty::Bool.with_label(&slot.raise));
-                        let site = super::effects::OfSite::Param(name.to_owned(), index);
-                        self.unsettled_raise(
-                            ident.span,
-                            slot.call,
-                            &slot.source,
-                            site,
-                            checked,
-                            None,
-                        );
-                    }
-                    self.record_of(&slot, found, ident.span, &format!("`{name}`"));
-                }
+                Some(slot) => self.of_param_given(name, index, ident.span, &ty, &slot),
                 None if self.pass == Pass::Check && self.base != Base::Quiet => {
                     self.escaped.push(ident.span);
                     self.report.error(
@@ -589,7 +663,7 @@ impl<'a> Checker<'_, 'a, '_> {
         }
         if let Some(ty) = self.local(name) {
             // So is a parameter or local of such a function type.
-            let effects = match self.resolve(&ty) {
+            let effects = match self.resolve_unlabeled(&ty) {
                 Ty::Fn(function) => !function.uses.is_empty() || function.fails.is_some(),
                 _ => false,
             };
@@ -894,6 +968,18 @@ impl<'a> Checker<'_, 'a, '_> {
         let args = self.instantiate(&def.type_params, def.name, span);
         if !args.is_empty() {
             self.instances.push((id, args.clone(), span));
+            if self.pass == super::authority::Pass::Check {
+                if !self.labels() && !self.in_expect() {
+                    self.findings.unlabeled_names.insert(span);
+                }
+                self.unsettled_gives.push(super::switch::UnsettledGive {
+                    span,
+                    callee: id,
+                    types: args.clone(),
+                    base: None,
+                    expect: false,
+                });
+            }
             self.instantiation(def.name, &def.type_params, args.clone(), Vec::new(), span);
         }
         self.edge(id, span);
@@ -999,8 +1085,17 @@ impl<'a> Checker<'_, 'a, '_> {
             );
             return Ty::error();
         }
-        // No candidate, or an ambiguous one: U1001 either way.
         let Some(entity) = self.choose_upper(ident, expected) else {
+            // Name resolution finds the dense types too, which the scopes here do not hold.
+            if self.env.dense_name(self.module, name).is_some() {
+                self.report.error(
+                    Code::U2001,
+                    span,
+                    format!("`{name}` is a type, not a value"),
+                );
+                return Ty::error();
+            }
+            // No candidate, or an ambiguous one: U1001 either way.
             self.vars.mark_unknown();
             return Ty::unknown();
         };
@@ -1084,7 +1179,7 @@ impl<'a> Checker<'_, 'a, '_> {
         if candidates.len() <= 1 {
             return candidates.first().copied();
         }
-        if let Some(Ty::Kind(kind, _)) = expected.map(|ty| self.resolve(ty))
+        if let Some(Ty::Kind(kind, _)) = expected.map(|ty| self.resolve_unlabeled(ty))
             && let Some(found) = candidates
                 .iter()
                 .find(|c| matches!(c, Entity::Variant(k, _) if *k == kind))
@@ -1111,17 +1206,20 @@ impl<'a> Checker<'_, 'a, '_> {
 
     fn list(&mut self, items: &[Expr], span: Span, expected: Option<&Ty>) -> Ty {
         self.outside_rl(span, || "a list literal".to_owned());
-        // The element variable takes the expected element type, and the labels of every item.
+        // The element variable takes the expected element type as a hint, and the labels of every
+        // item.
+        let returned = std::mem::take(&mut self.at_return);
         let element = self.vars.fresh(Origin::Element, span);
-        if let Some(Ty::List(expected)) = expected.map(|ty| self.resolve(ty)) {
-            self.vars.unify(&element, &expected);
+        let hint = expected.map(|ty| self.returned_hint(ty, returned));
+        if let Some(Ty::List(expected)) = hint.as_ref().map(Ty::unlabeled) {
+            self.vars.unify(&element, expected);
         }
         let mut found = Vec::new();
         for item in items {
             // An item's flow is the literal's: Core IR binds the literal as one value, whose
             // items flow into its element type at the literal (ADR 0103 rule 3).
             self.flow_hints.insert(item.span);
-            found.push(self.expr(item, Some(&element)));
+            found.push(self.expr_as(item, Some(&element), returned_part(returned)));
         }
         for ty in &found {
             self.record_flow(span, &element, ty);
@@ -1133,11 +1231,14 @@ impl<'a> Checker<'_, 'a, '_> {
         }
         // ADR 0037 rule 2: each function value of the list flows into the element type.
         if self.pass == Pass::Check {
-            let resolved = self.resolve(&element);
-            if found
-                .iter()
-                .any(|item| super::call::refinement_flow(&resolved, &self.resolve(item)))
-            {
+            let resolved = self.resolve_unlabeled(&element);
+            if found.iter().any(|item| {
+                super::call::refinement_flow(
+                    &resolved,
+                    &self.resolve_unlabeled(item),
+                    &self.env.kind_labels,
+                )
+            }) {
                 self.obligation(ObligationKind::Refinement, span, None);
             }
         }
@@ -1227,7 +1328,7 @@ impl<'a> Checker<'_, 'a, '_> {
                 let same = !decimals && self.same(span, &left_ty, &right_ty, symbol);
                 self.mixed_floats(mark, span, right, &left_ty, &right_ty);
                 if same {
-                    let resolved = self.resolve(&left_ty);
+                    let resolved = self.resolve_unlabeled(&left_ty);
                     if self.facts.has_function(&resolved) {
                         let shown = self.show(&resolved);
                         self.report.error(
@@ -1277,7 +1378,7 @@ impl<'a> Checker<'_, 'a, '_> {
                 let same = !decimals && self.same(span, &left_ty, &right_ty, symbol);
                 self.mixed_floats(mark, span, right, &left_ty, &right_ty);
                 if same {
-                    match self.resolve(&left_ty) {
+                    match self.resolve_unlabeled(&left_ty) {
                         // `F64` and `F32` are ordered by IEEE totalOrder (ADR 0114 rule 5.2,
                         // ADR 0120 rule 5).
                         Ty::F64 | Ty::F32 => {}
@@ -1672,7 +1773,7 @@ impl<'a> Checker<'_, 'a, '_> {
         if !self.in_clause() {
             return false;
         }
-        let (l, r) = (self.resolve(left), self.resolve(right));
+        let (l, r) = (self.resolve_unlabeled(left), self.resolve_unlabeled(right));
         let mixed = fixed::is_integer(l.magnitude())
             && fixed::is_integer(r.magnitude())
             && l.magnitude() != r.magnitude();
@@ -1693,7 +1794,7 @@ impl<'a> Checker<'_, 'a, '_> {
         if self.vars.unify(left, right) {
             return true;
         }
-        let (l, r) = (self.resolve(left), self.resolve(right));
+        let (l, r) = (self.resolve_unlabeled(left), self.resolve_unlabeled(right));
         let code = if (l.has_units() || r.has_units()) && l.without_units() == r.without_units() {
             Code::U2028
         } else {
@@ -1863,7 +1964,7 @@ impl<'a> Checker<'_, 'a, '_> {
         what: &str,
     ) -> Option<(KindId, usize, Vec<Ty>)> {
         let name = self.name(ident);
-        match self.resolve(ty) {
+        match self.resolve_unlabeled(ty) {
             Ty::Kind(id, args) if self.env.kinds.get(id).is_some_and(KindDef::is_sum) => {
                 if let Some(index) = self.variant_index(id, name) {
                     return Some((id, index, args.to_vec()));
@@ -1912,12 +2013,58 @@ impl<'a> Checker<'_, 'a, '_> {
         }
     }
 
+    /// Records the flow of the lambda at `span` into the type `given`, `function`, by the types
+    /// written on its parameters, whose nested refinements the body assumes (ADR 0103 rule 4).
+    /// A parameter with no type written takes what the call settles (rule 5), so it has no
+    /// flow. The refinements at the top of each are the obligation of ADR 0037 rule 2.
+    fn written_parameters(
+        &mut self,
+        span: Span,
+        params: &[LambdaParam],
+        own_types: &[Ty],
+        function: &FnTy,
+        given: &Ty,
+    ) {
+        if self.pass != Pass::Check || self.edition() < Edition::V0_3 {
+            return;
+        }
+        let own = params.iter().zip(own_types).zip(&function.params);
+        let own = Ty::Fn(Shared::new(FnTy {
+            params: own
+                .map(|((param, own), given)| if param.ty.is_some() { own } else { given }.clone())
+                .collect(),
+            ..function.clone()
+        }));
+        self.record_flow(span, given, &own);
+        if let Some(flow) = self.records.refined_flows.last_mut() {
+            flow.settled = Some(own);
+        }
+    }
+
+    /// Records no flow of `expr`, in parentheses or not, nor of its branches, into the type
+    /// it's checked against.
+    fn hint_only(&mut self, expr: &Expr) {
+        self.flow_hints.insert(expr.span);
+        match &expr.kind {
+            ExprKind::Paren(inner) => self.hint_only(inner),
+            ExprKind::IfLine {
+                then, otherwise, ..
+            } => {
+                self.hint_only(then);
+                self.hint_only(otherwise);
+            }
+            _ => {}
+        }
+    }
+
     /// The branches of `if ... then ... else`: one type, or that of the expected type; a branch
     /// that fails joins any other. The value joins the labels of every branch. Each runs only
-    /// when the condition selects it ([`super::check::Conditional::Branch`], #837).
+    /// when the condition selects it ([`super::check::Conditional::Branch`], #837). `span` is
+    /// the whole expression's.
     pub(crate) fn branches(
         &mut self,
         branches: &[&Expr],
+        span: Span,
         expected: Option<&Ty>,
         role: Role<'_>,
         tail: bool,
@@ -1927,12 +2074,18 @@ impl<'a> Checker<'_, 'a, '_> {
         let mut found = Vec::new();
         let conditional = self.enter_conditional(super::check::Conditional::Branch);
         for branch in branches {
+            // Nothing gives this join a type: the first branch's is only a hint for the others,
+            // and the join keeps what every branch has (ADR 0103 rule 6). What each branch owes
+            // the join itself is recorded below, once its type is known.
+            if expected.is_none() && joined.is_some() {
+                self.hint_only(branch);
+            }
             let ty = if tail {
                 self.tail_expr(branch, joined.as_ref(), role)
             } else {
                 self.expr_as(branch, joined.as_ref(), role)
             };
-            if self.resolve(&ty) != Ty::Never {
+            if self.resolve_unlabeled(&ty) != Ty::Never {
                 if joined.is_none() {
                     joined = Some(ty.clone());
                 }
@@ -1945,6 +2098,17 @@ impl<'a> Checker<'_, 'a, '_> {
         }
         self.conditional = conditional;
         if let Some(value) = &value {
+            if expected.is_none() {
+                let mut values = Vec::new();
+                for (branch, (_, ty)) in branches
+                    .iter()
+                    .filter(|branch| found.iter().any(|(at, _)| *at == branch.span))
+                    .zip(&found)
+                {
+                    self.branch_values(branch, ty, &mut values);
+                }
+                self.join_values(value, values, Some(span));
+            }
             self.join_flows(value, found);
         }
         value.or(joined).unwrap_or(Ty::Never)
@@ -1963,7 +2127,7 @@ impl<'a> Checker<'_, 'a, '_> {
                 let label = self.condition_label(condition, "the condition of `if`");
                 self.implicit_return(condition.span, &label, expected, role);
                 let saved = self.raise_pc(&label, condition.span);
-                let value = self.branches(&[then, otherwise], expected, role, true);
+                let value = self.branches(&[then, otherwise], expr.span, expected, role, true);
                 self.restore_pc(saved);
                 value.with_label(&label)
             }
@@ -2001,11 +2165,14 @@ impl<'a> Checker<'_, 'a, '_> {
             // function parameter or an invariant kind argument (ADR 0046), still compares
             // (D-166).
             self.summarize_return(name, ty);
-            let found = self.labeled(ty);
-            let found = self.without_own_symbols(&found);
-            let declared = self.labeled(expected);
-            let declared = self.without_own_symbols(&declared);
-            self.flow(span, &found, &declared, &format!("the result of `{name}`"));
+            // They are then compared on their own, where no call would give them back.
+            let into = format!("the result of `{name}`");
+            let given = self.labeled(ty);
+            let found = self.without_own_symbols(&given);
+            let wanted = self.labeled(expected);
+            let declared = self.without_own_symbols(&wanted);
+            self.flow(span, &found, &declared, &into);
+            self.own_symbols_flow(span, &given, &wanted, &into);
             self.fn_flow(span, expected, ty);
         }
     }
@@ -2055,7 +2222,12 @@ impl<'a> Checker<'_, 'a, '_> {
         }
         let prelude = std::mem::take(&mut self.prelude_argument) && site.argument;
         // The argument of an `of` parameter is checked in its caller's context (ADR 0062).
-        let inherit = self.of_argument.take();
+        // While an argument that decides its label is not checked, which only an ill-typed call
+        // leaves so, it is checked as a lambda that no `of` clause names, which has no effects.
+        let inherit = self
+            .of_argument
+            .take()
+            .and_then(super::effects::OfArgument::running);
         // The expected function type, whose result may still be a variable that the body's
         // labels join.
         let mut shape = match expected.map(|ty| self.vars.head(ty)) {
@@ -2235,7 +2407,9 @@ impl<'a> Checker<'_, 'a, '_> {
         // The lambda's type takes its parameters' refinements as the call settles them, as
         // each parameter does (ADR 0103 rule 5).
         if let Some(function) = &shape {
-            self.refit(span, Ty::Fn(Shared::new(function.clone())));
+            let given = Ty::Fn(Shared::new(function.clone()));
+            self.refit(span, given.clone());
+            self.written_parameters(span, params, &own_types, function, &given);
         }
         let result = shape.as_ref().map(|f| f.result.clone());
         let fails = shape.as_ref().and_then(|f| f.fails.clone());
@@ -2327,8 +2501,10 @@ impl<'a> Checker<'_, 'a, '_> {
             pc_from: None,
             ..self.ctx.for_lambda()
         };
-        // A lambda's body runs where it is called: its depth floor is its own (B.3).
-        let depth_floor = self.depth_floor.take();
+        // A lambda's body never runs before the place where it is written, so it starts under
+        // the depth floor there; what its own calls raise ends with it, since the call that runs
+        // it raises that floor after it (ADR 0117 amendment of 2026-12-24).
+        let depth_outside = self.depth_lambda();
         self.depth_lambdas.push(span);
         let body_ty = self.within(ctx, |checker| {
             let found = checker.expr(body, result.as_ref());
@@ -2339,7 +2515,7 @@ impl<'a> Checker<'_, 'a, '_> {
             found
         });
         self.depth_lambdas.pop();
-        self.depth_floor = depth_floor;
+        self.depth_lambda_end(depth_outside);
         self.lambda_depth -= 1;
         self.conditional = conditional;
         self.parts = parts;
@@ -2376,7 +2552,10 @@ impl<'a> Checker<'_, 'a, '_> {
                     result: Vec::new(),
                 },
             }));
-            let (expected, own) = (self.resolve(&lambda), self.resolve(&own));
+            let (expected, own) = (
+                self.resolve_unlabeled(&lambda),
+                self.resolve_unlabeled(&own),
+            );
             let own = match own {
                 Ty::Fn(function) => {
                     if let Ty::Fn(expected) = &expected {
@@ -2392,7 +2571,7 @@ impl<'a> Checker<'_, 'a, '_> {
                 }
                 other => other,
             };
-            if super::call::refinement_flow(&expected, &own) {
+            if super::call::refinement_flow(&expected, &own, &self.env.kind_labels) {
                 self.obligation(ObligationKind::Refinement, span, None);
             }
             // The result the lambda is given is a return of its body (`spec/12 §3`).
@@ -2577,7 +2756,11 @@ impl<'a> Checker<'_, 'a, '_> {
     /// none or lacks `V`. A variant outside the declared kind is U3009 (M5).
     pub(crate) fn raise(&mut self, variant: &VariantExpr) {
         let name = self.name(&variant.name);
-        let declared = self.ctx.fails.clone().map(|kind| self.resolve(&kind));
+        let declared = self
+            .ctx
+            .fails
+            .clone()
+            .map(|kind| self.resolve_unlabeled(&kind));
         let mut found = match &declared {
             Some(Ty::Kind(id, args)) => self
                 .variant_index(*id, name)

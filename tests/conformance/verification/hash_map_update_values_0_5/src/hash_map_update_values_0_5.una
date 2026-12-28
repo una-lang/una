@@ -1,0 +1,149 @@
+-- test: `update` on a hash map takes `initial` and the result of `change` at the value type, for a named function, a lambda, a branch, a key that is present or absent, and nested and sized lists: each _bad function is refuted and each _ok one accepted
+-- spec: spec/28 §7
+-- expect: error U5001 at src/hash_map_update_values_0_5.una:52:8
+-- expect: error U5001 at src/hash_map_update_values_0_5.una:52:36
+-- expect: error U5001 at src/hash_map_update_values_0_5.una:58:8
+-- expect: error U5001 at src/hash_map_update_values_0_5.una:58:36
+-- expect: error U5001 at src/hash_map_update_values_0_5.una:64:8
+-- expect: error U5001 at src/hash_map_update_values_0_5.una:64:47
+-- expect: error U5001 at src/hash_map_update_values_0_5.una:70:8
+-- expect: error U5001 at src/hash_map_update_values_0_5.una:70:47
+-- expect: error U5001 at src/hash_map_update_values_0_5.una:77:10
+-- expect: error U5001 at src/hash_map_update_values_0_5.una:77:38
+-- expect: error U5001 at src/hash_map_update_values_0_5.una:84:10
+-- expect: error U5001 at src/hash_map_update_values_0_5.una:84:49
+-- expect: error U5001 at src/hash_map_update_values_0_5.una:91:8
+-- expect: error U5001 at src/hash_map_update_values_0_5.una:91:47
+-- expect: error U5001 at src/hash_map_update_values_0_5.una:98:8
+-- expect: error U5001 at src/hash_map_update_values_0_5.una:98:36
+-- expect: error U5001 at src/hash_map_update_values_0_5.una:105:8
+-- expect: error U5001 at src/hash_map_update_values_0_5.una:105:47
+-- expect: error U5001 at src/hash_map_update_values_0_5.una:112:8
+-- expect: error U5001 at src/hash_map_update_values_0_5.una:112:36
+-- expect: error U5001 at src/hash_map_update_values_0_5.una:118:8
+-- expect: error U5001 at src/hash_map_update_values_0_5.una:118:36
+-- expect: error U5001 at src/hash_map_update_values_0_5.una:130:8
+-- expect: error U5001 at src/hash_map_update_values_0_5.una:130:48
+-- expect: error U5001 at src/hash_map_update_values_0_5.una:142:8
+-- expect: error U5001 at src/hash_map_update_values_0_5.una:142:48
+-- expect: error U5001 at src/hash_map_update_values_0_5.una:148:8
+-- expect: error U5001 at src/hash_map_update_values_0_5.una:148:36
+module hash_map_update_values_0_5
+
+import std.collections (HashMap)
+
+pub kind Pos = Int where it > 0
+
+pub kind Few = List[Int] where it.len <= 2
+
+less_five(v: Pos) -> Int = v - 5
+
+plus_one(v: Pos) -> Pos = v + 1
+
+always_one(v: Int) -> Pos = 1
+
+same_items(v: List[Pos]) -> List[Pos] = v
+
+same_few(v: Few) -> Few = v
+
+pub initial_wide_bad(m: HashMap[Text, Pos]) -> HashMap[Text, Pos]
+=
+  var q: HashMap[Text, Pos] = m
+  edit q.update(key: "b", initial: -1, change: always_one)
+  q
+
+pub initial_param_bad(m: HashMap[Text, Pos], i: Int) -> HashMap[Text, Pos]
+=
+  var q: HashMap[Text, Pos] = m
+  edit q.update(key: "b", initial: i, change: plus_one)
+  q
+
+pub named_bad(m: HashMap[Text, Pos]) -> HashMap[Text, Pos]
+=
+  var q: HashMap[Text, Pos] = m
+  edit q.update(key: "b", initial: 1, change: less_five)
+  q
+
+pub captured_bad(m: HashMap[Text, Pos], by: Int) -> HashMap[Text, Pos]
+=
+  var q: HashMap[Text, Pos] = m
+  edit q.update(key: "b", initial: 1, change: fn(v) -> v + by)
+  q
+
+pub branch_initial_bad(m: HashMap[Text, Pos], b: Bool) -> HashMap[Text, Pos]
+=
+  var q: HashMap[Text, Pos] = m
+  if b
+    edit q.update(key: "b", initial: -1, change: plus_one)
+  q
+
+pub branch_change_bad(m: HashMap[Text, Pos], b: Bool) -> HashMap[Text, Pos]
+=
+  var q: HashMap[Text, Pos] = m
+  if b
+    edit q.update(key: "b", initial: 1, change: less_five)
+  q
+
+pub present_change_bad(m: HashMap[Text, Pos]) -> HashMap[Text, Pos]
+=
+  var q: HashMap[Text, Pos] = m
+  edit q.set(key: "b", value: 1)
+  edit q.update(key: "b", initial: 1, change: less_five)
+  q
+
+pub present_initial_bad(m: HashMap[Text, Pos]) -> HashMap[Text, Pos]
+=
+  var q: HashMap[Text, Pos] = m
+  edit q.set(key: "b", value: 1)
+  edit q.update(key: "b", initial: -1, change: plus_one)
+  q
+
+pub absent_change_bad(m: HashMap[Text, Pos]) -> HashMap[Text, Pos]
+=
+  var q: HashMap[Text, Pos] = m
+  edit q.remove(key: "b")
+  edit q.update(key: "b", initial: 1, change: less_five)
+  q
+
+pub absent_initial_bad(m: HashMap[Text, Pos]) -> HashMap[Text, Pos]
+=
+  var q: HashMap[Text, Pos] = m
+  edit q.remove(key: "b")
+  edit q.update(key: "b", initial: -1, change: plus_one)
+  q
+
+pub nested_initial_bad(m: HashMap[Text, List[Pos]], xs: List[Int]) -> HashMap[Text, List[Pos]]
+=
+  var q: HashMap[Text, List[Pos]] = m
+  edit q.update(key: "b", initial: xs, change: same_items)
+  q
+
+pub nested_initial_ok(m: HashMap[Text, List[Pos]], xs: List[Pos]) -> HashMap[Text, List[Pos]]
+=
+  var q: HashMap[Text, List[Pos]] = m
+  edit q.update(key: "b", initial: xs, change: fn(v) -> v)
+  q
+
+pub nested_change_bad(m: HashMap[Text, List[Pos]], xs: List[Int]) -> HashMap[Text, List[Pos]]
+=
+  var q: HashMap[Text, List[Pos]] = m
+  edit q.update(key: "b", initial: [], change: fn(v) -> xs)
+  q
+
+pub nested_change_ok(m: HashMap[Text, List[Pos]], xs: List[Pos]) -> HashMap[Text, List[Pos]]
+=
+  var q: HashMap[Text, List[Pos]] = m
+  edit q.update(key: "b", initial: [], change: fn(v) -> xs)
+  q
+
+pub sized_change_bad(m: HashMap[Text, Few]) -> HashMap[Text, Few]
+=
+  var q: HashMap[Text, Few] = m
+  edit q.update(key: "b", initial: [], change: fn(v) -> v.append(item: 1))
+  q
+
+pub sized_initial_bad(m: HashMap[Text, Few], xs: List[Int]) -> HashMap[Text, Few]
+=
+  var q: HashMap[Text, Few] = m
+  edit q.update(key: "b", initial: xs, change: same_few)
+  q

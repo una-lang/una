@@ -1,0 +1,23 @@
+-- test: the started task and the `via` call the same recursive function, and the `via` can hold `internal` data at most: the call is accepted, and the `public` print after it is refused
+-- spec: spec/27 §8
+-- expect: error U4002 at src/app.una:15:3
+module app
+
+import release (deep, shown)
+import std.host (Console)
+
+job() -> Unit
+  uses @console: Console[print]
+  uses @files: Files[read]
+=
+  const t = shown(1)
+  const u = deep(3)
+  @console.print("after")
+
+pub main() -> Unit
+  uses @console: Console[print]
+  uses @files: Files[read]
+=
+  tasks
+    start job()
+  @console.print("end")

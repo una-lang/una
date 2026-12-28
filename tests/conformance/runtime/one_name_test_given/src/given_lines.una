@@ -1,0 +1,48 @@
+-- test: a value that a function reads in each turn of a loop keeps its content under a test whose `given` line binds a capability of its name, where the loop performs an operation of that capability, and where a `with` in the loop binds the name again (spec/09 §2, spec/11 §2)
+-- spec: spec/11 §2
+-- expect: test-pass
+module given_lines
+
+pub capability Source
+  op get(n: Int) -> Int
+
+pub handler make(s: List[Int]) for Source
+  op get(n) = n + s.len
+
+pub show(xs: List[Int]) -> Text = "{xs}"
+
+pub next(n: Int) -> Int
+  uses @s: Source[get]
+=
+  @s.get(n)
+
+pub each_operation(s: List[Int]) -> Text
+  uses @s: Source[get]
+=
+  var out = ""
+  for i in 0..<3
+    const shown = show(s)
+    const m = next(i)
+    out = if m > 0 then "{out}{shown}" else out
+  out
+
+pub each_turn(s: List[Int]) -> Text
+  uses @s: Source[get]
+=
+  var out = ""
+  for i in 0..<3
+    const shown = show(s)
+    const m = next(i) with @s = make([1])
+    const k = next(i)
+    out = if m + k > 0 then "{out}{shown}" else out
+  out
+
+test "a value and the capability of a given line"
+  given @s = make([1, 2])
+  do each_operation([7])
+  expect result == "[7][7][7]"
+
+test "a value and a capability bound again in the loop"
+  given @s = make([1, 2])
+  do each_turn([7])
+  expect result == "[7][7][7]"

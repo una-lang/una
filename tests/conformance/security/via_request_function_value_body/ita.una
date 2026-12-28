@@ -1,0 +1,11 @@
+ita via_request_function_value_body
+  version 0.1.0
+  edition 0.5
+
+trusted
+  release
+
+run
+  grants
+    http "https://api.example.com" get
+      at most 10 per second

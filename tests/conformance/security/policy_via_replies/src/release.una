@@ -1,0 +1,24 @@
+-- test: a `via` that replies itself needs the right in `from`: U4005 there, and at `reply` in its `uses`: no label rule would check the status it picks (rule 10)
+-- spec: spec/07 §5
+-- expect: error U4005 at src/release.una:10:8
+-- expect: error U4005 at src/release.una:19:28
+trusted module release
+
+import std.host (Exchange, HttpServer, Reply)
+
+pub policy look
+  from internal Exchange
+  to Int
+  via work
+  purpose "a test"
+  owner privacy
+
+key(n: Int) -> secret Int = n
+
+work(e: internal Exchange) -> Int
+  uses @server: HttpServer[reply]
+=
+  const status = if key(3) > 2 then 404 else 200
+  @server.reply(e.right, reply: Reply(status: status, headers: [], body: ""))
+    if error use unit
+  0

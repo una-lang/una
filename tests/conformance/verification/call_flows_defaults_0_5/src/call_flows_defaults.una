@@ -1,0 +1,127 @@
+-- test: a `use` default joins the value of the call it replaces, with `edit` arguments as without: each _bad function is refuted, and a default used as a plain `Int` is accepted
+-- spec: spec/06 §3
+-- expect: error U5001 at src/call_flows_defaults.una:54:8
+-- expect: error U5001 at src/call_flows_defaults.una:82:8
+-- expect: error U5001 at src/call_flows_defaults.una:102:8
+-- expect: error U5001 at src/call_flows_defaults.una:114:8
+-- expect: error U5001 at src/call_flows_defaults.una:125:18
+module call_flows_defaults
+
+pub kind Pos = Int where it > 0
+
+pub kind Boom = | Bang
+
+pub may(edit n: Int, stop: Bool) -> Pos
+  fails Boom
+=
+  n = 1
+  if stop
+    fail Bang
+  1
+
+pub find(edit n: Int, stop: Bool) -> Option[Pos]
+=
+  n = 1
+  if stop
+    None
+  else
+    Some(1)
+
+pub may_plain(stop: Bool) -> Pos
+  fails Boom
+=
+  if stop
+    fail Bang
+  1
+
+pub find_plain(stop: Bool) -> Option[Pos]
+=
+  if stop
+    None
+  else
+    Some(1)
+
+pub half(p: Pos) -> Int
+  ensures result > 0
+=
+  p
+
+pub error_bad(stop: Bool) -> Int
+=
+  var n = 0
+  const p = may(edit n, stop)
+    if error use -5
+  half(p)
+
+pub error_ok(stop: Bool) -> Int
+=
+  var n = 0
+  const p = may(edit n, stop)
+    if error use 2
+  half(p)
+
+pub error_int(stop: Bool) -> Int
+=
+  var n = 0
+  const p = may(edit n, stop)
+    if error use -5
+  p + n
+
+pub error_pos(stop: Bool, q: Pos) -> Int
+=
+  var n = 0
+  const p = may(edit n, stop)
+    if error use q
+  half(p)
+
+pub none_bad(stop: Bool) -> Int
+=
+  var n = 0
+  const p = find(edit n, stop)
+    if none use -5
+  half(p)
+
+pub none_ok(stop: Bool) -> Int
+=
+  var n = 0
+  const p = find(edit n, stop)
+    if none use 2
+  half(p)
+
+pub none_int(stop: Bool) -> Int
+=
+  var n = 0
+  const p = find(edit n, stop)
+    if none use -5
+  p + n
+
+pub plain_error_bad(stop: Bool) -> Int
+=
+  const p = may_plain(stop)
+    if error use -5
+  half(p)
+
+pub plain_error_ok(stop: Bool) -> Int
+=
+  const p = may_plain(stop)
+    if error use 2
+  half(p)
+
+pub plain_none_bad(stop: Bool) -> Int
+=
+  const p = find_plain(stop)
+    if none use -5
+  half(p)
+
+pub plain_none_ok(stop: Bool) -> Int
+=
+  const p = find_plain(stop)
+    if none use 2
+  half(p)
+
+pub written_bad(stop: Bool) -> Int
+=
+  var n = 0
+  const p: Pos = may(edit n, stop)
+    if error use -5
+  half(p)

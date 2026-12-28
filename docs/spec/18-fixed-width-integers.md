@@ -44,6 +44,8 @@ Status: Normative. Introduced in v0.2 (ADR 0057); current for the release that s
 
    **`reflect` predicate bodies** (2026-10-06; ADR 0057 amendment). The body of a `reflect` predicate is typed as code that runs: its integer types do not mix (U2001), and a literal takes the fixed-width type its context expects. Its arithmetic is exact, as the verifier reads the body and as every engine computes it: there is no `overflow` obligation (§3) and no U2022. So `predicate reflect large(x: U32) -> Bool = x * 4294967295 > 4294967295` holds for `x = 4294967295`.
 
+   **Where a clause gives a term to a declared fixed-width type**, as an argument or the receiver of a predicate call or as a key or an item that `has` looks for in a collection, the term MUST have that type: a value that already has it (a name, a field, `it`, `result`, `old`, an element of a dense value), or that value through `magnitude()` or `measured()`. A literal and the result of an operator or of `convert()` are `Int`, so they are U2001 there. This holds for measured and refined types as for plain ones. To give a literal, name it as a module constant of the type (from edition `0.5`). To give a computed term to a predicate, declare the parameter `Int`, or `Int of <unit>` for a measured type.
+
 ## 3. Overflow (FW-2)
 
 1. **The obligation.** Each `+`, `-`, `*`, `/`, `mod` and unary `-` on a fixed-width type generates an obligation of kind `overflow`: the exact mathematical result lies in the type's range. So does each narrowing conversion (§4). Clauses and the bodies of `reflect` predicates (§2.4) are the exceptions: they compute exactly and generate none.

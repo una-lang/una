@@ -1,0 +1,22 @@
+-- test: the same program as `task_depth_via_file` with a file written after the call in place of the print: a file accepts `internal` data, so it is accepted
+-- spec: spec/27 §8
+-- expect: ok
+module app
+
+import release (shown)
+import std.host (Console)
+
+job() -> Unit
+  uses @files: Files[read, write]
+=
+  const t = shown(1)
+  @files.write("out.txt", content: "after")
+    if error use unit
+
+pub main() -> Unit
+  uses @console: Console[print]
+  uses @files: Files[read, write]
+=
+  tasks
+    start job()
+  @console.print("end")

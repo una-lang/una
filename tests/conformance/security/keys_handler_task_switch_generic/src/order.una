@@ -1,6 +1,8 @@
--- test: a Keys handler calls a generic function, whose check points its type argument decides, with `data`, in a program that starts tasks: no caller instantiates the label of `data` in a handler, so it counts as `⊤` and the generic call is U4002 (spec/27 §8 rule 5, spec/14 §3, #1684, #2865)
+-- test: a Keys handler calls a generic function, whose check points its type argument decides, with `data`, in a program that starts tasks: no caller instantiates the label of `data` in a handler, so it counts as `⊤` and the generic call is U4002 (spec/27 §8 rule 5, spec/14 §3, #1684, #2865); the handler performs an operation of the capability it serves, a cycle of the call graph, so the depth floor refuses the operation after the call, and the print after the operation that runs the handler (ADR 0117 amendment of 2026-12-11, B.1)
 -- spec: spec/27 §8
--- expect: error U4002 at src/order.una:18:5
+-- expect: error U4002 at src/order.una:20:5
+-- expect: error U4002 at src/order.una:21:5
+-- expect: error U4002 at src/order.una:36:3
 module order
 
 noop() -> Unit = unit

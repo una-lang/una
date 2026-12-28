@@ -1,0 +1,63 @@
+-- test: the `public` twin of `security/task_depth_argument_lambda`: a recursion that `public` data decide, in an argument written after a lambda, raises no depth floor for the lambda
+-- spec: spec/27 §8
+-- grant: console
+-- expect: run-output "0"
+-- expect: run-output "1"
+-- expect: run-output "2"
+-- expect: run-output "0"
+module order
+
+deep(n: Int) -> Int
+=
+  if n <= 0
+    0
+  else
+    1 + deep(n - 1)
+
+size(n: Int) -> Int = 0
+
+tell(k: Int) -> Int
+  uses @console: Console[print]
+=
+  @console.print("{k}")
+  k
+
+added(total: Int, k: Int) -> Int
+  uses @console: Console[print]
+=
+  @console.print("{k}")
+  total + k
+
+both(f: fn(Int) -> Int, n: Int) -> Int
+  uses of f
+=
+  f(n)
+
+once(key: Int) -> Unit
+  uses @console: Console[print]
+=
+  const k = both(fn(i) -> tell(i), n: size(deep(key * 30)))
+  unit
+
+folded(key: Int) -> Unit
+  uses @console: Console[print]
+=
+  const sum = [1, 2].fold(step: fn(total, k) -> added(total, k: k), initial: size(deep(key * 30)))
+  unit
+
+nested(key: Int) -> Unit
+  uses @console: Console[print]
+=
+  const k = both(fn(i) -> both(fn(j) -> tell(j), n: i), n: size(deep(key * 30)))
+  unit
+
+pub main() -> Unit
+  uses @console: Console[print]
+=
+  const key: Int = 1
+  tasks
+    start once(key)
+  tasks
+    start folded(key)
+  tasks
+    start nested(key)

@@ -1,0 +1,21 @@
+-- test: a `first of` with a policy call in one branch and a `start` that moves a reply right reached from the other: the `start` counts what the `via` computes, as when a function makes the call: U4003 at the `start` (spec/31 §1 rule 5 item 6, spec/27 §6)
+-- spec: spec/27 §11
+-- expect: error U4003 at src/app.una:14:5
+module app
+
+import release (shown)
+import std.host (Exchange)
+
+hold(exchange: internal Exchange) -> Unit = unit
+
+guarded(exchange: internal Exchange) -> Int
+=
+  tasks
+    start hold(exchange)
+  1
+
+pub respond(exchange: internal Exchange, n: Int) -> secret Int
+=
+  first of
+    guarded(exchange)
+    shown(n)

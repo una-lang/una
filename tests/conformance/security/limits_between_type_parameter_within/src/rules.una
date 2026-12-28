@@ -1,0 +1,42 @@
+-- test: P11 over a deadline in a generic function, whose timing label has its `T`'s: the bound of the caller's requests has the `secret` data given to it: U4001 at the request
+-- spec: spec/27 §9
+-- expect: error U4001 at src/rules.una:19:27
+module rules
+
+import std.time (millisecond)
+
+pub kind Late = | TooLate
+
+same[H: Eq](x: H, y: H) -> Unit
+=
+  for i in 0..<20000
+    const f = x == y
+    unit
+
+fetch(url: Text) -> Unit
+  uses @http: Http[get]
+=
+  const outcome = attempt @http.get(url, headers: [], key_name: None)
+  unit
+
+g[T: Eq](x: T, y: T, n: Int) -> Unit
+  fails Late
+=
+  const r = attempt same(x, y: y) within 15 * millisecond
+  if n < 0
+    fail TooLate
+  else
+    unit
+
+pub go(url: Text, key: secret Int) -> Unit
+  uses @http: Http[get]
+=
+  g(key, y: 5, n: 1)
+    if error use unit
+  fetch(url)
+  fetch(url)
+
+pub main() -> Unit
+  uses @console: Console[print]
+=
+  @console.print("KEY")

@@ -1,0 +1,55 @@
+-- test: a lambda of a `via` body gives a generic function a variable that an expression under a deadline updates, where work on `secret` data decides whether the deadline is met: the type of the variable does not say so in that body, so the call counts as given the top label (also spec/27 §11 rule 4)
+-- spec: spec/07 §5
+-- expect: error U4001 at src/release.una:18:13
+-- expect: error U4001 at src/release.una:19:3
+trusted module release
+
+import std.time (millisecond)
+
+count(n: Int) -> Int
+=
+  var t = 0
+  for i in 0..<n
+    t = if t > 1000 then 0 else t + 1
+  t
+
+met[T](n: T) -> Bool
+=
+  const r = attempt count(3000) within 15 * millisecond
+  r.is_ok()
+
+matched[T: Eq](x: T, y: T) -> Bool
+=
+  const n = if x == y then count(20000) else count(1)
+  n >= 0
+
+check[T: Eq](x: T, y: T) -> Bool
+=
+  together
+    const a = met(1)
+    const b = matched(x, y: y)
+  a
+
+bump(edit c: Int) -> Unit
+=
+  const pin: secret Int = 40
+  for i in 0..<pin
+    const f = count(1)
+    unit
+  c = c + 1
+
+--- Releases what `decide` finds of the value.
+pub policy verdict
+  from Int
+  to List[Bool]
+  via decide
+  purpose "a test of the timing rules"
+  owner privacy
+
+decide(k: Int) -> List[Bool]
+=
+  var c = 0
+  bump(edit c) within 50 * millisecond
+    if error use unit
+  const j = c
+  [1].map(each: fn(n) -> check(j, y: 1))

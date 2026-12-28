@@ -1,0 +1,28 @@
+trusted module release
+
+const pin: secret Int = 1234
+
+digit(n: Int, i: Int) -> Int
+=
+  if i == 0
+    n / 1000 mod 10
+  else if i == 1
+    n / 100 mod 10
+  else if i == 2
+    n / 10 mod 10
+  else
+    n mod 10
+
+pub policy opens
+  from internal Int
+  to Bool
+  via matches
+  purpose "a test"
+  owner tests
+
+matches(guess: Int) -> Bool
+=
+  var same = guess >= 1000 and guess <= 9999
+  for i in 0..<4
+    same = if digit(guess, i: i) == digit(pin, i: i) then same else false
+  same

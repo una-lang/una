@@ -1,0 +1,31 @@
+-- test: a policy whose `via` holds `internal` data at most makes a request alone, and the program prints the outcome of a later deadline: accepted, as the same request in ordinary code is
+-- spec: spec/26 §7
+-- expect: ok
+module app
+
+import release (shown)
+import std.host (Console)
+import std.time (millisecond)
+
+count(n: Int) -> Int
+=
+  var t = 0
+  for i in 0..<n
+    t = if t > 1000 then 0 else t + 1
+  t
+
+in_time() -> Bool
+=
+  const r = attempt count(3000) within 15 * millisecond
+  r.is_ok()
+
+pub main() -> Unit
+  uses @console: Console[print]
+  uses @http: Http[get]
+  uses @env: Env[get]
+=
+  const text = @env.get("SIZE")
+    if none use ""
+  const size: internal Int = text.len
+  const a = shown(size)
+  @console.print("{in_time()}")

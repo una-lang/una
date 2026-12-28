@@ -1,0 +1,13 @@
+trusted module release
+
+pub kind Small = Int where it <= 100
+
+--- Releases a value only where it is at most 100.
+pub policy show_small
+  from secret Small
+  to Int
+  via shown
+  purpose "show small values only"
+  owner team
+
+shown(n: secret Small) -> Int = n

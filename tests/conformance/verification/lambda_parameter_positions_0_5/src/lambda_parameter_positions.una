@@ -1,0 +1,91 @@
+-- test: a written parameter of a lambda takes what the function type gives it at every position, below its top too: `fn(xs: List[Pos])` is no `fn(List[Int])` wherever the lambda stands (ADR 0037 rule 2, ADR 0103 rule 4)
+-- spec: spec/12 §3
+-- expect: error U5001 at src/lambda_parameter_positions.una:37:35
+-- expect: error U5001 at src/lambda_parameter_positions.una:53:34
+-- expect: error U5001 at src/lambda_parameter_positions.una:58:37
+-- expect: error U5001 at src/lambda_parameter_positions.una:64:35
+-- expect: error U5001 at src/lambda_parameter_positions.una:69:35
+-- expect: error U5001 at src/lambda_parameter_positions.una:77:59
+-- expect: error U5001 at src/lambda_parameter_positions.una:81:65
+-- expect: error U5001 at src/lambda_parameter_positions.una:85:31
+-- expect: error U5001 at src/lambda_parameter_positions.una:89:40
+module lambda_parameter_positions
+
+pub kind Pos = Int where it > 0
+
+pub kind Box[T]
+  item: T
+
+--- A field takes `T`, so an argument of `Sink` compares both ways.
+pub kind Sink[T]
+  put: fn(T) -> Int
+
+pub kind Job
+  run: fn(List[Int]) -> Int
+
+every(xs: List[Pos]) -> Int
+  ensures result > 0
+=
+  when first(xs)
+    is Some(x) -> x
+    is None -> 1
+
+one(b: Box[Pos]) -> Pos = b.item
+
+const_bad(n: Int) -> Int
+=
+  const f: fn(List[Int]) -> Int = fn(xs: List[Pos]) -> every(xs)
+  f([n])
+
+const_ok(n: Pos) -> Int
+=
+  const f: fn(List[Pos]) -> Int = fn(xs: List[Pos]) -> every(xs)
+  f([n])
+
+--- The parameter takes more than the type gives it.
+wider_ok(n: Pos) -> Int
+=
+  const f: fn(List[Pos]) -> Int = fn(xs: List[Int]) -> xs.len
+  f([n])
+
+box_bad(n: Int) -> Int
+=
+  const f: fn(Box[Int]) -> Int = fn(b: Box[Pos]) -> one(b)
+  f(Box(item: n))
+
+option_bad(n: Int) -> Int
+=
+  const f: fn(Option[Int]) -> Int = fn(o: Option[Pos]) -> if o is Some then 1 else 0
+  f(Some(n))
+
+--- A function type in the argument turns the direction, so each side is one that is refused.
+sink_bad(s: Sink[Pos]) -> Int
+=
+  const f: fn(Sink[Pos]) -> Int = fn(t: Sink[Int]) -> t.put(-1)
+  f(s)
+
+sink_other_bad(s: Sink[Int]) -> Int
+=
+  const f: fn(Sink[Int]) -> Int = fn(t: Sink[Pos]) -> t.put(1)
+  f(s)
+
+sink_ok(s: Sink[Pos]) -> Int
+=
+  const f: fn(Sink[Pos]) -> Int = fn(t: Sink[Pos]) -> t.put(1)
+  f(s)
+
+map_bad(xs: List[List[Int]]) -> List[Int] = map(xs, each: fn(x: List[Pos]) -> every(x))
+
+map_ok(xs: List[List[Pos]]) -> List[Int] = map(xs, each: fn(x: List[Pos]) -> every(x))
+
+sum_bad(xs: List[Box[Int]]) -> Int = fold(xs, initial: 0, step: fn(s, b: Box[Pos]) -> s + one(b))
+
+sum_ok(xs: List[Box[Pos]]) -> Int = fold(xs, initial: 0, step: fn(s, b: Box[Pos]) -> s + one(b))
+
+field_bad() -> Job = Job(run: fn(xs: List[Pos]) -> every(xs))
+
+field_ok() -> Job = Job(run: fn(xs: List[Int]) -> xs.len)
+
+return_bad() -> fn(List[Int]) -> Int = fn(xs: List[Pos]) -> every(xs)
+
+return_ok() -> fn(List[Pos]) -> Int = fn(xs: List[Pos]) -> every(xs)

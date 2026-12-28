@@ -1,0 +1,81 @@
+-- test: in edition 0.3, a join of two refined types bound to a name has the refinements that both carry, so returning it where a weaker one is given is refuted at the name, with an `edit` parameter as without; with the type written on the name, each branch flows into it on its own and both forms are accepted (ADR 0103 rule 6 and its amendment of 2026-12-20, items 1 and 2)
+-- spec: spec/12 §3
+-- expect: error U5001 at src/join_named_0_3.una:20:3
+-- expect: error U5001 at src/join_named_0_3.una:31:3
+-- expect: error U5001 at src/join_named_0_3.una:42:3
+-- expect: error U5001 at src/join_named_0_3.una:53:3
+-- expect: error U5001 at src/join_named_0_3.una:64:3
+-- expect: error U5001 at src/join_named_0_3.una:75:3
+module join_named_0_3
+
+pub kind Pos = Int where it > 0
+
+pub kind Big = Int where it > 1
+
+pub kind Huge = Int where it > 2
+
+pub list_plain_bad(c: Bool, a: List[Big], b: List[Huge]) -> List[Pos]
+=
+  let z = if c then a else b
+  z
+
+pub list_plain_typed_ok(c: Bool, a: List[Big], b: List[Huge]) -> List[Pos]
+=
+  let z: List[Pos] = if c then a else b
+  z
+
+pub list_edit_bad(edit q: Int, c: Bool, a: List[Big], b: List[Huge]) -> List[Pos]
+=
+  let z = if c then a else b
+  q = 1
+  z
+
+pub list_edit_typed_ok(edit q: Int, c: Bool, a: List[Big], b: List[Huge]) -> List[Pos]
+=
+  let z: List[Pos] = if c then a else b
+  q = 1
+  z
+
+pub map_plain_bad(c: Bool, a: Map[Text, Big], b: Map[Text, Huge]) -> Map[Text, Pos]
+=
+  let z = if c then a else b
+  z
+
+pub map_plain_typed_ok(c: Bool, a: Map[Text, Big], b: Map[Text, Huge]) -> Map[Text, Pos]
+=
+  let z: Map[Text, Pos] = if c then a else b
+  z
+
+pub map_edit_bad(edit q: Int, c: Bool, a: Map[Text, Big], b: Map[Text, Huge]) -> Map[Text, Pos]
+=
+  let z = if c then a else b
+  q = 1
+  z
+
+pub map_edit_typed_ok(edit q: Int, c: Bool, a: Map[Text, Big], b: Map[Text, Huge]) -> Map[Text, Pos]
+=
+  let z: Map[Text, Pos] = if c then a else b
+  q = 1
+  z
+
+pub fn_plain_bad(c: Bool, a: fn(Int) -> Big, b: fn(Int) -> Huge) -> fn(Int) -> Pos
+=
+  let z = if c then a else b
+  z
+
+pub fn_plain_typed_ok(c: Bool, a: fn(Int) -> Big, b: fn(Int) -> Huge) -> fn(Int) -> Pos
+=
+  let z: fn(Int) -> Pos = if c then a else b
+  z
+
+pub fn_edit_bad(edit q: Int, c: Bool, a: fn(Int) -> Big, b: fn(Int) -> Huge) -> fn(Int) -> Pos
+=
+  let z = if c then a else b
+  q = 1
+  z
+
+pub fn_edit_typed_ok(edit q: Int, c: Bool, a: fn(Int) -> Big, b: fn(Int) -> Huge) -> fn(Int) -> Pos
+=
+  let z: fn(Int) -> Pos = if c then a else b
+  q = 1
+  z

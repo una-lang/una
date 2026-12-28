@@ -1,0 +1,33 @@
+-- test: the field of a `ParseError` that an arm binds is an `Int`, which a guard tells apart from 0, and which is compared, computed with and shown as one in both engines
+-- spec: spec/12 §3
+-- grant: console
+-- expect: run-output "3 5 0 1"
+-- expect: run-output "at 3, twice 6, true, [3]"
+-- expect: run-output "none"
+module digits
+
+pub share(e: ParseError) -> Int
+=
+  when e
+    is NotADigit(at: v) -> if v > 0 then 10 / v else 0
+    else -> 1
+
+pub made() -> Int
+=
+  const e = NotADigit(at: 3)
+  when e
+    is NotADigit(at: v) -> if v > 0 then 10 / v else 0
+    else -> 1
+
+shown(e: ParseError) -> Text
+=
+  when e
+    is NotADigit(at: v) -> "at {v}, twice {v * 2}, {v == 3}, {[v]}"
+    else -> "none"
+
+pub main() -> Unit
+  uses @console: Console[print]
+=
+  @console.print("{made()} {share(NotADigit(at: 2))} {share(NotADigit(at: 0))} {share(NoDigits)}")
+  @console.print(shown(NotADigit(at: 3)))
+  @console.print(shown(TooLong))

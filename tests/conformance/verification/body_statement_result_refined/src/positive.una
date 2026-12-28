@@ -1,0 +1,41 @@
+-- test: a declared result whose kind has a refined field is U2001 where the body ends in a statement, so no proof rests on a value that the body does not give (spec/12 §3, spec/17 §1)
+-- spec: spec/12 §3
+-- expect: error U2001 at src/positive.una:20:3
+-- expect: error U2001 at src/positive.una:24:3
+-- expect: error U2001 at src/positive.una:30:3
+-- expect: error U2001 at src/positive.una:35:3
+module positive
+
+kind Pos = Int where it > 0
+
+kind Pair
+  a: Pos
+  b: Int
+
+noted(n: Int) -> Unit = unit
+
+pub assigned(n: Int) -> Pair
+=
+  var v = 1
+  v = n
+
+pub visited(n: Int) -> Pair
+=
+  for i in 0..<n
+    unit
+
+pub chosen(n: Int) -> Pair
+=
+  var v = 1
+  if n > 1
+    v = 2
+
+pub started(n: Int) -> Pair
+=
+  tasks
+    start noted(1)
+
+pub first(p: Pair) -> Int
+  ensures result > 0
+=
+  p.a

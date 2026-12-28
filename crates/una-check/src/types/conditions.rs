@@ -16,12 +16,16 @@
 //! so it is charged every condition. A lambda is charged where it is written: its body's
 //! bindings resolve where it is defined. Each site is linear in the `uses` it names.
 
+use std::collections::btree_map::Entry;
 use std::collections::{BTreeMap, BTreeSet};
 
-use una_diag::ObligationKind;
+use una_diag::{Code, ObligationKind};
 use una_syntax::Span;
-use una_syntax::ast::{Arg, BinaryOp, ClauseKind, Convention, Expr, ExprKind, UsesClause};
+use una_syntax::ast::{
+    Arg, BinaryOp, CapType, ClauseKind, Convention, Expr, ExprKind, Ident, UsesClause,
+};
 
+use super::Report;
 use super::authority::{Pass, Resolved, resolve_in};
 use super::check::Checker;
 use super::env::{Entity, FnAst, FnKind};
@@ -34,19 +38,62 @@ impl<'a> Checker<'_, 'a, '_> {
     pub(crate) fn enter_conditions(&mut self, clauses: &[&'a UsesClause], owner: Option<usize>) {
         let mut conditioned = BTreeSet::new();
         let mut exprs = BTreeMap::new();
+        let mut again = Vec::new();
         for clause in clauses {
             let binding = self.name(&clause.cap).to_owned();
             for (op, condition) in clause.cap_type.ops.iter().zip(&clause.cap_type.conditions) {
                 if let Some(condition) = condition {
                     let key = (binding.clone(), self.name(op).to_owned());
-                    conditioned.insert(key.clone());
+                    // A second condition on one operation is refused (`repeated_conditions`):
+                    // no edit is computed from one of the two.
+                    if !conditioned.insert(key.clone()) {
+                        again.push(key.clone());
+                    }
                     exprs.insert(key, condition);
                 }
             }
         }
+        for key in &again {
+            exprs.remove(key);
+        }
         self.conditioned = conditioned;
         self.condition_exprs = exprs;
         self.condition_owner = owner;
+    }
+
+    /// U1002 for an operation that one `uses` clause lists again where one of its entries has a
+    /// condition (`spec/05 §9` rule 8): an operation has at most one condition, which the body is
+    /// held to and the callers rely on.
+    pub(crate) fn repeated_conditions(&mut self, clause: &UsesClause) {
+        let ops = &clause.cap_type.ops;
+        for (first, second) in conditioned_again(&clause.cap_type, |op| self.name(op)) {
+            let (Some(first), Some(second)) = (ops.get(first), ops.get(second)) else {
+                continue;
+            };
+            let op = self.name(second);
+            let mut diagnostic = self.report.make(
+                Code::U1002,
+                second.span,
+                format!(
+                    "`@{}.{op}` is listed twice, and has a condition",
+                    self.name(&clause.cap)
+                ),
+            );
+            diagnostic
+                .related
+                .push(self.report.related(first.span, "first listed here"));
+            let once = listed_once(
+                &clause.cap_type,
+                op,
+                |op| self.name(op),
+                |span| Some(self.report.text(span)),
+            );
+            diagnostic.repairs.push(Report::advice(once.map_or_else(
+                || "list it once".to_owned(),
+                |once| format!("list it once: `{once}`"),
+            )));
+            self.report.push(diagnostic);
+        }
     }
 
     /// The binding of the declaration's own `uses` that `name` holds below `level`, if any:
@@ -183,10 +230,103 @@ impl<'a> Checker<'_, 'a, '_> {
         let Some(ty) = self.records.types.get(&value.span).cloned() else {
             return;
         };
-        if let Ty::Fn(function) = self.resolve(&ty).unlabeled() {
+        if let Ty::Fn(function) = self.resolve_unlabeled(&ty).unlabeled() {
             let uses = function.uses.clone();
             self.condition_needs(&uses, span, level);
         }
+    }
+}
+
+/// The operations that `cap_type` lists again where an entry of the same operation up to there
+/// has a condition: the index of the first entry and of the later one. O(n log n) for n entries.
+pub(crate) fn conditioned_again<'n>(
+    cap_type: &CapType,
+    name: impl Fn(&Ident) -> &'n str,
+) -> Vec<(usize, usize)> {
+    let mut seen: BTreeMap<&str, (usize, bool)> = BTreeMap::new();
+    let mut again = Vec::new();
+    for (index, op) in cap_type.ops.iter().enumerate() {
+        let condition = matches!(cap_type.conditions.get(index), Some(Some(_)));
+        match seen.entry(name(op)) {
+            Entry::Vacant(entry) => {
+                entry.insert((index, condition));
+            }
+            Entry::Occupied(mut entry) => {
+                let (first, conditioned) = entry.get_mut();
+                *conditioned |= condition;
+                if *conditioned {
+                    again.push((*first, index));
+                }
+            }
+        }
+    }
+    again
+}
+
+/// The one entry that lists the operation `op` of `cap_type` with every condition that its
+/// entries write, `print where n > 10 and n > 0`: its conditions as they are written, joined by
+/// `and`, each in parentheses where it binds less than `and`, after the label of its entries.
+/// `None` when its entries do not all have the same label, since the entry with one of them
+/// could read the answer lower than the entries do together, and when a part is not on one line
+/// or has no text: an entry that says less than what is written is never proposed.
+pub(crate) fn listed_once<'n, 't>(
+    cap_type: &CapType,
+    op: &str,
+    name: impl Fn(&Ident) -> &'n str,
+    text: impl Fn(Span) -> Option<&'t str>,
+) -> Option<String> {
+    let line = |span: Span| text(span).filter(|part| !part.is_empty() && !part.contains('\n'));
+    let mut same: Option<Option<&str>> = None;
+    let mut conditions: Vec<String> = Vec::new();
+    for (index, _) in cap_type
+        .ops
+        .iter()
+        .enumerate()
+        .filter(|(_, ident)| name(ident) == op)
+    {
+        let label = match cap_type.gives.get(index) {
+            Some(Some(label)) => Some(line(label.span)?),
+            _ => None,
+        };
+        if *same.get_or_insert(label) != label {
+            return None;
+        }
+        if let Some(Some(condition)) = cap_type.conditions.get(index) {
+            let written = line(condition.span)?;
+            let written = if binds_as_and(condition) {
+                written.to_owned()
+            } else {
+                format!("({written})")
+            };
+            if !conditions.contains(&written) {
+                conditions.push(written);
+            }
+        }
+    }
+    let mut once = op.to_owned();
+    if let Some(label) = same.flatten() {
+        once.push_str(" gives ");
+        once.push_str(label);
+    }
+    if !conditions.is_empty() {
+        once.push_str(" where ");
+        once.push_str(&conditions.join(" and "));
+    }
+    Some(once)
+}
+
+/// Whether `expr` is an operand of `and` as it is written, without parentheses.
+fn binds_as_and(expr: &Expr) -> bool {
+    match &expr.kind {
+        ExprKind::Binary { op, .. } => !matches!(op, BinaryOp::Implies | BinaryOp::Or),
+        ExprKind::Name(_)
+        | ExprKind::Literal(_)
+        | ExprKind::Paren(_)
+        | ExprKind::Unary { .. }
+        | ExprKind::Field { .. }
+        | ExprKind::Call { .. }
+        | ExprKind::MethodCall { .. } => true,
+        _ => false,
     }
 }
 
@@ -523,7 +663,63 @@ pub(crate) fn tokens(text: &str) -> Vec<String> {
 
 #[cfg(test)]
 mod tests {
-    use super::tokens;
+    use super::{listed_once, tokens};
+
+    /// What [`listed_once`] proposes for `write` in the clause `@log: Log[<ops>]`.
+    fn once(ops: &str) -> Option<String> {
+        let text = format!("@log: Log[{ops}]");
+        let mut sources = una_syntax::SourceDb::new();
+        let file = sources.add("ita.una", text.as_bytes());
+        let mut interner = una_syntax::Interner::new();
+        let place = |start: usize, end: usize| (start, end);
+        let clause = una_syntax::parse_uses_clause(&text, file, &place, &text, &mut interner)
+            .unwrap_or_else(|errors| panic!("{text}: {errors:?}"));
+        listed_once(
+            &clause.cap_type,
+            "write",
+            |op| interner.resolve(op.name),
+            |span| text.get(span.start..span.end),
+        )
+    }
+
+    #[test]
+    fn an_operation_listed_once_keeps_every_condition_and_the_label() {
+        let same = |ops: &str, expected: &str| assert_eq!(once(ops).as_deref(), Some(expected));
+        same(
+            "write where n > 10, write where n > 0",
+            "write where n > 10 and n > 0",
+        );
+        same("write, write where n > 10", "write where n > 10");
+        same(
+            "write where n > 10, write where n > 10",
+            "write where n > 10",
+        );
+        same(
+            "write where a or b, read, write where not c",
+            "write where (a or b) and not c",
+        );
+        same(
+            "write gives internal where n > 10, write gives internal where n > 0",
+            "write gives internal where n > 10 and n > 0",
+        );
+        // A text literal stays as it is written.
+        same(
+            "write where s == \"a  b\", write",
+            "write where s == \"a  b\"",
+        );
+    }
+
+    #[test]
+    fn no_entry_is_proposed_that_says_less_than_what_is_written() {
+        for ops in [
+            "write gives internal where n > 10, write gives secret where n > 0",
+            "write gives internal where n > 10, write where n > 0",
+            "write where n > 10, write gives internal",
+            "write where (n >\n 10), write",
+        ] {
+            assert_eq!(once(ops), None, "{ops}");
+        }
+    }
 
     #[test]
     fn conditions_compare_token_for_token_without_layout() {

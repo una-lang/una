@@ -1,0 +1,21 @@
+-- test: the twin of `via_time_start_first_of` whose `via` computes on `public` data only: accepted (spec/31 §1 rule 5 item 6)
+-- spec: spec/27 §11
+-- expect: ok
+module app
+
+import release (shown)
+import std.host (Exchange)
+
+hold(exchange: internal Exchange) -> Unit = unit
+
+guarded(exchange: internal Exchange) -> Int
+=
+  tasks
+    start hold(exchange)
+  1
+
+pub respond(exchange: internal Exchange, n: Int) -> secret Int
+=
+  first of
+    guarded(exchange)
+    shown(n)

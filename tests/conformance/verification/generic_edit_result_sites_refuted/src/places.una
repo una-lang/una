@@ -1,0 +1,45 @@
+-- test: the function that a call with an `edit` argument returns takes the numbers of that place, wherever its value goes: a binder, a binder with a type, a variable and the value that `if none` unwraps each refuse it as a function of every number, and a binder of its own type accepts it (ADR 0103 rules 4 and 5, edition 0.5)
+-- spec: spec/12 §3
+-- expect: error U5001 at src/places.una:22:13
+-- expect: error U5001 at src/places.una:27:30
+-- expect: error U5001 at src/places.una:33:7
+-- expect: error U5001 at src/places.una:38:13
+module places
+
+pub kind Pos = Int where it > 0
+
+check[T](edit x: T) -> fn(T) -> Bool = fn(y) -> true
+
+maybe[T](edit x: T) -> Option[fn(T) -> Bool]
+=
+  const g: fn(T) -> Bool = fn(y) -> true
+  Some(g)
+
+every(n: Int) -> Bool = true
+
+pub a_binder(edit n: Pos) -> fn(Int) -> Bool
+=
+  const g = check(edit n)
+  g
+
+pub a_binder_with_a_type(edit n: Pos) -> fn(Int) -> Bool
+=
+  const g: fn(Int) -> Bool = check(edit n)
+  g
+
+pub a_variable(edit n: Pos) -> fn(Int) -> Bool
+=
+  var g: fn(Int) -> Bool = every
+  g = check(edit n)
+  g
+
+pub unwrapped(edit n: Pos) -> fn(Int) -> Bool
+=
+  const g = maybe(edit n)
+    if none use every
+  g
+
+pub its_own_type(edit n: Pos) -> fn(Pos) -> Bool
+=
+  const g: fn(Pos) -> Bool = check(edit n)
+  g

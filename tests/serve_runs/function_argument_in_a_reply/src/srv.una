@@ -1,0 +1,56 @@
+module srv
+
+import std.host (Exchange, HttpServer, Reply, Request)
+
+pub capability Sink
+  op put(x: Int) -> Unit
+
+pub handler keep() for Sink
+  op put(x) = unit
+
+stored(n: Int) -> Unit
+  uses @k: Sink[put]
+=
+  @k.put(n)
+
+--- One installation and one operation for each call.
+local(part: internal Text) -> internal Int
+=
+  stored(1) with @k = keep()
+  part.len
+
+--- Answers with the number of the path's segments, each given to `local` by name: how many
+--- there are is `internal`, so the calls record no event and take no number (`spec/26 §6`
+--- rule 4).
+pub handle(request: internal Request) -> internal Reply
+=
+  let parts = request.segments.map(each: local)
+  Reply(status: 200, headers: [], body: "{parts.len}")
+
+--- Says that the server stopped, after every request drained.
+pub on_stop() -> Unit
+  uses @console: Console[print]
+=
+  stored(2) with @k = keep()
+  @console.print("stopped")
+
+answer(exchange: internal Exchange) -> Unit
+  uses @server: HttpServer[reply]
+=
+  let reply = handle(exchange.request)
+  @server.reply(to: exchange.right, reply: reply)
+    if error use unit
+
+pub main() -> Unit
+  uses @server: HttpServer[next, reply]
+  uses @console: Console[print]
+  diverges
+=
+  tasks
+    for ever
+      let next = attempt @server.next()
+      when next
+        is Ok(exchange) ->
+          start answer(exchange)
+        is Err(failure) -> unit
+  on_stop()

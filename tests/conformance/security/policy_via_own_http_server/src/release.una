@@ -1,0 +1,21 @@
+-- test: a capability of the package that is itself named `HttpServer` is not the host's: a `via` may perform an operation of it that gives no reply right, in a package that has reply rights (twin of policy_via_close) (rule 10)
+-- spec: spec/07 §5
+-- expect: ok
+trusted module release
+
+pub capability HttpServer
+  op close() -> Unit
+
+pub policy look
+  from secret Int
+  to Int
+  via work
+  purpose "a test"
+  owner privacy
+
+work(n: secret Int) -> Int
+  uses @server: HttpServer[close]
+=
+  if n > 2
+    @server.close()
+  0

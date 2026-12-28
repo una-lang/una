@@ -532,7 +532,7 @@ const RUNTIME: &[(&str, usize, bool)] = &[
     ("una_rt_field", 2, true),
     ("una_rt_take_field", 2, true),
     ("una_rt_tag", 1, true),
-    ("una_rt_closure_code", 1, true),
+    ("una_rt_closure_code", 3, true),
     ("una_rt_count", 1, true),
     ("una_rt_list_len", 1, true),
     ("una_rt_equal_at", 3, true),
@@ -649,7 +649,7 @@ const RUNTIME: &[(&str, usize, bool)] = &[
     ("una_rt_first_of", 2, true),
     ("una_rt_together_status", 0, true),
     ("una_rt_tasks_begin", 3, true),
-    ("una_rt_start_task", 3, true),
+    ("una_rt_start_task", 4, true),
     ("una_rt_tasks_end", 1, false),
     ("una_rt_range", 4, true),
     ("una_rt_clock_now", 0, true),
@@ -676,7 +676,7 @@ const RUNTIME: &[(&str, usize, bool)] = &[
     ("una_rt_serve_next", 1, true),
     ("una_rt_serve_reply", 3, true),
     ("una_rt_serve_close", 1, true),
-    ("una_rt_serve_drive", 3, true),
+    ("una_rt_serve_drive", 4, true),
     ("una_rt_serve_answer", 5, true),
     ("una_rt_event", 2, true),
     ("una_rt_push_op", 2, false),
@@ -840,6 +840,10 @@ struct Callee {
     /// The constraint of each type parameter: each one but `None` takes a type descriptor
     /// after the parameters (`spec/20 §7`).
     constraints: Vec<Constraint>,
+    /// What the word of its result holds, from its Core result type: a tuple when it has `edit`
+    /// parameters (`spec/17 §4`). Each caller compares it with its binder's type
+    /// ([`lower::same_word`]).
+    result: lower::Kind,
 }
 
 /// The convention of an entry of a package function (ADR 0107 rules 1, 4 and 7, #3319).
@@ -1138,6 +1142,7 @@ impl<'p> Emitter<'p> {
         let callee = Callee {
             entry,
             raw,
+            result: lower::result_kind(&body)?,
             uses: body.uses.clone(),
             constraints: body.constraints.clone(),
         };

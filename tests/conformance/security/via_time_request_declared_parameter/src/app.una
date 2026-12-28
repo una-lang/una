@@ -1,0 +1,12 @@
+-- test: a policy `from secret Int` whose `via` declares its parameter `Int` (spec/07 §5 rule 4) and makes a request on a grant with limits: the policy can hold `secret` data by its declaration, which counts in the label of the requests that the program can leave running (spec/26 §7 rule 5 item 6), so the request is refused
+-- spec: spec/27 §11
+-- expect: error U4001 at src/release.una:13:25
+module app
+
+import release (shown)
+
+pub both(n: Int) -> Int
+  uses @http: Http[get]
+=
+  const b = shown(n)
+  b

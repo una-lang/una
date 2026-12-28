@@ -1,0 +1,63 @@
+-- test: what a nested call into a boundary is given counts for the call around it too: a function that a finished call used, a handler granted by name, a lambda given to a handler; a binding of the outer call's own is unseen only by the calls inside it (ADR 0093 rules 3, 5 and 15)
+-- spec: spec/05 §4
+-- expect: error U3021 at src/app/main.una:43:3
+-- expect: error U3021 at src/app/main.una:53:26
+-- expect: error U3021 at src/app/main.una:58:3
+-- expect: error U3021 at src/app/main.una:58:43
+-- expect: error U3021 at src/app/main.una:63:29
+module app.main
+
+import app.log (Log)
+import vendor.inner (inner_loud, inner_of)
+import vendor.outer (outer_id, outer_log, outer_of)
+
+local_of(n: Int, f: fn(Int) -> Int) -> Int
+  uses of f
+=
+  f(n)
+
+local_loud(n: Int, f: fn(Int) -> Int uses @console: Console[print]) -> Int
+=
+  f(n) with @console = local_mute()
+
+handler local_mute() for Console
+  op print(line) = unit
+
+say(n: Int) -> Int
+  uses @console: Console[print]
+=
+  @console.print("{n}")
+  n
+
+handler loud() for Log
+  uses @console: Console[print]
+  op write(n) = say(n)
+
+handler relay(g: fn(Int) -> Int uses @console: Console[print]) for Log
+  uses @console: Console[print]
+  op write(n) = g(n)
+
+pub finished_call(n: Int) -> Int
+  uses @console: Console[print]
+=
+  outer_id(inner_loud(n, f: say))
+
+by_name(n: Int) -> Int
+  uses @log: Log[write]
+=
+  outer_of(n, f: fn(m) -> inner_of(m, f: fn(k) -> @log.write(k)))
+
+pub handler_by_name(n: Int) -> Int
+  uses @console: Console[print]
+=
+  by_name(n) with @log = loud()
+
+pub handler_argument(n: Int) -> Int
+  uses @console: Console[print]
+=
+  outer_log(n) with @log = relay(fn(k) -> inner_of(k, f: say))
+
+pub binding_of_the_call(n: Int) -> Int
+  uses @console: Console[print]
+=
+  inner_loud(n, f: fn(m) -> inner_loud(m, f: say))

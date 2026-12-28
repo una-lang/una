@@ -1,0 +1,12 @@
+-- test: the same program as `serve_section_depth_via_request` with a `public` constant: only the length of the body, which is `internal`, decides the depth, and an answer may depend on `internal` data, so it is accepted
+-- spec: spec/31 §7
+-- expect: ok
+module app
+
+import release (shown)
+import std.host (Reply, Request)
+
+pub handle(request: internal Request) -> internal Reply
+=
+  const t = shown(0 - request.body.len)
+  Reply(status: 200, headers: [], body: "ok")

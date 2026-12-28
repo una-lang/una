@@ -1,0 +1,19 @@
+-- test: a join of two functions in a field is refused at the join when its own type gives less than the field asks, though each branch gives enough (ADR 0103, amendment of 2026-12-08, edition 0.1)
+-- spec: spec/12 §3
+-- expect: error U5001 at 19:41
+module join_whole_function_refuted
+
+pub kind Pos = Int where it > 0
+
+pub kind Ten = Int where it > 9
+
+pub kind Fix
+  run: fn(Pos) -> Pos
+
+same(p: Pos) -> Pos = p
+
+low(p: Pos) -> Ten = if p > 9 then p else 10
+
+pub one_type(k: Int) -> Fix = Fix(run: if k > 0 then low else low)
+
+pub two_types(k: Int) -> Fix = Fix(run: if k > 0 then same else low)

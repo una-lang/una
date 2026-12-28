@@ -1,0 +1,44 @@
+-- test: `update` of a `Map` and of a `HashMap` calls its function once, and a `for` around it runs it again: its lambda starts under the floor of the place where it is written, the loop's, so a `public` print before a recursion on `internal` data is U4002; the twin `security/task_depth_lambda_update_once` is accepted (ADR 0117 amendment of 2026-12-24)
+-- spec: spec/27 §8
+-- expect: error U4002 at src/order.una:28:56
+-- expect: error U4002 at src/order.una:36:56
+module order
+
+import std.collections (HashMap, empty_hash_map)
+
+deep(n: internal Int) -> internal Int
+=
+  if n <= 0
+    0
+  else
+    1 + deep(n - 1)
+
+one(k: Int, key: internal Int) -> internal Int
+  uses @console: Console[print]
+=
+  @console.print("{k}")
+  deep(key * 3000)
+
+ordered(key: internal Int) -> Unit
+  uses @console: Console[print]
+=
+  const rows: List[Int] = [1, 2, 3]
+  var m: Map[Int, internal Int] = empty_map()
+  for k in rows
+    edit m.update(key: 1, initial: 0, change: fn(v) -> one(k, key: key))
+
+hashed(key: internal Int) -> Unit
+  uses @console: Console[print]
+=
+  const rows: List[Int] = [1, 2, 3]
+  var m: HashMap[Int, internal Int] = empty_hash_map()
+  for k in rows
+    edit m.update(key: 1, initial: 0, change: fn(v) -> one(k, key: key))
+
+pub main() -> Unit
+  uses @console: Console[print]
+=
+  const key: internal Int = 1
+  tasks
+    start ordered(key)
+    start hashed(key)

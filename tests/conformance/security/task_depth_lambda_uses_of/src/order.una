@@ -1,0 +1,36 @@
+-- test: a lambda given to a function of the package that calls it once starts under the depth floor of the place where it is written: its `public` print after a recursion on `internal` data is U4002 (ADR 0117 amendment of 2026-12-24)
+-- spec: spec/27 §8
+-- expect: error U4002 at src/order.una:28:32
+module order
+
+deep(n: internal Int) -> internal Int
+=
+  if n <= 0
+    0
+  else
+    1 + deep(n - 1)
+
+say(k: Int) -> Int
+  uses @console: Console[print]
+=
+  @console.print("{k}")
+  k
+
+apply(f: fn(Int) -> Int, k: Int) -> Int
+  uses of f
+=
+  f(k)
+
+worker(key: internal Int) -> Unit
+  uses @console: Console[print]
+=
+  const d = deep(key * 3000)
+  const shown = apply(fn(k) -> say(k), k: 1)
+  unit
+
+pub main() -> Unit
+  uses @console: Console[print]
+=
+  const key: internal Int = 1
+  tasks
+    start worker(key)

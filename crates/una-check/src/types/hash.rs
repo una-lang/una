@@ -131,7 +131,7 @@ impl Checker<'_, '_, '_> {
     /// `same_entries` needs to compare the values (ADR 0119 rule 11); a type parameter's need
     /// joins the function's constraints (`spec/20 §3`).
     fn same_entries_values(&mut self, value: &Ty, span: Span) {
-        let resolved = self.resolve(value);
+        let resolved = self.resolve_unlabeled(value);
         if self.facts.has_function(&resolved) || self.facts.unequal(&resolved).is_some() {
             let shown = self.show(&resolved);
             self.report.error(
@@ -275,7 +275,7 @@ impl Checker<'_, '_, '_> {
             let place_top = match place.unlabeled() {
                 Ty::Coll(Coll::HashMap, place_kv) => place_kv.first().map_or_else(
                     || place.top_label(),
-                    |k| place.top_label().join(&k.every_label(&kinds)),
+                    |k| place.top_label().join(&k.compared_label(&kinds)),
                 ),
                 _ => place.top_label(),
             };
@@ -452,7 +452,7 @@ impl Checker<'_, '_, '_> {
             let place_top = match place.unlabeled() {
                 Ty::Coll(Coll::HashSet, place_args) => {
                     place_args.iter().fold(place.top_label(), |label, arg| {
-                        label.join(&arg.every_label(&kinds))
+                        label.join(&arg.compared_label(&kinds))
                     })
                 }
                 _ => place.top_label(),

@@ -1,0 +1,12 @@
+-- test: the `main` of a single file whose `requires` clause holds by itself is accepted
+-- spec: spec/04 §2, §8
+-- grant: console
+-- expect: ok
+-- expect: run-output "3"
+module conformance.verification.main_requires_single_file_proven
+
+pub main() -> Unit
+  requires 1 < 2
+  uses @console: Console[print]
+=
+  @console.print("3")

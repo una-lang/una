@@ -1,0 +1,29 @@
+-- test: the value of a `when` on a value of a type parameter `T` has every label of its type argument, and so has what it decides: U4001 at the update of a binding of type `T`, and at the result of a call that is `public`, in edition 0.6
+-- spec: spec/07 §7
+-- expect: error U4001 at src/rules.una:24:9
+-- expect: error U4001 at src/rules.una:27:31
+module rules
+
+kind Card
+  number: Int
+  code: secret Int
+
+chosen[T](x: T, y: T) -> T
+=
+  const known = when x
+    else -> Some(y)
+  const r = if known is Some then y else x
+  r
+
+kept[T](x: T, y: T) -> T
+=
+  const known = when x
+    else -> Some(y)
+  var s = x
+  if known is Some
+    s = y
+  s
+
+pub f(p: secret Int) -> Int = chosen(Card(number: 1, code: p), y: Card(number: 2, code: p)).number
+
+pub g(p: secret Int) -> Int = kept(Card(number: 1, code: p), y: Card(number: 2, code: p)).number

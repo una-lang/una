@@ -1,6 +1,8 @@
--- test: the direct twin of `keys_handler_task_switch_generic`: a Keys handler calls a function under a branch on `data`, in a program that starts tasks, and that check point is U4002 (spec/27 §8 rule 5, spec/14 §3, #1684, #2865)
+-- test: the direct twin of `keys_handler_task_switch_generic`: a Keys handler calls a function under a branch on `data`, in a program that starts tasks, and that check point is U4002 (spec/27 §8 rule 5, spec/14 §3, #1684, #2865); the handler performs an operation of the capability it serves, a cycle of the call graph, so the operation after the branch stands under the depth floor too, whose label is that of `data`, and so does the print after the call that reaches it (ADR 0117 amendment of 2026-12-11, B.1)
 -- spec: spec/27 §8
--- expect: error U4002 at src/order.una:12:7
+-- expect: error U4002 at src/order.una:14:7
+-- expect: error U4002 at src/order.una:15:5
+-- expect: error U4002 at src/order.una:30:3
 module order
 
 noop() -> Unit = unit

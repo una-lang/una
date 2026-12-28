@@ -1,0 +1,11 @@
+-- test: a function type under twenty kinds that take their argument in a function is compared once at each position, and the same type flows (ADR 0103 rule 4, ADR 0046 rule 1)
+-- spec: spec/12 §3
+-- expect: ok
+module deep
+
+pub kind Pos = Int where it > 0
+
+pub kind C[T]
+  run: fn(T) -> Int
+
+pub same(c: C[C[C[C[C[C[C[C[C[C[C[C[C[C[C[C[C[C[C[C[fn(Pos) -> Int]]]]]]]]]]]]]]]]]]]]) -> C[C[C[C[C[C[C[C[C[C[C[C[C[C[C[C[C[C[C[C[fn(Pos) -> Int]]]]]]]]]]]]]]]]]]]] = c

@@ -1,0 +1,33 @@
+-- test: `limits_between_type_parameter_outcome` on `public` data: accepted
+-- spec: spec/27 §9
+-- expect: ok
+module rules
+
+fetch(url: Text) -> Unit
+  uses @http: Http[get]
+=
+  const outcome = attempt @http.get(url, headers: [], key_name: None)
+  unit
+
+g[T: Eq](x: T, y: T) -> Unit
+  uses @keys: Keys[hmac]
+  fails KeyError
+=
+  const word = if x == y then "a" else "b"
+  const d = @keys.hmac(key_name: "k", data: word)
+    if error pass
+  unit
+
+pub go(url: Text, key: Int) -> Unit
+  uses @keys: Keys[hmac]
+  uses @http: Http[get]
+=
+  g(1, y: 5)
+    if error use unit
+  fetch(url)
+  fetch(url)
+
+pub main() -> Unit
+  uses @console: Console[print]
+=
+  @console.print("KEY")

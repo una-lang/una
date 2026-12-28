@@ -1,0 +1,20 @@
+-- test: the program calls the policy before its first `start` and gives the task the value that the policy releases: the recursion runs in no started task, so it is accepted
+-- spec: spec/27 §8
+-- expect: ok
+module app
+
+import release (shown)
+import std.host (Console)
+
+job(t: Int) -> Unit
+  uses @console: Console[print]
+=
+  @console.print("{t}")
+
+pub main() -> Unit
+  uses @console: Console[print]
+=
+  const t = shown(1)
+  tasks
+    start job(t)
+  @console.print("end")

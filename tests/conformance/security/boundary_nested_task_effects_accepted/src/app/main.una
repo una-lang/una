@@ -1,0 +1,25 @@
+-- test: nested calls into boundaries whose ceilings allow the operation are accepted in a branch of `first of` and under `within` (ADR 0093 rules 3 and 5)
+-- spec: spec/05 §4
+-- expect: ok
+module app.main
+
+import app.note (Note)
+import std.time (millisecond)
+import vendor.inner (inner_of)
+
+two() -> Int = 2
+
+pub in_first_of(n: Int) -> restricted Int
+  uses @note: Note[add]
+=
+  const r = first of
+    inner_of(n, f: fn(m) -> inner_of(m, f: fn(k) -> @note.add(k)))
+    two()
+  r
+
+pub in_within(n: Int) -> restricted Int
+  uses @note: Note[add]
+=
+  const r = inner_of(n, f: fn(m) -> inner_of(m, f: fn(k) -> @note.add(k))) within 5000 * millisecond
+    if error use 0
+  r

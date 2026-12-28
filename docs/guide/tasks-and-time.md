@@ -150,6 +150,8 @@ pub send_all(orders: List[Int]) -> Unit
         if error use skipped(order)
 ```
 
+A started task whose call depth can depend on data above `public`, such as a recursion over an `internal` list, writes no events to the trace, and neither does a task started in the same `tasks` block as such a call; `una report` names each such `start` with a line `no trace events` (`spec/27 §7` rule 4).
+
 ## A time limit: `within`
 
 `e within d` gives `e` at most `d` to finish (`spec/27 §5`). It stands after the expression of a statement or a binding, or after `attempt`:

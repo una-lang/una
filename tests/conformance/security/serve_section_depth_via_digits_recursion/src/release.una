@@ -1,0 +1,37 @@
+trusted module release
+
+const pin: secret Int = 1234
+
+digit(n: Int, i: Int) -> Int
+=
+  if i == 0
+    n / 1000 mod 10
+  else if i == 1
+    n / 100 mod 10
+  else if i == 2
+    n / 10 mod 10
+  else
+    n mod 10
+
+pub policy opens
+  from internal Int
+  to Bool
+  via matches
+  purpose "a test"
+  owner tests
+
+compare(guess: Int, code: Int, i: Int) -> Bool
+=
+  if i >= 4
+    true
+  else if digit(guess, i: i) == digit(code, i: i)
+    compare(guess, code: code, i: i + 1)
+  else
+    false
+
+matches(guess: Int) -> Bool
+=
+  if guess >= 1000 and guess <= 9999
+    compare(guess, code: pin, i: 0)
+  else
+    false

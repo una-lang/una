@@ -193,3 +193,9 @@ C1 rule 5's "no `race` or `select`" and rule 13's deferral of timeouts give way 
 - Status: Accepted by the Owner on 2026-12-09 (decision 67), with the amendment it points to.
 
 A pointer. The amendment of ADR 0123 of 2026-12-09, section B, makes one exception to C5 item 3: whether a task that holds reply rights was canceled before it ended is in the model, since the host's auto-answer turns it into a status the peer reads, and IF6 checks the labels that decide it (#2856, `spec/19 §3` rule 3).
+
+## Amendment (2026-12-24, ADR 0117): a started task whose starter ends alone, and C5 item 3
+
+- Status: Accepted by the Owner on 2026-12-26, decision 216, with the amendment it points to.
+
+A pointer. Clause 3 of the amendment of ADR 0117 of 2026-12-24 on the tasks that a started task leaves behind makes one more exception to C5 item 3: whether a started task is canceled because a task that it descends from ended alone is in the model (`spec/19 §3` rule 3).

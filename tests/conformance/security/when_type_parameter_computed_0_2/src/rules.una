@@ -1,0 +1,28 @@
+-- test: a computation that starts from the value of a `when` on a value of a type parameter `T` does not take the label of `T` that this value has: U4001, in edition 0.2
+-- spec: spec/07 §7
+-- expect: error U4001 at src/rules.una:13:37
+-- expect: error U4001 at src/rules.una:13:40
+-- expect: error U4001 at src/rules.una:19:9
+-- expect: error U4001 at src/rules.una:27:12
+module rules
+
+folded[T](x: T) -> Int
+=
+  let first = when x
+    else -> 1
+  [2, 3].fold(initial: first, step: fn(sum, item) -> sum + item)
+
+updated[T](x: T) -> Int
+=
+  let edit sum = when x
+    else -> 1
+  sum = sum + 2
+  sum
+
+repeated[T](x: T) -> Text
+=
+  let edit text = when x
+    else -> "a"
+  for i in 0..<3
+    text = "{text}b"
+  text

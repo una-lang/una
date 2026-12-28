@@ -1,0 +1,12 @@
+ita task_switch_name_to_dependency
+  version 0.1.0
+  edition 0.5
+
+needs
+  fns from path "deps/fns"
+    accept name
+
+run
+  entry main
+  grants
+    console

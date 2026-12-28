@@ -1,0 +1,8 @@
+ita probe
+  version 0.1.0
+  edition 0.6
+
+run
+  entry fields
+  grants
+    console

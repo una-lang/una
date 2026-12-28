@@ -1,0 +1,26 @@
+-- test: the refinement of a field holds where there is a value the field belongs to, so on a path without that value it says nothing: the payload of an `Option` and of a sum, in edition 0.6
+-- spec: spec/12 §3
+-- expect: error U5001 at src/paths.una:18:16
+-- expect: error U5001 at src/paths.una:25:19
+module paths
+
+kind Never = Int where it > 0 and it < 0
+
+kind Rec
+  n: Never
+
+kind Shape = Leaf(k: Int) | Node(rec: Rec)
+
+pub option(o: Option[Rec]) -> Int
+  ensures result == 2
+=
+  when o
+    is None -> 1
+    is Some(v) -> if v.n > 5 then 2 else 2
+
+pub either(t: Shape) -> Int
+  ensures result == 2
+=
+  when t
+    is Leaf(k) -> 1
+    is Node(rec) -> if rec.n > 5 then 2 else 2

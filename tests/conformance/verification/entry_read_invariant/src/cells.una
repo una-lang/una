@@ -1,0 +1,20 @@
+-- test: a value read from an `Entry` keeps the refinements of its own type at a type argument that is not covariant: a `Cell[Pos]`, whose function takes a `Pos`, is no `Cell[Int]` (ADR 0103 rule 4)
+-- spec: spec/12 §3
+-- expect: error U5001 at src/cells.una:14:24
+-- expect: error U5001 at src/cells.una:19:24
+module cells
+
+pub kind Pos = Int where it > 0
+
+pub kind Cell[T]
+  f: fn(T) -> Int
+
+pub from_key(e: Entry[Cell[Pos], Int]) -> Int
+=
+  const c: Cell[Int] = e.key
+  c.f(0)
+
+pub from_value(e: Entry[Int, Cell[Pos]]) -> Int
+=
+  const c: Cell[Int] = e.value
+  c.f(0)

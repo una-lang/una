@@ -1,0 +1,44 @@
+-- test: an operation whose error kind holds an `Exchange` is U4005 in the `uses` of a `via`: its failure would give the reply right (rule 10)
+-- spec: spec/07 §5
+-- expect: error U4005 at src/release.una:26:20
+trusted module release
+
+import std.host (Exchange)
+
+pub kind Refused = Closed | Later(exchange: internal Exchange)
+
+pub capability Desk
+  op pick() -> Int
+    fails Refused
+
+pub policy look
+  from Int
+  to Int
+  via work
+  purpose "a test"
+  owner privacy
+
+key(n: Int) -> secret Int = n
+
+drop_it(e: internal Exchange) -> Unit = unit
+
+work(n: Int) -> Int
+  uses @desk: Desk[pick]
+=
+  const got = attempt @desk.pick()
+  when got
+    is Ok(found) -> found
+    is Err(failure) -> kept(key(3), failure: failure)
+
+kept(n: Int, failure: Refused) -> Int
+=
+  when failure
+    is Closed -> 0
+    is Later(e) -> moved(n, e: e)
+
+moved(n: Int, e: internal Exchange) -> Int
+=
+  if n > 2
+    tasks
+      start drop_it(e)
+  0

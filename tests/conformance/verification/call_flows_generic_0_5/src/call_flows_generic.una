@@ -1,0 +1,53 @@
+-- test: the result of a generic function has the caller's type arguments at its nested positions: a refined argument is accepted, an unrefined one is refuted (ADR 0103 rule 5)
+-- spec: spec/17 §4
+-- expect: error U5001 at src/call_flows_generic.una:40:37
+-- expect: error U5001 at src/call_flows_generic.una:52:44
+module call_flows_generic
+
+pub kind Pos = Int where it > 0
+
+pub head_of[T](edit seen: Int, xs: List[T]) -> Option[T]
+=
+  seen = seen + 1
+  xs.first
+
+pub same[T](edit seen: Int, xs: List[T]) -> List[T]
+=
+  seen = seen + 1
+  xs
+
+pub swap[T](edit xs: List[T], ys: List[T]) -> List[T]
+=
+  const before = xs
+  xs = ys
+  before
+
+pub first_ok(xs: List[Pos]) -> Option[Pos]
+=
+  var n = 0
+  const r: Option[Pos] = head_of(edit n, xs)
+  r
+
+pub same_ok(xs: List[Pos]) -> List[Pos]
+=
+  var n = 0
+  const r: List[Pos] = same(edit n, xs)
+  r
+
+pub same_bad(xs: List[Int]) -> List[Pos]
+=
+  var n = 0
+  const r: List[Pos] = same(edit n, xs)
+  r
+
+pub swap_ok(xs: List[Pos], ys: List[Pos]) -> List[Pos]
+=
+  var mine: List[Pos] = xs
+  const r: List[Pos] = swap(edit mine, ys)
+  r
+
+pub swap_bad(xs: List[Int], ys: List[Pos]) -> List[Pos]
+=
+  var mine: List[Pos] = ys
+  const r: List[Pos] = swap(edit mine, ys: xs)
+  r

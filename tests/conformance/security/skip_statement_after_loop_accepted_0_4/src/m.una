@@ -1,0 +1,18 @@
+-- test: an effect after a loop whose body has a `skip` as a statement is checked under the program counter from before the loop
+-- spec: spec/26 §3
+-- expect: ok
+module m
+
+pub after_a_statement(s: secret Bool) -> Unit
+  uses @console: Console[print]
+  diverges
+=
+  let edit y: secret Int = 0
+  let edit n = 0
+  for ever
+    stop when n > 1
+    n = n + 1
+    if s
+      skip
+    y = 5
+  @console.print("statement {n}")

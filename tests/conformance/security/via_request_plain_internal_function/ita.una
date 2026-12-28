@@ -1,0 +1,10 @@
+ita via_request_plain_internal_function
+  version 0.1.0
+  edition 0.5
+
+run
+  entry app
+  grants
+    console
+    http "https://api.example.com" get
+    env

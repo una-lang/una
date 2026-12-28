@@ -1,0 +1,11 @@
+-- test: the header of a dependency lists an operation twice with a condition: U1002 at the second entry, in the dependency, where a locked function of the root gives it the capability
+-- spec: spec/05 §9
+-- expect: error U1002 at deps/util/src/lib.una:4:46
+module m
+
+import util.lib (low)
+
+pub calls(n: Int) -> Unit
+  uses @console: Console[print where n > 10]
+=
+  low(n) with @console = @console

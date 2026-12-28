@@ -207,6 +207,41 @@ fn an_operation_without_a_condition_gets_the_locked_one() {
 }
 
 #[test]
+fn an_operation_listed_twice_gets_the_description_at_each_entry_and_no_edit() {
+    // `[set_price, set_price]` is accepted without a condition, and one written on both
+    // entries, or on one of them, is U1002 (`spec/05 §9` rule 8).
+    let root = package(
+        "listed-twice",
+        LOCK,
+        &format!(
+            "pub update(sku: Int, cents: Int, dry_run: Bool) -> Unit\n  uses @catalog: Catalog[set_price, price, set_price]\n{GUARDED}"
+        ),
+    );
+    let before = read(&root, "src/shop.una");
+    let found = locks(&root);
+    assert_eq!(found.len(), 2, "{found:#?}");
+    for diagnostic in &found {
+        assert_eq!(diagnostic["code"], "U3023", "{found:#?}");
+        let repair = &diagnostic["repairs"][0];
+        assert!(repair["edit"].is_null(), "an edit: {repair:#?}");
+        assert!(
+            repair["description"].as_str().unwrap().starts_with(RESTORE),
+            "{repair:#?}"
+        );
+        assert!(
+            repair["description"]
+                .as_str()
+                .unwrap()
+                .contains(", and list `set_price` once"),
+            "{repair:#?}"
+        );
+    }
+    let document = fix(&root);
+    assert_eq!(applied(&document), Vec::new(), "{document:#?}");
+    assert_eq!(read(&root, "src/shop.una"), before);
+}
+
+#[test]
 fn a_weaker_condition_is_kept_and_conjoined() {
     // The header's condition holds `or`; the parentheses keep the conjunction.
     let root = package(

@@ -1,0 +1,160 @@
+-- test: a text bound before a `for ever`, and read of all later code only by its `on stop` block, keeps its value there while the body appends to another binding of it beside a `together`, a `together for` or a started task, by a call under a `within`, in a `for ever within`, and in a started task that the failure of its `tasks` statement cancels, in both engines (spec/26 §5 and §7, spec/27, ADR 0116 rule 10)
+-- spec: spec/26 §5
+-- grant: console
+-- expect: run-output "abc!yg 1g"
+-- expect: run-output "abc!yyg 2g"
+-- expect: run-output "together: abc! abc!yy"
+-- expect: run-output "[\"abc!y0\", \"abc!y1\"]"
+-- expect: run-output "[\"abc!yy0\", \"abc!yy1\"]"
+-- expect: run-output "together for: abc! abc!yy"
+-- expect: run-output "task 1"
+-- expect: run-output "task 2"
+-- expect: run-output "tasks: abc! abc!yy"
+-- expect: run-output "within: abc! abc!yyyy"
+-- expect: run-output "for ever within: abc! abc!yy"
+module kept
+
+import std.time (second)
+
+pub kind Broken = | Snapped
+
+grow(t: Text) -> Text = "{t}g"
+
+--- Appends to its argument in place.
+append(edit t: Text) -> Unit
+=
+  t = "{t}y"
+
+say(line: Text) -> Unit
+  uses @console: Console[print]
+=
+  @console.print(line)
+
+--- The body appends, then a `together` reads what it made.
+beside_together(word: Text) -> Unit
+  uses @console: Console[print]
+  diverges
+=
+  const first = "{word}!"
+  var t = first
+  var n = 0
+  for ever
+    stop when n == 2
+    n = n + 1
+    t = "{t}y"
+    together
+      const a = grow(t)
+      const b = grow("{n}")
+    @console.print("{a} {b}")
+  on stop
+    @console.print("together: {first} {t}")
+
+--- The body appends, then a `together for` reads what it made.
+beside_together_for(word: Text) -> Unit
+  uses @console: Console[print]
+  diverges
+=
+  const first = "{word}!"
+  var t = first
+  var n = 0
+  for ever
+    stop when n == 2
+    n = n + 1
+    t = "{t}y"
+    const each = together for i in 0..<2
+      "{t}{i}"
+    @console.print("{each}")
+  on stop
+    @console.print("together for: {first} {t}")
+
+--- The body appends inside a `tasks` block, beside a started task.
+beside_tasks(word: Text) -> Unit
+  uses @console: Console[print]
+  diverges
+=
+  const first = "{word}!"
+  var t = first
+  var n = 0
+  for ever
+    stop when n == 2
+    n = n + 1
+    tasks
+      start say("task {n}")
+      t = "{t}y"
+  on stop
+    @console.print("tasks: {first} {t}")
+
+--- The body's append is a call under a `within`.
+under_within(word: Text) -> Unit
+  uses @console: Console[print]
+  diverges
+=
+  const first = "{word}!"
+  var t = first
+  var n = 0
+  for ever
+    stop when n == 2
+    n = n + 1
+    t = "{t}y"
+    append(edit t) within 60 * second
+      if error use unit
+  on stop
+    @console.print("within: {first} {t}")
+
+--- The loop has a deadline of its own.
+with_deadline(word: Text) -> Unit
+  uses @console: Console[print]
+  diverges
+=
+  const first = "{word}!"
+  var t = first
+  var n = 0
+  for ever within 60 * second
+    stop when n == 2
+    n = n + 1
+    t = "{t}y"
+  on stop
+    @console.print("for ever within: {first} {t}")
+
+--- Runs until its task is canceled. The block prints only a text that is not the one bound: a
+--- task canceled before its first turn runs no block, which native code allows.
+looping(word: Text) -> Unit
+  uses @console: Console[print]
+  diverges
+=
+  const first = "{word}!"
+  var t = first
+  for ever
+    t = if t.len < 100 then "{t}y" else t
+  on stop
+    if first != "abc!"
+      @console.print("cut task: {first}")
+
+--- Fails, which cancels the started task. No clock orders the two: the interpreter gives a ready
+--- task its turn after 1024 check points of another (spec/27 §8 rule 2), and the count passes
+--- that many times over, so there the task is in its loop.
+canceling(word: Text) -> Unit
+  uses @console: Console[print]
+  fails Broken
+  diverges
+=
+  tasks
+    start looping(word)
+    var n = 0
+    for i in 0..<20000
+      n = n + 1
+    if n == 20000
+      fail Snapped
+  unit
+
+pub main() -> Unit
+  uses @console: Console[print]
+  diverges
+=
+  beside_together("abc")
+  beside_together_for("abc")
+  beside_tasks("abc")
+  under_within("abc")
+  with_deadline("abc")
+  canceling("abc")
+    if error use unit

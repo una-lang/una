@@ -1,0 +1,24 @@
+-- test: the condition of a capability operation is proven on every path that performs it: the refinement of a field of the payload of an `Option` says nothing on the path without the payload
+-- spec: spec/05 §3
+-- expect: error U5001 at src/gate.una:18:5
+module gate
+
+kind Never = Int where it > 0 and it < 0
+
+kind Rec
+  n: Never
+
+claimed(o: Option[Rec], go: Bool) -> Unit
+  uses @console: Console[print where go]
+=
+  const k = when o
+    is None -> 0
+    is Some(v) -> if v.n > 5 then 1 else 1
+  if k == 0
+    @console.print("ran")
+  unit
+
+pub main() -> Unit
+  uses @console: Console[print]
+=
+  claimed(None, go: false)

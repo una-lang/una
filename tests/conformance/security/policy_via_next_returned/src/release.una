@@ -1,0 +1,28 @@
+-- test: a `via` that takes an exchange with `next` and returns it is U4005 at the operation: it could give the reply right away first, and neither `from` nor a `reply` in its `uses` would show it (rule 10)
+-- spec: spec/07 §5
+-- expect: error U4005 at src/release.una:20:28
+trusted module release
+
+import std.host (Exchange, HttpServer, ServeError)
+
+pub policy look
+  from Int
+  to internal Exchange
+  via work
+  purpose "a test"
+  owner privacy
+
+key(n: Int) -> secret Int = n
+
+drop_it(e: internal Exchange) -> Unit = unit
+
+work(n: Int) -> internal Exchange
+  uses @server: HttpServer[next]
+  fails ServeError
+=
+  const e = @server.next()
+    if error pass
+  if key(3) > 2
+    tasks
+      start drop_it(e)
+  e

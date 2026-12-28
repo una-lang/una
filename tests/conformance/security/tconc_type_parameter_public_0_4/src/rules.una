@@ -1,0 +1,49 @@
+-- test: the twin of `tconc_type_parameter_0_4` whose tasks compute on `Int` data: nothing labeled runs beside the deadlines, so both outcomes are `public`: accepted
+-- spec: spec/27 §11
+-- expect: ok
+module rules
+
+import std.time (millisecond)
+
+count(n: Int) -> Int
+=
+  let edit t = 0
+  for i in 0..<n
+    t = if t > 1000 then 0 else t + 1
+  t
+
+in_time[T](n: T) -> Bool
+=
+  let r = attempt count(3000) within 15 * millisecond
+  r.is_ok()
+
+met[U](n: U) -> Bool
+=
+  let r = attempt count(3000) within 15 * millisecond
+  r.is_ok()
+
+report(n: Int) -> Unit
+  uses @console: Console[print]
+=
+  let a = in_time(n)
+  let b = met(n)
+  @console.print("{a} {b}")
+
+find[T: Eq](xs: List[T], x: T) -> Unit
+=
+  for i in 0..<2000
+    let f = xs.contains(item: x)
+    unit
+
+beside(xs: List[Int], x: Int) -> Unit
+  uses @console: Console[print]
+=
+  tasks
+    start report(1)
+    start find(xs, x: x)
+
+pub main() -> Unit
+  uses @console: Console[print]
+=
+  let key = 1
+  beside([0, 1], x: key)

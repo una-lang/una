@@ -1,0 +1,19 @@
+-- test: the same program as `task_depth_via_start_argument` with a `public` constant: accepted
+-- spec: spec/27 §8
+-- expect: ok
+module app
+
+import release (shown)
+import std.host (Console)
+
+say(n: Int) -> Unit
+  uses @console: Console[print]
+=
+  @console.print("{n}")
+
+pub main() -> Unit
+  uses @console: Console[print]
+=
+  tasks
+    start say(shown(1))
+  @console.print("end")

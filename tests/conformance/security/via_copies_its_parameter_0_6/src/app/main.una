@@ -1,0 +1,29 @@
+-- test: a `via` function without conventions changes a local copy, and its policy gives its declared result, for each result type
+-- spec: spec/07 §5
+-- grant: console
+-- expect: ok
+-- expect: run-output "7"
+-- expect: run-output "false"
+-- expect: run-output "seven"
+-- expect: run-output "[7]"
+-- expect: run-output "[\"seven\"]"
+-- expect: run-output "Some(7)"
+-- expect: run-output "7"
+-- expect: run-output "7 seven"
+module app.main
+
+import app.keys (count, flag, items, maybe, name, names, shown, taken)
+
+pub main() -> Unit
+  uses @console: Console[print]
+=
+  const hidden: secret Int = 123456
+  const record = shown(hidden)
+  @console.print("{count(hidden)}")
+  @console.print("{flag(hidden)}")
+  @console.print("{name(hidden)}")
+  @console.print("{items(hidden)}")
+  @console.print("{names(hidden)}")
+  @console.print("{maybe(hidden)}")
+  @console.print("{taken(hidden)}")
+  @console.print("{record.count} {record.name}")

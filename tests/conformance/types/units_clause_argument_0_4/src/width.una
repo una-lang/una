@@ -1,0 +1,83 @@
+-- test: in a clause a computed term of a measured type, and a literal, is an Int of its unit, so it is not an argument, a receiver or a key where a fixed-width type is declared
+-- spec: spec/18 §2
+-- expect: error U2001 at src/width.una:33:20
+-- expect: error U2001 at src/width.una:38:20
+-- expect: error U2001 at src/width.una:43:14
+-- expect: error U2001 at src/width.una:48:21
+-- expect: error U2001 at src/width.una:53:18
+-- expect: error U2001 at src/width.una:58:20
+-- expect: error U2001 at src/width.una:63:20
+-- expect: error U2001 at src/width.una:68:20
+-- expect: error U2001 at src/width.una:73:20
+-- expect: error U2001 at src/width.una:76:23
+-- expect: error U2001 at src/width.una:81:23
+module width
+
+pub measure Cent
+
+pub measure Euro = 100 * Cent
+
+pub kind Few = U8 of Cent where it <= 10
+
+pub kind Bad = | No
+
+predicate opaque small(y: U8 of Cent) -> Bool = y.magnitude() < 100
+
+predicate opaque signed(y: I64 of Cent) -> Bool = y.magnitude() < 100
+
+predicate opaque few(y: Few) -> Bool = y.magnitude() < 5
+
+minus(x: U8 of Cent) -> U8 of Cent
+  fails Bad
+=
+  checked(x, small(-it)) else fail No
+
+parens(x: U8 of Cent) -> U8 of Cent
+  fails Bad
+=
+  checked(x, small((-it))) else fail No
+
+receiver(x: U8 of Cent) -> U8 of Cent
+  fails Bad
+=
+  checked(x, (-it).small()) else fail No
+
+wide(x: I64 of Cent) -> I64 of Cent
+  fails Bad
+=
+  checked(x, signed(-it)) else fail No
+
+refined(x: Few) -> Few
+  fails Bad
+=
+  checked(x, few(-it)) else fail No
+
+converted(x: U8 of Euro) -> U8 of Euro
+  fails Bad
+=
+  checked(x, small(it.convert())) else fail No
+
+beyond(x: U8 of Cent) -> U8 of Cent
+  fails Bad
+=
+  checked(x, small(300)) else fail No
+
+below(x: U8 of Cent) -> U8 of Cent
+  fails Bad
+=
+  checked(x, small(-1)) else fail No
+
+literal(x: U8 of Cent) -> U8 of Cent
+  fails Bad
+=
+  checked(x, small(5)) else fail No
+
+pub held(m: Map[U8 of Cent, Int], k: U8 of Cent) -> Int
+  requires m.has(key: -k)
+=
+  m.len
+
+pub held_literal(m: Map[U8 of Cent, Int]) -> Int
+  requires m.has(key: 5)
+=
+  m.len

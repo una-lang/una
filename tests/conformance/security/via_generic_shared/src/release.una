@@ -1,0 +1,36 @@
+trusted module release
+
+const pin: secret Int = 40
+
+ask(url: Text) -> Unit
+  uses @http: Http[get]
+=
+  const reply = attempt @http.get(url, headers: [], key_name: None)
+  unit
+
+find[T: Eq](xs: List[T], x: T) -> Unit
+=
+  for i in 0..<2000
+    const f = xs.contains(item: x)
+    unit
+
+pub beside[T: Eq](xs: List[T], x: T, url: Text) -> Int
+  uses @http: Http[get]
+=
+  tasks
+    start ask(url)
+    start find(xs, x: x)
+  1
+
+pub policy verdict
+  from Int
+  to Int
+  via decide
+  purpose "a test of the timing rules"
+  owner privacy
+
+decide(k: Int) -> Int
+  uses @http: Http[get]
+=
+  const b = beside([0, 1], x: k, url: "http://127.0.0.1:8080")
+  if k == pin then b else 0

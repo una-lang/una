@@ -1,0 +1,44 @@
+-- test: a task that runs `for ever` keeps its `public` effects beside a recursion that has a `start` of its own (ADR 0117 amendment of 2026-12-24, T)
+-- spec: spec/27 §8
+-- expect: ok
+module order
+
+deep(n: internal Int) -> internal Int
+=
+  if n <= 0
+    0
+  else
+    1 + deep(n - 1)
+
+say(k: Int) -> Unit
+  uses @console: Console[print]
+=
+  @console.print("{k}")
+
+down(key: internal Int) -> Unit
+=
+  const r = deep(key)
+  unit
+
+beat() -> Unit
+  uses @console: Console[print]
+  diverges
+=
+  for ever
+    @console.print("beat")
+
+worker(key: internal Int) -> Unit
+  uses @console: Console[print]
+  diverges
+=
+  tasks
+    start beat()
+    start down(key)
+
+pub main() -> Unit
+  uses @console: Console[print]
+  diverges
+=
+  const key: internal Int = 90
+  tasks
+    start worker(key)

@@ -1,0 +1,57 @@
+-- test: each path of a test's `do` line is proved to have the type of the line, which is the type of `result`: a path whose function takes fewer numbers is refused at the line, and paths of one type pass (`spec/08 §2` rule 4, ADR 0037 rule 2, ADR 0103 rule 4, edition 0.3)
+-- spec: spec/12 §3
+-- expect: error U5001 at src/do_line_paths.una:37:18
+-- expect: error U5001 at src/do_line_paths.una:48:46
+module do_line_paths
+
+pub kind Pos = Int where it > 0
+
+given_true(b: Bool) -> Bool = b
+
+count(n: Pos) -> Int = 100 / n
+
+same(n: Int) -> Int = n
+
+to_count() -> fn(Pos) -> Int = count
+
+to_same() -> fn(Int) -> Int = same
+
+at_zero(f: fn(Int) -> Int) -> Bool = f(0) == 0
+
+at_one(f: fn(Pos) -> Int) -> Bool = f(1) > 0
+
+--- `put` takes `T`, so an argument of `Sink` compares both ways.
+pub kind Sink[T]
+  put: fn(T) -> Int
+
+counter() -> Sink[Pos] = Sink(put: fn(n) -> count(n))
+
+copier() -> Sink[Int] = Sink(put: fn(n) -> n)
+
+put_zero(s: Sink[Int]) -> Bool = s.put(0) == 0
+
+put_one(s: Sink[Pos]) -> Bool = s.put(1) > 0
+
+test "a function that takes fewer numbers on one path"
+  do if given_true(false) then to_same() else to_count()
+  expect at_zero(result)
+
+test "the same function type on both paths"
+  do if given_true(false) then to_same() else to_same()
+  expect at_zero(result)
+
+test "the same refined function type on both paths"
+  do if given_true(false) then to_count() else to_count()
+  expect at_one(result)
+
+test "an argument that is refined on one path"
+  do if given_true(false) then copier() else counter()
+  expect put_zero(result)
+
+test "the same argument on both paths"
+  do if given_true(false) then copier() else copier()
+  expect put_zero(result)
+
+test "the same refined argument on both paths"
+  do if given_true(false) then counter() else counter()
+  expect put_one(result)

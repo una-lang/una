@@ -1,0 +1,12 @@
+trusted module release
+
+pub policy shown
+  from Int
+  to Int
+  via written
+  purpose "a test"
+  owner tests
+
+plus(n: Int) -> Int = n + 1
+
+written(n: Int) -> Int = plus(n) + [n].map(each: fn(x) -> plus(x)).len

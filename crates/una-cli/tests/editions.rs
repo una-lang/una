@@ -88,6 +88,28 @@ const EXPECTED_DIFFERENCES_0_4: &[Difference04] = &[
         added: &[("U4003", "src/leak.una:15:18")],
         removed: &[],
     },
+    // `spec/07 §7` rule 8: from edition 0.4 a value of another type that a `when` on a value of a
+    // type parameter `T` gives has the label `T*`, where it had `T`. What it decides carries that
+    // label to the caller, and to an update of a binding of type `T` under it.
+    Difference04 {
+        case: "security/when_type_parameter_choice_0_3",
+        added: &[
+            ("U4001", "src/rules.una:23:9"),
+            ("U4001", "src/rules.una:26:31"),
+        ],
+        removed: &[],
+    },
+    // The same rule: a computation that starts from such a value is accepted from edition 0.4.
+    Difference04 {
+        case: "security/when_type_parameter_computed_0_3",
+        added: &[],
+        removed: &[
+            ("U4001", "src/rules.una:13:37"),
+            ("U4001", "src/rules.una:13:40"),
+            ("U4001", "src/rules.una:19:9"),
+            ("U4001", "src/rules.una:27:12"),
+        ],
+    },
     // ADR 0123 rule 0 (`spec/31 §1`): `std.host` exports `HttpServer` from edition 0.4.
     Difference04 {
         case: "names/host_server_import_0_3",
@@ -718,12 +740,12 @@ fn ita_packages(dir: &Path, out: &mut Vec<PathBuf>) {
 }
 
 /// The exit status and the code and `file:line:col` of each diagnostic of `una --json check .`
-/// on a fresh copy of `package` at `work`, its `ita.una` naming `edition`.
+/// on a fresh copy of `package` at `work`, its `ita.una` naming `edition`, and the document.
 fn ita_check_as(
     package: &Path,
     work: &Path,
     edition: &str,
-) -> (Option<i32>, Vec<(String, String)>) {
+) -> (Option<i32>, Vec<(String, String)>, Value) {
     if work.exists() {
         std::fs::remove_dir_all(work).unwrap();
     }
@@ -784,7 +806,7 @@ fn ita_check_as(
     } else {
         output.status.code()
     };
-    (status, sites)
+    (status, sites, document)
 }
 
 /// The edition line of `ita.una` that moves a package to edition `0.5`.
@@ -952,9 +974,9 @@ fn every_edition_0_4_package_checks_the_same_in_edition_0_5() {
                                 .find(|difference| difference.case == name);
                             let added = listed.map_or(&[][..], |difference| difference.added);
                             let removed = listed.map_or(&[][..], |difference| difference.removed);
-                            let (status_0_4, mut before) =
+                            let (status_0_4, mut before, document_0_4) =
                                 ita_check_as(package, &work, ITA_EDITION_0_4);
-                            let (status_0_5, mut after) =
+                            let (status_0_5, mut after, document_0_5) =
                                 ita_check_as(package, &work, ITA_EDITION_0_5);
                             let mut missing = Vec::new();
                             for (list, wanted, which) in [
@@ -981,6 +1003,9 @@ fn every_edition_0_4_package_checks_the_same_in_edition_0_5() {
                             } else {
                                 Ok(())
                             };
+                            let result = result.map_err(|why| {
+                                why + &unknowns([("0.4", &document_0_4), ("0.5", &document_0_5)])
+                            });
                             (name.clone(), result)
                         })
                         .collect::<Vec<_>>()
@@ -1224,8 +1249,10 @@ fn listed_difference(
     if difference.change == Change06::Stricter && !difference.removed.is_empty() {
         return Err("a stricter difference removes no diagnostic".to_owned());
     }
-    let mut old = sites(&serde_json::from_slice(&before.1).unwrap());
-    let mut new = sites(&serde_json::from_slice(&after.1).unwrap());
+    let document_0_5: Value = serde_json::from_slice(&before.1).unwrap();
+    let document_0_6: Value = serde_json::from_slice(&after.1).unwrap();
+    let mut old = sites(&document_0_5);
+    let mut new = sites(&document_0_6);
     let mut missing = Vec::new();
     for (list, wanted, which) in [
         (&mut new, difference.added, "added"),
@@ -1241,10 +1268,15 @@ fn listed_difference(
         }
     }
     if !missing.is_empty() {
-        Err(format!("lacks the listed {}", missing.join(", ")))
+        Err(format!(
+            "lacks the listed {}{}",
+            missing.join(", "),
+            unknowns([("0.5", &document_0_5), ("0.6", &document_0_6)])
+        ))
     } else if old != new {
         Err(format!(
-            "edition 0.6 reports {new:?} besides the listed diagnostics, and edition 0.5 {old:?}"
+            "edition 0.6 reports {new:?} besides the listed diagnostics, and edition 0.5 {old:?}{}",
+            unknowns([("0.5", &document_0_5), ("0.6", &document_0_6)])
         ))
     } else if new.is_empty() && after.0 != Some(0) {
         Err(format!(
@@ -1475,7 +1507,8 @@ fn moves_to_0_5(package: &Path, work: &Path, listed: bool) -> Result<(), String>
         .collect();
     if codes_0_4 != codes_0_5 {
         return Err(format!(
-            "edition 0.5 after una fix reports {codes_0_5:?}, and edition 0.4 {codes_0_4:?}"
+            "edition 0.5 after una fix reports {codes_0_5:?}, and edition 0.4 {codes_0_4:?}{}",
+            unknowns([("0.4", &before), ("0.5", &after)])
         ));
     }
     if status_0_4 != status_0_5 {
@@ -1706,12 +1739,14 @@ fn compare_migrated(
             }
             if !missing.is_empty() {
                 Err(format!(
-                    "edition 0.4 lacks the listed {}",
-                    missing.join(", ")
+                    "edition 0.4 lacks the listed {}{}",
+                    missing.join(", "),
+                    unknowns([("0.3", &before), ("0.4", &after)])
                 ))
             } else if gained != kept {
                 Err(format!(
-                    "edition 0.4 reports {gained:?} besides the listed diagnostics, and edition 0.3 {kept:?}"
+                    "edition 0.4 reports {gained:?} besides the listed diagnostics, and edition 0.3 {kept:?}{}",
+                    unknowns([("0.3", &before), ("0.4", &after)])
                 ))
             } else {
                 Ok(())
@@ -1830,6 +1865,53 @@ fn sites(document: &Value) -> Vec<(String, String)> {
             )
         })
         .collect()
+}
+
+/// A line for each U5002 of the `documents` of a comparison that failed, each document named by
+/// its edition: where the obligation is in that edition's modules, and the diagnostic's message,
+/// which ends with the reason that the solver gave. Empty when no obligation is unknown.
+fn unknowns(documents: [(&str, &Value); 2]) -> String {
+    let mut lines = String::new();
+    for (edition, document) in documents {
+        for diagnostic in document["diagnostics"].as_array().unwrap() {
+            if diagnostic["code"] == "U5002" {
+                lines.push_str(&format!(
+                    "\n  edition {edition}, U5002 at {}: {}",
+                    location(&diagnostic["primary"]),
+                    diagnostic["message"].as_str().unwrap()
+                ));
+            }
+        }
+    }
+    lines
+}
+
+/// The message of a comparison that fails names the reason of each unknown obligation, here the
+/// step budget, on the side that reports it, and adds nothing when no obligation is unknown.
+#[test]
+fn a_failed_comparison_shows_the_reason_of_an_unknown_obligation() {
+    let work = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join("editions_unknown_reason");
+    if work.exists() {
+        std::fs::remove_dir_all(&work).unwrap();
+    }
+    copy_dir(
+        &conformance().join("verification/step_budget_unknown"),
+        &work,
+    );
+    let output = una_in(&work, &["--json", "check", "."]);
+    std::fs::remove_dir_all(&work).unwrap();
+    let unknown: Value = serde_json::from_slice(&output.stdout).unwrap();
+    let clean = serde_json::json!({ "diagnostics": [] });
+    let shown = unknowns([("0.3", &unknown), ("0.4", &clean)]);
+    assert!(
+        shown.starts_with("\n  edition 0.3, U5002 at src/budget.una:")
+            && shown
+                .lines()
+                .skip(1)
+                .all(|line| line.contains(" could not be proven (") && line.ends_with(')')),
+        "{shown}"
+    );
+    assert_eq!(unknowns([("0.3", &clean), ("0.4", &clean)]), "");
 }
 
 /// A dependency of edition 0.4 under a root of edition 0.5 is read under its own edition (ADR

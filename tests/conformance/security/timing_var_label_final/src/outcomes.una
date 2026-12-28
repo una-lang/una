@@ -1,0 +1,19 @@
+-- test: the label of a position that a `var` leaves to inference does not rise to a timing label: the outcome of a `within` whose timing label is `secret` is U4001 where it is added (spec/27 §5 rule 8, ADR 0117 IF2) (also spec/17 §2)
+-- spec: spec/27 §5
+-- expect: error U4001 at src/outcomes.una:18:9
+module outcomes
+
+import std.time (millisecond)
+
+spin(key: secret Int) -> Int
+=
+  const spent = [1, 2].map(each: fn(v) -> v + key)
+  1
+
+pub gathered(key: secret Int) -> Int
+=
+  var out = []
+  const r = spin(key) within 300 * millisecond
+    if error use 0
+  out = out.append(item: r)
+  out.len

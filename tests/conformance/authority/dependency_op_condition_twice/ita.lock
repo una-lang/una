@@ -1,0 +1,16 @@
+-- Written by `una ita`; do not edit.
+lock 2
+
+solver
+  encoding "una-smt-1"
+  name "z3"
+  version "5.1.0"
+  logic "QF_UFLIA"
+  steps 5000000
+  seed 0
+
+package util 0.1.0
+  from path "deps/util"
+  digest "sha256:45a9bd4ff5372d2af5446a2ef8666d1fb88bab60dc16f0b0622c354d4d19499a"
+  granted by case may Console[print]
+  uses "Console[print]"

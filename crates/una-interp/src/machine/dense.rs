@@ -22,7 +22,7 @@ use una_syntax::Span;
 
 use super::{Abort, Flow, Machine, Stop, fault, none, precondition, some};
 use crate::copies;
-use crate::value::{Dense, DenseKind, Elements, Value};
+use crate::value::{Dense, DenseKind, Elements, Value, checked_count, element_count};
 
 /// Whether the prelude function `name` is a constructor or a method of dense values.
 pub(super) fn is_dense(name: &str) -> bool {
@@ -164,9 +164,17 @@ fn bad<'p>(name: &str) -> Stop<'p> {
 /// `usize`. A dimension beyond what this machine can index is refused by the memory budget,
 /// U6003, whatever the element count: one rule for every shape, so a dimension the program
 /// reads back is always the exact one it gave.
-fn dimension<'p>(value: Option<&Value<'p>>, name: &str, over: Stop<'p>) -> Result<usize, Stop<'p>> {
+fn dimension<'p>(
+    value: Option<&Value<'p>>,
+    name: &str,
+    span: Span,
+    over: Stop<'p>,
+) -> Result<usize, Stop<'p>> {
     match value {
-        Some(Value::Int(n)) if n.sign() == una_core::bigint::Sign::Minus => Err(bad(name)),
+        Some(Value::Int(n)) if n.sign() == una_core::bigint::Sign::Minus => Err(precondition(
+            "a dense value of a negative length, which its precondition excludes",
+            span,
+        )),
         Some(Value::Int(n)) => match usize::try_from(n) {
             Ok(n) if isize::try_from(n).is_ok() => Ok(n),
             _ => Err(over),
@@ -496,12 +504,9 @@ impl<'p> Machine<'p, '_> {
         let name = if filled { "tensor_filled" } else { "tensor" };
         let mut shape = Vec::with_capacity(rank);
         for k in 0..rank {
-            shape.push(dimension(args.get(k), name, self.over(span))?);
+            shape.push(dimension(args.get(k), name, span, self.over(span))?);
         }
-        let n = shape
-            .iter()
-            .try_fold(1_usize, |n, length| n.checked_mul(*length))
-            .ok_or_else(|| self.over(span))?;
+        let n = checked_count(&shape).ok_or_else(|| self.over(span))?;
         let elements = if filled {
             let value = args.get(rank).ok_or_else(|| bad(name))?;
             self.filled(n, value, span)?
@@ -626,15 +631,15 @@ impl<'p> Machine<'p, '_> {
     }
 
     fn array_filled(&self, args: &[Value<'p>], span: Span) -> Flow<'p> {
-        let n = dimension(args.first(), "array_filled", self.over(span))?;
+        let n = dimension(args.first(), "array_filled", span, self.over(span))?;
         let value = args.get(1).ok_or_else(|| bad("array_filled"))?;
         let elements = self.filled(n, value, span)?;
         Ok(compact(DenseKind::Array, vec![n], elements))
     }
 
     fn matrix(&self, args: &[Value<'p>], span: Span) -> Flow<'p> {
-        let rows = dimension(args.first(), "matrix", self.over(span))?;
-        let columns = dimension(args.get(1), "matrix", self.over(span))?;
+        let rows = dimension(args.first(), "matrix", span, self.over(span))?;
+        let columns = dimension(args.get(1), "matrix", span, self.over(span))?;
         let Some(Value::List(items)) = args.get(2) else {
             return Err(bad("matrix"));
         };
@@ -649,8 +654,8 @@ impl<'p> Machine<'p, '_> {
     }
 
     fn matrix_filled(&self, args: &[Value<'p>], span: Span) -> Flow<'p> {
-        let rows = dimension(args.first(), "matrix_filled", self.over(span))?;
-        let columns = dimension(args.get(1), "matrix_filled", self.over(span))?;
+        let rows = dimension(args.first(), "matrix_filled", span, self.over(span))?;
+        let columns = dimension(args.get(1), "matrix_filled", span, self.over(span))?;
         let value = args.get(2).ok_or_else(|| bad("matrix_filled"))?;
         let n = rows.checked_mul(columns).ok_or_else(|| self.over(span))?;
         let elements = self.filled(n, value, span)?;
@@ -1189,12 +1194,9 @@ impl<'p> Machine<'p, '_> {
                 let rank = rank.ok_or_else(|| bad(method))?;
                 let mut shape = Vec::with_capacity(rank);
                 for k in 1..=rank {
-                    shape.push(dimension(args.get(k), method, self.over(span))?);
+                    shape.push(dimension(args.get(k), method, span, self.over(span))?);
                 }
-                let n = shape
-                    .iter()
-                    .try_fold(1_usize, |n, length| n.checked_mul(*length))
-                    .ok_or_else(|| self.over(span))?;
+                let n = checked_count(&shape).ok_or_else(|| self.over(span))?;
                 if n != receiver.count() {
                     return Err(precondition(
                         "`reshape` to another number of elements, which its precondition excludes",
@@ -1234,7 +1236,7 @@ impl<'p> Machine<'p, '_> {
                     .filter(|(k, _)| *k != axis)
                     .map(|(_, length)| *length)
                     .collect();
-                let n: usize = shape.iter().product();
+                let n = element_count(&shape).ok_or_else(|| self.over(span))?;
                 let element = |p: usize| -> Result<f64, Stop<'p>> {
                     let mut at = [0_usize; 8];
                     let mut rest = p;
@@ -1306,10 +1308,7 @@ impl<'p> Machine<'p, '_> {
                         .filter(|(k, _)| *k != other_axis)
                         .map(|(_, length)| *length),
                 );
-                let n = shape
-                    .iter()
-                    .try_fold(1_usize, |n, length| n.checked_mul(*length))
-                    .ok_or_else(|| self.over(span))?;
+                let n = checked_count(&shape).ok_or_else(|| self.over(span))?;
                 let element = |p: usize| -> Result<f64, Stop<'p>> {
                     // The result's indices: the remaining axes of t, then those of u.
                     let mut out = [0_usize; 16];

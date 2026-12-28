@@ -1,0 +1,25 @@
+-- test: a `stop` or `skip` outside a loop is U2034 alone, also where its block gives a result or a binding its value (ADR 0116 rule 6)
+-- spec: spec/26 §3
+-- expect: error U2034 at src/misplaced.una:11:5
+-- expect: error U2034 at src/misplaced.una:17:3
+-- expect: error U2034 at src/misplaced.una:24:5
+module misplaced
+
+pub passed(n: Int) -> Int
+=
+  if n > 1
+    skip
+  else
+    3
+
+pub ended(n: Int) -> Int
+=
+  stop
+
+pub bound(n: Int) -> Int
+=
+  const x: Int = if n > 1
+    3
+  else
+    skip
+  x

@@ -1,0 +1,71 @@
+-- test: a value flows into the type of the binder that takes it, whatever expression makes it: each _bad function is refuted at the value and each _ok twin accepted (ADR 0037 rule 2)
+-- spec: spec/12 §3
+-- expect: error U5001 at src/binder_flows.una:26:3
+-- expect: error U5001 at src/binder_flows.una:39:5
+-- expect: error U5001 at src/binder_flows.una:52:11
+-- expect: error U5001 at src/binder_flows.una:64:16
+module binder_flows
+
+pub kind Pos = Int where it > 0
+
+pub kind Rule
+  run: fn(Int) -> Pos
+  name: Text
+
+pub kind Book
+  rule: Rule
+  size: Int
+
+any(k: Int) -> fn(Int) -> Int = fn(x) -> x - k
+
+positive(k: Int) -> fn(Int) -> Pos = fn(x) -> if x > k and x > 0 then x else 1
+
+pub tail_bad(edit n: Int) -> fn(Int) -> Pos
+=
+  n = 1
+  any(7)
+
+pub tail_ok(edit n: Int) -> fn(Int) -> Pos
+=
+  n = 1
+  positive(7)
+
+pub branch_bad(edit n: Int, c: Bool) -> fn(Int) -> Pos
+=
+  n = 1
+  if c
+    positive(7)
+  else
+    any(7)
+
+pub branch_ok(edit n: Int, c: Bool) -> fn(Int) -> Pos
+=
+  n = 1
+  if c
+    positive(7)
+  else
+    positive(8)
+
+pub field_bad(rule: Rule) -> Rule
+=
+  var r = rule
+  r.run = any(7)
+  r
+
+pub field_ok(rule: Rule) -> Rule
+=
+  var r = rule
+  r.run = positive(7)
+  r
+
+pub nested_field_bad(book: Book) -> Book
+=
+  var b = book
+  b.rule.run = any(7)
+  b
+
+pub nested_field_ok(book: Book) -> Book
+=
+  var b = book
+  b.rule.run = positive(7)
+  b

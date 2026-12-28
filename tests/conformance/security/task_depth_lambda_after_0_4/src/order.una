@@ -1,0 +1,32 @@
+-- test: in edition 0.4 too, a lambda starts under the depth floor of the place where it is written: its `public` print after a recursion that `internal` data decide is U4002 (ADR 0117 amendment of 2026-12-24)
+-- spec: spec/27 §8
+-- expect: error U4002 at src/order.una:24:39
+module order
+
+deep(n: internal Int) -> internal Int
+=
+  if n <= 0
+    0
+  else
+    1 + deep(n - 1)
+
+say(k: Int) -> Int
+  uses @console: Console[print]
+=
+  @console.print("{k}")
+  k
+
+worker(key: internal Int) -> Unit
+  uses @console: Console[print]
+=
+  let rows: List[Int] = [1, 2, 3]
+  let d = deep(key * 3000)
+  let shown = rows.map(each: fn(k) -> say(k))
+  unit
+
+pub main() -> Unit
+  uses @console: Console[print]
+=
+  let key: internal Int = 1
+  tasks
+    start worker(key)

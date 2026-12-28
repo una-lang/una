@@ -1,0 +1,12 @@
+-- test: the `via` compares the four digits of a guess with those of a `secret` constant in a `for` loop over `0..<4` whose body only picks a value, with no early end, and a guess that has not four digits is wrong from the start: the same steps and the same calls for every guess and every constant, so it is accepted
+-- spec: spec/31 §7
+-- expect: ok
+module app
+
+import release (opens)
+import std.host (Reply, Request)
+
+pub handle(request: internal Request) -> internal Reply
+=
+  const status = if opens(request.body.len) then 200 else 403
+  Reply(status: status, headers: [], body: "answer")

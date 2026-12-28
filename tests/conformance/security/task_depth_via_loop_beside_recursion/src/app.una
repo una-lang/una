@@ -1,0 +1,25 @@
+-- test: the task calls a policy without recursion from a `for` loop, with a `secret` constant, and an unrelated recursion of the program calls function values: no recursion reaches the call, so it is accepted
+-- spec: spec/27 §8
+-- expect: ok
+module app
+
+import release (shown)
+import std.host (Console)
+
+each(n: Int, f: fn(Int) -> Int) -> Int = if n <= 0 then 0 else f(n) + each(n - 1, f: f)
+
+job() -> Unit
+  uses @console: Console[print]
+=
+  var t = 0
+  for i in 0..<3
+    t = shown(i)
+  @console.print("after")
+
+pub main() -> Unit
+  uses @console: Console[print]
+=
+  const e = each(3, f: fn(x) -> x)
+  tasks
+    start job()
+  @console.print("{e}")

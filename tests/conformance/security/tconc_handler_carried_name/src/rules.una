@@ -1,0 +1,38 @@
+-- test: two handlers of `Keys` that both name the carried parameter `data`: work on the first's `data` beside a call of the second labels the second's deadline by the first's, which is not its own `data`: U4001 at its answer
+-- spec: spec/27 §11
+-- expect: error U4001 at src/rules.una:29:8
+module rules
+
+import std.time (millisecond)
+
+count(n: Int) -> Int
+=
+  var t = 0
+  for i in 0..<n
+    t = if t > 1000 then 0 else t + 1
+  t
+
+same[T: Eq](x: T, y: T) -> Unit
+=
+  for i in 0..<20000
+    const f = x == y
+    unit
+
+handler timed() for Keys
+  uses @keys: Keys[hmac]
+  op hmac(key_name, data) =
+    const early = @keys.hmac(key_name: "k", data: "early")
+      if error pass
+    const late = @keys.hmac(key_name: "k", data: "late")
+      if error pass
+    const r = attempt count(3000) within 15 * millisecond
+    if r.is_ok() then early else late
+
+handler outer() for Keys
+  uses @keys: Keys[hmac]
+  op hmac(key_name, data) =
+    together
+      const a = same(data, y: "x")
+      const b = @keys.hmac(key_name: "k", data: "same")
+        if error pass
+    b

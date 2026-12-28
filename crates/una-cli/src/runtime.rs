@@ -1115,14 +1115,7 @@ pub(crate) fn entry_main<'a>(
         return None;
     }
     let main = main_of(&analysis.program, entry)?;
-    matches!(
-        main.result,
-        Type::Base {
-            base: Base::Unit,
-            ..
-        }
-    )
-    .then_some(main)
+    main.is_host_main().then_some(main)
 }
 
 /// Whether one of the functions `names` of `module` that start the run uses the host's

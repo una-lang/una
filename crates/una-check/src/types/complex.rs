@@ -118,7 +118,7 @@ impl Checker<'_, '_, '_> {
 
     /// The width of `ty`, resolved, when it is a complex type under its label.
     pub(crate) fn complex_width(&self, ty: &Ty) -> Option<Width> {
-        match self.resolve(ty).unlabeled() {
+        match self.resolve_unlabeled(ty).unlabeled() {
             Ty::Kind(id, _) => self.complex_kind(*id),
             _ => None,
         }
@@ -246,7 +246,7 @@ impl Checker<'_, '_, '_> {
                 }
             };
             label = label.join(&self.deep(&found));
-            let resolved = self.resolve(&found);
+            let resolved = self.resolve_unlabeled(&found);
             units.push((value.span, resolved.unit().cloned()));
             match (width, Width::of(resolved.magnitude())) {
                 (None, Some(own)) => width = Some(own),

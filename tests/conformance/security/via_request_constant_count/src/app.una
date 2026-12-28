@@ -1,0 +1,19 @@
+-- test: the `via` of a policy copies a `secret` constant to an `Int` and makes that many requests, on a grant with limits that another function uses too: the policy can hold `secret` data, which counts in the label of every request on that grant, so the requests are refused
+-- spec: spec/27 §9
+-- expect: error U4001 at src/release.una:15:25
+-- expect: error U4001 at src/app.una:12:25
+module app
+
+import release (shown)
+
+known(n: Int) -> Int
+  uses @http: Http[get]
+=
+  const reply = attempt @http.get("https://api.example.com/known/{n}", headers: [], key_name: None)
+  n
+
+pub both(n: Int) -> Int
+  uses @http: Http[get]
+=
+  const b = shown(n)
+  known(b)

@@ -180,7 +180,7 @@ impl Checker<'_, '_, '_> {
             // the map's top label is U4001 at the key (`spec/21 §3` rule 4).
             let place = self.labeled(place_ty);
             let place_top = match place.unlabeled() {
-                Ty::Map(place_key, _) => place.top_label().join(&place_key.every_label(&kinds)),
+                Ty::Map(place_key, _) => place.top_label().join(&place_key.compared_label(&kinds)),
                 _ => place.top_label(),
             };
             // Label premises only where labels are checked: not in a `via` body (`spec/07 §6`

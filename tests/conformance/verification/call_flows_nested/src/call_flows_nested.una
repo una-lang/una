@@ -1,0 +1,112 @@
+-- test: the nested positions of a declared result are `refinement` obligations, for every type that holds one: each _bad function is refuted and each _ok twin accepted (ADR 0103 rule 4)
+-- spec: spec/17 §4
+-- expect: error U5001 at src/call_flows_nested.una:23:3
+-- expect: error U5001 at src/call_flows_nested.una:33:3
+-- expect: error U5001 at src/call_flows_nested.una:43:3
+-- expect: error U5001 at src/call_flows_nested.una:53:3
+-- expect: error U5001 at src/call_flows_nested.una:63:3
+-- expect: error U5001 at src/call_flows_nested.una:74:3
+-- expect: error U5001 at src/call_flows_nested.una:88:5
+-- expect: error U5001 at src/call_flows_nested.una:104:3
+module call_flows_nested
+
+pub kind Pos = Int where it > 0
+
+pub kind Box[T]
+  item: T
+
+pub kind Boom = | Bang
+
+pub list_bad(edit n: Int, xs: List[Int]) -> List[Pos]
+=
+  n = 1
+  xs
+
+pub list_ok(edit n: Int, xs: List[Pos]) -> List[Pos]
+=
+  n = 1
+  xs
+
+pub option_bad(edit n: Int, x: Option[Int]) -> Option[Pos]
+=
+  n = 1
+  x
+
+pub option_ok(edit n: Int, x: Option[Pos]) -> Option[Pos]
+=
+  n = 1
+  x
+
+pub map_bad(edit n: Int, m: Map[Text, Int]) -> Map[Text, Pos]
+=
+  n = 1
+  m
+
+pub map_ok(edit n: Int, m: Map[Text, Pos]) -> Map[Text, Pos]
+=
+  n = 1
+  m
+
+pub box_bad(edit n: Int, b: Box[Int]) -> Box[Pos]
+=
+  n = 1
+  b
+
+pub box_ok(edit n: Int, b: Box[Pos]) -> Box[Pos]
+=
+  n = 1
+  b
+
+pub deep_bad(edit n: Int, xs: List[Option[Int]]) -> List[Option[Pos]]
+=
+  n = 1
+  xs
+
+pub deep_ok(edit n: Int, xs: List[Option[Pos]]) -> List[Option[Pos]]
+=
+  n = 1
+  xs
+
+pub two_bad(edit n: Int, edit m: Int, xs: List[Int]) -> List[Pos]
+=
+  n = 1
+  m = 2
+  xs
+
+pub two_ok(edit n: Int, edit m: Int, xs: List[Pos]) -> List[Pos]
+=
+  n = 1
+  m = 2
+  xs
+
+pub branch_bad(edit n: Int, c: Bool, xs: List[Int], ys: List[Pos]) -> List[Pos]
+=
+  n = 1
+  if c
+    ys
+  else
+    xs
+
+pub branch_ok(edit n: Int, c: Bool, xs: List[Pos], ys: List[Pos]) -> List[Pos]
+=
+  n = 1
+  if c
+    ys
+  else
+    xs
+
+pub fails_bad(edit n: Int, c: Bool, xs: List[Int]) -> List[Pos]
+  fails Boom
+=
+  n = 1
+  if c
+    fail Bang
+  xs
+
+pub fails_ok(edit n: Int, c: Bool, xs: List[Pos]) -> List[Pos]
+  fails Boom
+=
+  n = 1
+  if c
+    fail Bang
+  xs

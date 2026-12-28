@@ -1,0 +1,42 @@
+-- test: the value that a function with an `edit` parameter returns flows into the declared result, as without one: at its function types (ADR 0037 rule 2)
+-- spec: spec/12 §3
+-- expect: error U5001 at src/results.una:19:3
+-- expect: error U5001 at src/results.una:24:3
+-- expect: error U5001 at src/results.una:30:3
+-- expect: error U5001 at src/results.una:35:3
+-- expect: error U5001 at src/results.una:40:3
+module results
+
+pub kind Pos = Int where it > 0
+
+inv(n: Pos) -> Int = 100 / n
+
+same(n: Int) -> Int = n
+
+pub kept(edit k: Int, g: fn(Pos) -> Int) -> fn(Int) -> Int
+=
+  k = k + 1
+  g
+
+pub kept_list(edit k: Int, gs: List[fn(Pos) -> Int]) -> List[fn(Int) -> Int]
+=
+  k = k + 1
+  gs
+
+pub two(edit k: Int, edit j: Int, g: fn(Int) -> Int) -> fn(Int) -> Pos
+=
+  k = k + 1
+  j = j + 1
+  g
+
+pub takes(edit k: Int) -> fn(Int) -> Int
+=
+  k = k + 1
+  inv
+
+pub gives(edit k: Int) -> fn(Int) -> Pos
+=
+  k = k + 1
+  same
+
+-- Also refused before the rule that this case shows: `takes` and `gives`. They are controls.

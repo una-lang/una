@@ -1,0 +1,23 @@
+-- test: the program calls the policy before its first `start`, and the recursion in the task gets the value that the policy releases: no policy runs in the task, so it is accepted
+-- spec: spec/27 §8
+-- expect: ok
+module app
+
+import release (shown)
+import std.host (Console)
+
+down(n: Int, t: Int) -> Int = if n <= 0 then t else down(n - 1, t: t)
+
+job(t: Int) -> Unit
+  uses @console: Console[print]
+=
+  const r = down(995, t: t)
+  @console.print("{r}")
+
+pub main() -> Unit
+  uses @console: Console[print]
+=
+  const t = shown(1)
+  tasks
+    start job(t)
+  @console.print("end")

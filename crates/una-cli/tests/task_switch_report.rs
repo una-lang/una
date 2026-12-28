@@ -41,15 +41,23 @@ fn twin(from: &Path, to: &Path, with: &str) {
     }
 }
 
-/// The U4002 sites that the case's `-- expect:` lines name.
-fn refused(case: &Path) -> Sites {
+/// The U4002 sites that the case's `-- expect:` lines name, each at its column in the twin that
+/// has `with` in place of `secret `.
+fn refused(case: &Path, with: &str) -> Sites {
     let mut sites = Sites::new();
     let src = case.join("src");
     for entry in std::fs::read_dir(&src).unwrap() {
         let text = std::fs::read_to_string(entry.unwrap().path()).unwrap();
         for line in text.lines() {
             if let Some(site) = line.strip_prefix("-- expect: error U4002 at ") {
-                sites.insert(site.trim().to_owned());
+                let (place, column) = site.trim().rsplit_once(':').unwrap();
+                let (file, line) = place.rsplit_once(':').unwrap();
+                let (line, column): (usize, usize) =
+                    (line.parse().unwrap(), column.parse().unwrap());
+                let module = std::fs::read_to_string(case.join(file)).unwrap();
+                let before = &module.lines().nth(line - 1).unwrap()[..column - 1];
+                let column = before.replace("secret ", with).len() + 1;
+                sites.insert(format!("{place}:{column}"));
             }
         }
     }
@@ -112,7 +120,7 @@ fn the_internal_twin_of_each_refused_case_lists_its_sites_and_the_public_one_non
     names.sort();
     for name in names {
         let case = security.join(&name);
-        let sites = refused(&case);
+        let sites = refused(&case, "internal ");
         if sites.is_empty() {
             continue;
         }
@@ -179,7 +187,7 @@ fn a_check_point_that_only_a_test_reaches_is_not_listed() {
     twin(&security.join("task_switch_reached"), &reached, "internal ");
     assert_eq!(
         listed(&reached, "task_switch_reached"),
-        refused(&security.join("task_switch_reached"))
+        refused(&security.join("task_switch_reached"), "internal ")
     );
     let _ = std::fs::remove_dir_all(&base);
 }

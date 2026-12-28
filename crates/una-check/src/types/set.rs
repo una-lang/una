@@ -231,7 +231,7 @@ impl Checker<'_, '_, '_> {
             let place_top = match place.unlabeled() {
                 Ty::Coll(Coll::Set, place_args) => {
                     place_args.iter().fold(place.top_label(), |label, arg| {
-                        label.join(&arg.every_label(&kinds))
+                        label.join(&arg.compared_label(&kinds))
                     })
                 }
                 _ => place.top_label(),

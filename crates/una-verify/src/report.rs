@@ -167,7 +167,7 @@ fn message(obligation: &Obligation, outcome: &Outcome, manifest: ManifestKind) -
     if let Some(Effect {
         operation,
         condition,
-        at: EffectAt::Lock(function),
+        at: EffectAt::Lock { function, .. },
         ..
     }) = &obligation.site.effect
     {
@@ -245,6 +245,11 @@ fn message(obligation: &Obligation, outcome: &Outcome, manifest: ManifestKind) -
             // Issue #76 (UI-007): a named function passed as a value.
             Some(function) => format!(
                 "precondition `{}` of `{function}`, passed as a function value whose type has no precondition,",
+                obligation.goal
+            ),
+            // `spec/12 §3`: the host's call of `main`, reported at the clause.
+            None if obligation.site.within == Within::HostCall => format!(
+                "precondition `{}` of `{name}`, which the host calls and no caller proves,",
                 obligation.goal
             ),
             None => format!("precondition `{}` of this call", obligation.goal),
@@ -516,8 +521,16 @@ fn effect_repairs(effect: &Effect) -> Vec<String> {
         // 3, as amended).
         EffectAt::Value => vec![format!("guard the call with `if {condition}`")],
         // ADR 0092 rule 8: restore the locked condition; changing the lock is never a repair.
-        EffectAt::Lock(function) => vec![format!(
-            "restore the locked condition: write `{op} where {condition}` in the header of `{function}`, or a condition that implies it"
-        )],
+        // The operation has one condition, so a header that lists it again lists it once.
+        EffectAt::Lock { function, once } => {
+            let again = if *once {
+                String::new()
+            } else {
+                format!(", and list `{op}` once")
+            };
+            vec![format!(
+                "restore the locked condition: write `{op} where {condition}` in the header of `{function}`, or a condition that implies it{again}"
+            )]
+        }
     }
 }

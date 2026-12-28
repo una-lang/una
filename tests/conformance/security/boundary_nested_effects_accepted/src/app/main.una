@@ -1,0 +1,43 @@
+-- test: nested calls into boundaries whose ceilings allow what a handler granted by name uses are accepted, and so are a call that takes the result of a finished one from a binding, and one whose handler is given a lambda that the ceiling allows (ADR 0093 rules 3, 5 and 15)
+-- spec: spec/05 §4
+-- expect: ok
+module app.main
+
+import app.log (Log)
+import vendor.inner (inner_log, inner_loud, inner_of)
+import vendor.outer (outer_id)
+
+say(n: Int) -> Int
+  uses @console: Console[print]
+=
+  @console.print("{n}")
+  n
+
+handler loud() for Log
+  uses @console: Console[print]
+  op write(n) = say(n)
+
+handler relay(g: fn(Int) -> Int uses @console: Console[print]) for Log
+  uses @console: Console[print]
+  op write(n) = g(n)
+
+pub finished_before(n: Int) -> Int
+  uses @console: Console[print]
+=
+  const m = inner_loud(n, f: say)
+  outer_id(m)
+
+by_name(n: Int) -> Int
+  uses @log: Log[write]
+=
+  inner_of(n, f: fn(m) -> inner_of(m, f: fn(k) -> @log.write(k)))
+
+pub handler_by_name(n: Int) -> Int
+  uses @console: Console[print]
+=
+  by_name(n) with @log = loud()
+
+pub handler_argument(n: Int) -> Int
+  uses @console: Console[print]
+=
+  inner_log(n) with @log = relay(fn(k) -> say(k))

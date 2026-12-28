@@ -528,9 +528,10 @@ fn observed(deadline: &Deadline) {
     timeout_event(deadline.owner.clone());
 }
 
-/// Whether the thread's task runs in a `quiet` expression (S-39, `spec/26 §6` rule 4).
+/// Whether the thread's task runs in a `quiet` expression (S-39, `spec/26 §6` rule 4) or writes
+/// no events (ADR 0117 amendment of 2026-12-24, D).
 fn quiet() -> bool {
-    with_state(|state| state.quiet > 0).unwrap_or(false)
+    with_state(|state| state.quiet > 0 || state.silent).unwrap_or(false)
 }
 
 /// Appends a `timeout` event with the path `task`; none inside a `quiet` expression of the

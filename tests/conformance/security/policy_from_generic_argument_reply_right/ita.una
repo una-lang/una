@@ -1,0 +1,6 @@
+ita policy_from_generic_argument_reply_right
+  version 0.1.0
+  edition 0.5
+
+trusted
+  release

@@ -208,7 +208,7 @@ The executable prints what `una run` prints, and traces the same events: the int
 
 ## 6. Editions
 
-`wordfreq` is a package of edition `0.5`, the newest edition. It is a preview: a later release may still change what it accepts, and its release notes then say what changed. Editions `0.1` and `0.2` are stable. Edition `0.4` added, and `0.5` keeps:
+`wordfreq` is a package of edition `0.5`, the edition for new code. It is a preview: a later release may still change what it accepts, and its release notes then say what changed. Editions `0.1` and `0.2` are stable. Edition `0.4` added, and `0.5` keeps:
 
 - programs that run until they are stopped;
 - tasks and time limits;

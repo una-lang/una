@@ -1,0 +1,40 @@
+-- test: a refinement in an argument of a kind of another package, or of a kind of this one that holds such a kind or an alias of it, compares by the variance of the argument (ADR 0103 rule 4, ADR 0046 rule 1)
+-- spec: spec/12 §3
+-- expect: error U5001 at src/far_refinement.una:26:43
+-- expect: error U5001 at src/far_refinement.una:30:57
+-- expect: error U5001 at src/far_refinement.una:32:44
+-- expect: error U5001 at src/far_refinement.una:36:47
+-- expect: error U5001 at src/far_refinement.una:38:61
+-- expect: error U5001 at src/far_refinement.una:40:47
+module far_refinement
+
+import util.far (Asks, Box, Hold, Need)
+
+pub kind Pos = Int where it > 0
+
+pub kind Wrap[T]
+  inner: Box[T]
+
+pub kind Outer[T]
+  inner: Asks[T]
+
+pub kind Field[T]
+  need: Need[T]
+
+pub wrap_drop(x: Wrap[Pos]) -> Wrap[Int] = x
+
+pub wrap_add(x: Wrap[Int]) -> Wrap[Pos] = x
+
+pub box_wrap_drop(x: Box[Wrap[Pos]]) -> Box[Wrap[Int]] = x
+
+pub box_wrap_add(x: Box[Wrap[Int]]) -> Box[Wrap[Pos]] = x
+
+pub hold_drop(x: Hold[Pos]) -> Hold[Int] = x
+
+pub hold_same(x: Hold[Pos]) -> Hold[Pos] = x
+
+pub outer_drop(x: Outer[Pos]) -> Outer[Int] = x
+
+pub box_outer_drop(x: Box[Outer[Pos]]) -> Box[Outer[Int]] = x
+
+pub field_drop(x: Field[Pos]) -> Field[Int] = x

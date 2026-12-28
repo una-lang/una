@@ -22,7 +22,9 @@ mod label;
 mod last_use;
 mod names;
 mod print;
+mod stray;
 mod text;
+mod unique;
 
 /// The most decimal digits of an integer that a text may write, its sign excluded and leading
 /// zeros included, for JSON (`spec/23 §3`), `parse_int` (`spec/22 §4`) and `to_int`
@@ -96,4 +98,6 @@ pub use label::{Accepts, Label, Level, Names, counters as label_counters};
 pub use last_use::{LastUse, NameUses, NoRoom, Stretch};
 pub use names::{FieldReads, field_reads, has_tasks, read_counts, rhs_vars, vars};
 pub use print::{atomic, print_atom, print_module, print_term, print_term_with, print_type, quote};
+pub use stray::stray_unit;
 pub use text::Text;
+pub use unique::misbound;

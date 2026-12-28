@@ -1,0 +1,13 @@
+-- test: a policy whose `to` is a function type and whose `via` has no conventions is U4005 at `to` alone
+-- spec: spec/07 §5
+-- expect: error U4005 at src/app/keys.una:8:6
+trusted module app.keys
+
+pub policy adder
+  from secret Int
+  to fn(Int) -> Int
+  via adder_of
+  purpose "a test"
+  owner ops
+
+adder_of(n: secret Int) -> fn(Int) -> Int = fn(x) -> x + 1

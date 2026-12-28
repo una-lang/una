@@ -1,0 +1,22 @@
+-- test: the `via` makes at most four calls, more or fewer by a `secret` constant, and the task calls the policy at the bottom of a recursion of 995 calls: the last calls can take the task past `--task-depth`
+-- spec: spec/27 §8
+-- expect: error U4002 at src/app.una:9:38
+module app
+
+import release (shown)
+import std.host (Console)
+
+down(n: Int) -> Int = if n <= 0 then shown(1) else down(n - 1)
+
+job() -> Unit
+  uses @console: Console[print]
+=
+  const t = down(995)
+  @console.print("after")
+
+pub main() -> Unit
+  uses @console: Console[print]
+=
+  tasks
+    start job()
+  @console.print("end")

@@ -1,0 +1,11 @@
+module tool
+
+pub main() -> Unit
+  requires 1 > 2
+=
+  unit
+
+pub start(n: Int) -> Unit
+  requires n > 0
+=
+  unit

@@ -1,0 +1,25 @@
+-- test: a function that the task calls holds a call of a policy without recursion, with a `secret` constant, and beside it a recursion on `public` data; the task replies after it: the depth of the policy call is bounded, so it is accepted
+-- spec: spec/31 §1
+-- expect: ok
+module app
+
+import release (shown)
+import std.host (Exchange, HttpServer, Reply)
+
+deep(n: Int) -> Int = if n <= 0 then 0 else 1 + deep(n - 1)
+
+both() -> Int = shown(1) + deep(3)
+
+answer(exchange: internal Exchange) -> Unit
+  uses @server: HttpServer[reply]
+=
+  const t = both()
+  @server.reply(to: exchange.right, reply: Reply(status: 200, headers: [], body: "ok"))
+    if error use unit
+
+pub serve_all(exchanges: internal List[Exchange]) -> Unit
+  uses @server: HttpServer[reply]
+=
+  tasks
+    for exchange in exchanges
+      start answer(exchange)
