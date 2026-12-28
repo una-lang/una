@@ -3062,12 +3062,13 @@ impl<'a> Env<'a> {
                 "this type argument is {what}, and a refined type cannot instantiate a type parameter{version}; write its base type `{base}` and check the refinement where the value is used"
             ),
         );
+        // Advice, never an edit: the base type drops the condition that the argument states, so
+        // the author decides (ADR 0084, amendment of 2026-12-24).
         if arg.label.is_none() {
-            diagnostic.repairs.push(report.edit(
-                format!("write the base type `{base}`"),
-                arg.span,
-                base.clone(),
-            ));
+            let refined = report.text(arg.span);
+            diagnostic.repairs.push(Report::advice(format!(
+                "write the base type `{base}`, which gives up the condition of `{refined}`"
+            )));
         }
         report.push(diagnostic);
     }

@@ -147,3 +147,14 @@ The amendment of 2026-10-15 says that "a U3023 of tier 0, for a binding or an op
 5. **Tests.** `crates/una-cli/tests/lock_edits.rs`: `a_dropped_locked_label_is_written_back`, `a_lower_label_is_raised_to_the_join_and_its_condition_kept`, `a_header_that_reads_above_its_lock_is_left_alone`, `a_header_with_the_locked_label_gets_the_condition_after_it`, and `a_dropped_label_and_condition_are_restored_in_two_rounds`, the label at tier 0 in one round and the condition at tier 1 in the next. The design reasoning is D13 of `docs/plan/0094-operation-labels-design.md`.
 
 No `reason` of `skipped` and no value of `stopped` is added (ADR 0076 rule 3).
+
+## Amendment (2026-12-24): a repair that removes a stated condition is advice
+
+- Status: Accepted (2026-12-25)
+- Issue: #3532
+
+Rule 2 lets `una fix` apply a first repair whose `edit` is not `null`, whose `escape_cost` is 0 and that widens nothing. A repair can meet all of these and still remove a condition that the source states: in a package of edition `0.1` or `0.2`, the first repair of the U2002 on a refined type argument writes the base type, so `orders: List[Units]` becomes `orders: List[Int]`.
+
+A repair that removes a condition that the source states (a refinement of a type, a `requires`, an `ensures`, an invariant, or a part of one) and writes no condition in its place is advice: it is built with `edit` `null`, and its description says which condition the change gives up. Rule 2 stands as it is, so `una fix` never applies such a repair, and the diagnostic stays among those that remain. Its rank and its `escape_cost` do not change. These keep their edit: a repair that rewrites a condition into the form its diagnostic names, as `x.is_zero()` for `x == 0.0` (U2033), `x is V` for `x == V` (U2014) or a corrected name; a repair that adds or restores a condition or a label (the amendments of 2026-10-14 and 2026-10-15 and the note of 2026-11-03); and the removal of statements that never run (U2040).
+
+No key and no value of `una.diagnostic/1` or `una.fix/1` is added. No rule of acceptance changes. The cost of a check does not change.
