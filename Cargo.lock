@@ -1364,6 +1364,7 @@ dependencies = [
  "una-interp",
  "una-link",
  "una-lsp",
+ "una-mcp",
  "una-project",
  "una-report",
  "una-syntax",
@@ -1501,6 +1502,15 @@ dependencies = [
 
 [[package]]
 name = "una-lsp"
+version = "0.6.0"
+dependencies = [
+ "pretty_assertions",
+ "serde_json",
+ "una-diag",
+]
+
+[[package]]
+name = "una-mcp"
 version = "0.6.0"
 dependencies = [
  "pretty_assertions",

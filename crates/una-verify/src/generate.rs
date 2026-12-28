@@ -3,6 +3,7 @@
 
 use std::cell::RefCell;
 use std::collections::{BTreeMap, BTreeSet};
+use std::convert::Infallible;
 
 use sha2::{Digest, Sha256};
 use una_core::flow::Variance;
@@ -284,6 +285,23 @@ pub fn obligations(
     sources: &SourceDb,
     layout: SourceLayout,
 ) -> Result<Vec<Obligation>, Problem> {
+    // A hook that cannot stop: `Infallible` proves that generation ends with its result.
+    match obligations_while(program, sources, layout, &mut || Ok::<(), Infallible>(())) {
+        Ok(generated) => generated,
+        Err(never) => match never {},
+    }
+}
+
+/// [`obligations`], which calls `going` before each declaration, each operation of a handler,
+/// each module constant, each test and the host's call of `main`, and ends with its error: a
+/// generation that is stopped gives no obligation at all, so a part of them is never taken for
+/// the whole.
+pub fn obligations_while<E>(
+    program: &Program,
+    sources: &SourceDb,
+    layout: SourceLayout,
+    going: &mut dyn FnMut() -> Result<(), E>,
+) -> Result<Result<Vec<Obligation>, Problem>, E> {
     let index = Index::new(program);
     let mut all = Vec::new();
     let mut spans: Vec<Span> = program
@@ -295,6 +313,7 @@ pub fn obligations(
     let constant_values: std::rc::Rc<[Span]> = std::rc::Rc::from(spans);
     for module in &program.modules {
         for decl in &module.decls {
+            going()?;
             let mut walker = Walker::new(&index, sources, &module.path, layout);
             walker.constant_values = constant_values.clone();
             match decl {
@@ -308,6 +327,7 @@ pub fn obligations(
                     ..
                 } => {
                     for op in ops {
+                        going()?;
                         walker.declaration = format!("{}.{name}.{}", module.path, op.name);
                         walker.lambdas.clear();
                         // Each operation's definitions are its own (ADR 0114 rule 8.3).
@@ -337,6 +357,7 @@ pub fn obligations(
         // ADR 0126 rule 7: the obligations of each module constant's declared type, at its
         // value, with no hypothesis: the value is closed.
         for check in &module.constants {
+            going()?;
             let mut walker = Walker::new(&index, sources, &module.path, layout);
             walker.constant_values = constant_values.clone();
             walker.in_constant = true;
@@ -347,6 +368,7 @@ pub fn obligations(
             all.extend(walker.obligations);
         }
         for example in &module.examples {
+            going()?;
             let mut walker = Walker::new(&index, sources, &module.path, layout);
             walker.constant_values = constant_values.clone();
             // ADR 0105: a test is named with the keyword its edition writes, `test` from
@@ -402,34 +424,35 @@ pub fn obligations(
     // the call itself could prove its preconditions, which its body assumes. Each is proven at
     // its clause, with no hypothesis.
     if let Some((module, main)) = program.host_main() {
+        going()?;
         let mut walker = Walker::new(&index, sources, &module.path, layout);
         walker.constant_values = constant_values.clone();
         walker.host_call(main);
         all.extend(walker.obligations);
     }
     if let Some((module, name)) = index.unresolved().into_iter().next() {
-        return Err(Problem::UnresolvedKind { module, name });
+        return Ok(Err(Problem::UnresolvedKind { module, name }));
     }
     if let Some((owner, variant, index)) = index.untyped.take().into_iter().next() {
-        return Err(Problem::UntypedField {
+        return Ok(Err(Problem::UntypedField {
             owner,
             variant,
             index,
-        });
+        }));
     }
     if let Some((name, what)) = index.uncalled.borrow().iter().next() {
-        return Err(Problem::UnresolvedCallee {
+        return Ok(Err(Problem::UnresolvedCallee {
             name: name.clone(),
             what,
-        });
+        }));
     }
     if let Some(declaration) = index.unanswered.borrow().iter().next() {
-        return Err(Problem::Unanswered {
+        return Ok(Err(Problem::Unanswered {
             declaration: declaration.clone(),
-        });
+        }));
     }
     all.sort_by_key(|o| (o.source.file, o.source.start, o.kind));
-    Ok(all)
+    Ok(Ok(all))
 }
 
 /// Whether `span` lies inside one of `values`, the sorted spans of the values of module

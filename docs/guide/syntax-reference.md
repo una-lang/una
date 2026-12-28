@@ -2147,6 +2147,7 @@ una [--json] [--color never|auto|always] <COMMAND>
 | `una report [path]` | build report: proofs, authority, policies, escapes, assumptions, trusted code |
 | `una explain <code>` | explanation of a diagnostic, with a failing and a fixed example |
 | `una lsp` | the language server, for editors |
+| `una mcp [root]` | the Model Context Protocol server, for agents, confined to the directory `root`; `--solver-wallclock`, `--solver-memory`, `--call-timeout` |
 
 `[path]` is a package directory or a single `.una` file, and defaults to the current directory.
 
