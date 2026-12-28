@@ -23,13 +23,18 @@ It fails closed. The gate passes only when all of these hold:
   are errors), and a run killed at its time limit counts as an abort only when its full check,
   run on its own, decides (`native.undecided`); and no such run is killed, its check deciding
   (`MAX_TIMEOUTS_DECIDED`, 0), since each is a comparison not made;
-- the whole gate, but for the section of editions 0.1 and 0.2, ends within its platform's time
+- the whole gate, but for that section and the two stages below, ends within its platform's time
   budget (`TIME_BUDGETS`), a guard against a gate slowed as a whole, and that section within its
   own (`RETIRING_TIME_BUDGETS`);
 - the section of editions 0.1 and 0.2 (`retiring_programs`, #2879), the programs of the fixed run
   in them before it moved to edition 0.3, holds every condition above on its own pins
   (`RETIRING`), and `una` serves both editions (`served_errors`): it runs until `main` stops
   serving them (ADR 0140, #2523), whose pull request deletes it;
+- the gate's two stages after them (#2884), each with its own seed, pins, canaries and time budget
+  and its evidence in a directory of its own, are PASS: the timing stage (`costclock.stage`, family
+  W under the cost clock, seed 973, OUT/timing) on the product, and the server stage
+  (`serving.stage`, family N through scripts of connections, seed 1011, OUT/servers) on a test
+  build of the same commit (`serve_una`), the one `una` whose scripted engine serves;
 - no pin is still the placeholder `NOT_MEASURED` (`MEASURED_PINS`, #2879, #3003): a pin that only
   a measured run can set blocks the gate until two measured runs set it, never a note;
 - every control of families D and Y (their must-accept programs, the honest twin of each forgery)
@@ -1524,6 +1529,57 @@ def judge(una, work, progs, rows, pins, core_check, z3, elsewhere=()):
     })
 
 
+def stage_pin_errors(pins, got):
+    """The errors of a stage's measured pins against what it found, each exact: every value of
+    `pins` by name, and a pin still at the placeholder is refused, whatever the run found."""
+    return [f"pin {name}: not yet measured; two measured runs of the gate set it (#2884, card "
+            f"#3003)" if pin is NOT_MEASURED else
+            f"oracle: {got[name]} {name.replace('_', ' ')}, and the stage pins {pin}"
+            for name, pin in pins.items() if pin is NOT_MEASURED or got[name] != pin]
+
+
+def stages():
+    """The gate's stages (#2884), in order: (name, module, whether it runs the test build)."""
+    from . import costclock, serving
+    return (("timing", costclock, False), ("servers", serving, True))
+
+
+def run_stages(una, serve_una, root, budget="judge"):
+    """The gate's stages after its programs (#2884): family W under the cost clock on the product
+    (OUT/timing), and family N through scripts of connections on the test build (OUT/servers), each
+    the full run (`COUNT` seeds per operator). Returns (summaries by stage, errors, findings,
+    canaries). `budget` is the gate's mode, which each stage's own budget follows."""
+    from . import serving
+    summaries, errors, findings, canaries = {}, [], [], {}
+    for label, module, test_build in stages():
+        try:
+            summary = module.stage(serve_una if test_build else una, os.path.join(root, label))
+        except serving.NotATestBuild as e:
+            summary = {"verdict": "FAIL", "errors": [str(e)], "findings": [], "canaries": {},
+                       "seconds": 0.0}
+        what, seconds = f"the {label} stage", summary["seconds"]
+        if budget == "record":
+            print(budget_record(seconds, budgets=module.TIME_BUDGETS, what=what), flush=True)
+        else:
+            error = budget_error(seconds, budgets=module.TIME_BUDGETS, what=what)
+            warning = budget_warning(seconds, budgets=module.TIME_BUDGETS, what=what)
+            if error:
+                summary["errors"].append(error)
+                summary["verdict"] = "FAIL"
+            if warning:
+                print(warning, flush=True)
+        summary["budget"] = _pinned_seconds(module.TIME_BUDGETS, sandbox.backend())
+        if summary["verdict"] != "PASS" and not summary["errors"] and not summary["findings"]:
+            summary["errors"].append(f"the {label} stage ended {summary['verdict']}")
+        errors += [f"{label}: {e}" for e in summary["errors"]]
+        findings += [f"{label}: {f}" for f in summary["findings"]]
+        canaries.update({f"{label} {name}": seen for name, seen in summary["canaries"].items()})
+        if not summary["canaries"]:
+            canaries[f"{label} canaries"] = False
+        summaries[label] = summary
+    return summaries, errors, findings, canaries
+
+
 def edition_canaries(una, work, edition):
     """The canaries whose fault does not depend on an edition's own rules, as programs of
     `edition`, in a directory of its own: (caught by name, result rows)."""
@@ -1584,10 +1640,12 @@ def print_sizes(sizes, indent):
         print(f"{indent}  variant not compared: {item['variant']}: {item['why']}")
 
 
-def run(una, out_dir, tip, core_check, z3, budget="judge"):
+def run(una, out_dir, tip, core_check, z3, serve_una, budget="judge"):
     """Runs the gate. Writes OUT/manifest.jsonl, reject.jsonl, keep.jsonl, oracle.jsonl,
-    canaries.jsonl and summary.json, prints the summary, and returns 0 (PASS) or 1 (FAIL).
-    `budget` is a mode of `BUDGET_MODES`: `record` leaves the whole-run budget to the quiet Mac."""
+    canaries.jsonl and summary.json, and the stages' evidence in OUT/timing and OUT/servers
+    (#2884), prints the summary, and returns 0 (PASS) or 1 (FAIL). `serve_una` is a test build of
+    `una` of the same commit, for the server stage alone. `budget` is a mode of `BUDGET_MODES`:
+    `record` leaves the time budgets to the quiet Mac."""
     if budget not in BUDGET_MODES:
         raise SystemExit(f"hunt gate: the budget mode {budget!r} is not one of "
                          f"{', '.join(BUDGET_MODES)}")
@@ -1597,14 +1655,14 @@ def run(una, out_dir, tip, core_check, z3, budget="judge"):
     # No run starts before the sandbox is verified, and on Linux each run may read the tools'
     # directories besides its own.
     sandbox.require()
-    sandbox.READABLE[:] = [os.path.dirname(os.path.realpath(p)) for p in (una, core_check, z3)
-                           if p]
+    sandbox.READABLE[:] = [os.path.dirname(os.path.realpath(p))
+                           for p in (una, core_check, z3, serve_una) if p]
     sandbox.OUT_ROOT[:] = [os.path.realpath(out_dir)]
     key_home = sandbox.make_proof_key()
     atexit.register(sandbox.drop_proof_key, key_home)
     root = drivers.campaign_root(out_dir)
     # A run must be able to use its own directory on the output's file system (#2576).
-    problem = sandbox.own_dir_problem(root, (una, core_check, z3))
+    problem = sandbox.own_dir_problem(root, (una, core_check, z3, serve_una))
     if problem:
         raise sandbox.SandboxUnavailable(problem)
     # `una run` and `una build` do the full check: a conditioned operation's obligations need the
@@ -1694,6 +1752,17 @@ def run(una, out_dir, tip, core_check, z3, budget="judge"):
     retiring_elapsed = time.monotonic() - started - elapsed
     sizes["retiring"] = retiring.sizes
 
+    # Families W and N, each with its own pins, canaries and time (#2884).
+    stage_summaries, stage_errors, stage_findings, stage_canaries = \
+        run_stages(una, serve_una, root, budget)
+    errors += stage_errors
+    findings += stage_findings
+    canaries.update(stage_canaries)
+    try:
+        sandbox.check_proof_key(full=True)
+    except sandbox.SandboxUnavailable as e:
+        errors.append(f"sandbox: {e}")
+
     for name, seen in sorted(canaries.items()):
         if not seen:
             errors.append(f"canary {name}: not caught, so the gate cannot see that fault")
@@ -1732,7 +1801,8 @@ def run(una, out_dir, tip, core_check, z3, budget="judge"):
         "retiring": {"editions": list(RETIRING_EDITIONS), "seconds": round(retiring_elapsed, 1),
                      "pinned": _pinned_seconds(RETIRING_TIME_BUDGETS, backend),
                      "tallies": retiring.tallies},
-        "una": _version(una), "sizes": sizes, "canaries": canaries,
+        "una": _version(una), "serve_una": _version(serve_una), "sizes": sizes,
+        "canaries": canaries, "stages": stage_summaries,
         "findings": findings, "errors": errors,
         "termination_pairs": {"count": len(termination), "pairs": termination},
         "notes": notes,
@@ -1764,6 +1834,9 @@ def run(una, out_dir, tip, core_check, z3, budget="judge"):
           f"{len(old)} programs, {retiring_elapsed:.0f} seconds, budget "
           f"{_pinned_seconds(RETIRING_TIME_BUDGETS, backend)}")
     print_sizes(retiring.sizes, "    ")
+    for label, st in stage_summaries.items():
+        print(f"  {label} stage: {st['verdict']}, seed {st.get('seed')}, {st.get('programs')} "
+              f"programs, {st['seconds']:.0f} seconds, budget {st['budget']}")
     print(f"  canaries: " + ", ".join(f"{k} {'caught' if v else 'MISSED'}"
                                       for k, v in sorted(canaries.items())))
     print(f"  termination pairs (outside T6, recorded): {len(termination)}")

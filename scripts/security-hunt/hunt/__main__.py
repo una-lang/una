@@ -4,7 +4,7 @@
     python3 -m hunt reject --manifest DIR/manifest.jsonl --una PATH --root DIR
     python3 -m hunt keep --manifest DIR/manifest.jsonl --una PATH --root DIR
     python3 -m hunt repro --op T4 --seed SEED --edition 0.3 --out DIR
-    python3 -m hunt gate --una PATH --out DIR --tip SHA
+    python3 -m hunt gate --una PATH --out DIR --tip SHA --core-check PATH --z3 PATH --serve-una PATH
     python3 -B -m hunt timing --una PATH --out DIR [--seed 973] [--count 40] [--z3 PATH]
     python3 -B -m hunt servers --una PATH --out DIR [--seed 1011] [--count 40] [--z3 PATH]
     python3 -B -m hunt loops --una PATH --out DIR [--seed 2908] [--count 20] [--workers 2]
@@ -13,10 +13,11 @@
     python3 -B -m hunt corpus --una PATH --out DIR [--z3 PATH]
 
 `gen --ops W` and `repro --op W1` reach family W (tasks and time, #973), which no default
-selection and no gate includes: `timing` runs it, through must-reject and the oracle under the
-cost clock (`spec/27 §8` rule 6, `hunt/costclock.py`). Likewise `gen --ops N` and `repro --op N1`
-reach family N (servers, #1011), which `servers` runs through scripts of connections
-(`spec/31 §8` rule 6, `hunt/serving.py`) with a test build of `una`. `gen --ops L` and
+selection includes: the gate's timing stage runs it, through must-reject and the oracle under the
+cost clock (`spec/27 §8` rule 6, `hunt/costclock.py`), and `timing` runs that stage alone. Likewise
+`gen --ops N` and `repro --op N1` reach family N (servers, #1011), which the gate's server stage
+runs through scripts of connections (`spec/31 §8` rule 6, `hunt/serving.py`) with a test build of
+`una` (`--serve-una`), and `servers` runs that stage alone (#2884). `gen --ops L` and
 `repro --op L1` reach family L (long-running loop forms, #2908), in editions 0.5 and 0.4, which
 `loops` runs through must-reject, the oracle, the accounting oracle and the verified run
 (`hunt/longrun.py`). `gen --ops M` and `repro --op M1` reach family M (numerics, dense
@@ -167,6 +168,9 @@ def main(argv=None):
     gt.add_argument("--core-check", required=True,
                     help="the una-core-check executable (formal/.lake/build/bin)")
     gt.add_argument("--z3", required=True, help="the pinned solver, for the residual rows")
+    gt.add_argument("--serve-una", required=True,
+                    help="a test build of una of the same commit (`--features test-hooks`), for "
+                         "the server stage alone (#2884)")
     gt.add_argument("--budget", choices=gate.BUDGET_MODES, default="judge",
                     help="judge the whole-run time budget (the release gate), or record it only "
                          "(a hosted runner: the quiet Mac judges it, #2692)")
@@ -230,7 +234,7 @@ def main(argv=None):
                             os.path.realpath(a.z3), a.workers)
     if a.cmd == "gate":
         return gate.run(os.path.realpath(a.una), a.out, a.tip, os.path.realpath(a.core_check),
-                        os.path.realpath(a.z3), a.budget)
+                        os.path.realpath(a.z3), os.path.realpath(a.serve_una), a.budget)
     if a.cmd == "timing":
         return costclock.run(os.path.realpath(a.una), a.out, a.seed, a.count,
                              os.path.realpath(a.z3) if a.z3 else None)

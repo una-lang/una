@@ -7,8 +7,10 @@
 # Two containers, one after the other:
 # 1. The build, as scripts/local-ci.sh runs its own: the release `una`, with the Z3 library of
 #    supply-chain/z3.lock built in (UNA_Z3_LIB, from the cache volume), the pinned Z3 and Lean in
-#    their volumes, the native runtime that `una build` links (`libuna_rt.a`, next to `una`), and
-#    the re-check's executable (`lake build una-core-check`).
+#    their volumes, the native runtime that `una build` links (`libuna_rt.a`, next to `una`), the
+#    re-check's executable (`lake build una-core-check`), and a debug test build of `una`
+#    (`--features test-hooks`, target/debug/una), the one whose scripted engine serves, for the
+#    gate's server stage alone (#2884); every other run of the gate uses the release `una`.
 # 2. The gate, hardened: no network (`--network none`, loopback only), a read-only root with a
 #    `tmpfs` for /tmp, the checkout and the tools mounted read-only, OUT the only writable mount,
 #    the caller's user (never root), no capability (`--cap-drop ALL`), no-new-privileges, an init
@@ -128,6 +130,10 @@ docker run --rm --platform "linux/$arch" \
             0) echo "target/release/una was built with test features (#2254)" >&2; exit 1 ;;
             *) echo "target/release/una could not be read for the test features (grep status $status, #2256)" >&2; exit 1 ;;
         esac
+        # The server stage'"'"'s test build (#2884), refused unless it holds the test build'"'"'s marker.
+        cargo build --locked -p una-cli --features test-hooks
+        LC_ALL=C grep -a -q UNA_CLI_TEST_HOOKS_MARKER target/debug/una \
+            || { echo "target/debug/una is not a test build of una-cli (#2884)" >&2; exit 1; }
         root=/work
         . scripts/lean-env.sh
         (cd formal && lake build una-core-check)
@@ -169,6 +175,7 @@ docker run --rm --platform "linux/$arch" \
         python3 -B -E -s -m hunt gate \
         --una /work/target/release/una --out /out --tip "$tip" \
         --core-check /work/target/hunt/una-core-check --z3 /opt/z3/bin/z3 \
+        --serve-una /work/target/debug/una \
     || status=$?
 # The evidence, passed or failed, from the volume to OUT, links kept as links.
 docker run --rm --platform "linux/$arch" --network none --read-only --cap-drop ALL \

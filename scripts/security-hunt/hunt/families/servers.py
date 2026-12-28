@@ -2,7 +2,8 @@
 
 Each program is one server in the language form (`spec/31 §1` rule 6) and a script of
 connections (`spec/31 §8` rule 6) that stands for its peers under virtual time: the run binds no
-listener and touches no network. `hunt servers` (`hunt/serving.py`) runs it with `--serve-script`
+listener and touches no network. The hunt gate's server stage (`hunt/serving.py`, #2884), and
+`hunt servers` alone, runs it with `--serve-script`
 and judges what the peers received, `--serve-out`, against the expectation the generator wrote
 (`Program.serve`).
 

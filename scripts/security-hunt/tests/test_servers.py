@@ -63,6 +63,12 @@ class FamilyN(unittest.TestCase):
             self.assertEqual({(p.op, p.variant) for p in progs}, forms, count)
             self.assertEqual(len({p.name for p in progs}), len(progs))
 
+    def test_the_gate_stage_has_its_pinned_size_and_budgets(self):
+        # #2884: 40 seeds of each operator and one more for each form those miss.
+        self.assertEqual(len(serving.programs()), serving.PINNED_PROGRAMS)
+        self.assertEqual(serving.PINNED_PROGRAMS, 243)
+        self.assertEqual(set(serving.TIME_BUDGETS), set(gate.TIME_BUDGETS))
+
     def test_a_seed_rebuilds_the_same_program(self):
         for p in serving.programs(count=2):
             again = drivers.rebuild(dict(p.manifest(), digest=p.digest()))

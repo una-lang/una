@@ -110,8 +110,11 @@
 #                two-run oracle and the comparison with the formal model's re-check, with five
 #                canaries, failing closed (#767, #791). It runs after `formal`, and builds the
 #                re-check's executable (`lake build una-core-check`) with the same pinned Lean.
-#                On macOS every compiler run is under sandbox-exec. Its summary is
-#                OUT/hunt/summary.json
+#                Then its two stages (#2884): family W under the cost clock on the product, and
+#                family N through scripts of connections on a test build of the same commit
+#                (`cargo build -p una-cli --features test-hooks`, which the gate builds), each
+#                with its own seed, pins, canaries and budget. On macOS every compiler
+#                run is under sandbox-exec. Its summary is OUT/hunt/summary.json
 #   hunt-linux-arm64
 #                the same fixed run on linux/arm64 (scripts/hunt-linux.sh, #793): the container
 #                is the gate's sandbox (no network, read-only root, no capability, not root) and
@@ -1361,18 +1364,26 @@ gate_hunt() {
     # The re-check's executable comes from the pinned Lean, as scripts/formal.sh finds it; a
     # missing executable fails the gate. The pinned standalone z3 that the hunt compares with is
     # installed as the solver-identity gate installs it, when it is not there yet (#1996); the
-    # hunt builds no `una`, and a missing product fails the gate (#2254).
+    # hunt runs the product for everything but its server stage, and a missing product fails the
+    # gate (#2254). The server stage (#2884) needs the one `una` whose scripted engine serves, a
+    # test build: the gate builds it from this clone, debug, with `test-hooks`, and refuses it
+    # unless it holds the test build's marker; it never stands in for the product.
     run hunt with_product sh -c '
         if [ ! -x "$3/bin/z3" ]; then scripts/install-z3.sh "$3" || exit 1; fi
         scripts/check-solver.sh || exit 1
         una=$UNA_PRODUCT
         root=$(pwd)
+        cargo build --locked -p una-cli --features test-hooks || exit 1
+        serve_una=$root/target/debug/una
+        LC_ALL=C grep -a -q UNA_CLI_TEST_HOOKS_MARKER "$serve_una" \
+            || { echo "$serve_una is not a test build of una-cli (#2884)"; exit 1; }
         . scripts/lean-env.sh || exit 1
         (cd formal && lake build una-core-check) || exit 1
         core_check=$(pwd)/formal/.lake/build/bin/una-core-check
         [ -x "$core_check" ] || { echo "no una-core-check at $core_check"; exit 1; }
         cd scripts/security-hunt && PYTHONDONTWRITEBYTECODE=1 python3 -B -m hunt gate \
-            --una "$una" --out "$1" --tip "$2" --core-check "$core_check" --z3 "$3/bin/z3"' \
+            --una "$una" --out "$1" --tip "$2" --core-check "$core_check" --z3 "$3/bin/z3" \
+            --serve-una "$serve_una"' \
         sh "$hunt" "$SHA" "$Z3"
 }
 
@@ -1777,6 +1788,16 @@ print("- Re-check comparison: %s programs read clean, %s pinned unknown, %s resi
 o = s["sizes"]["oracle"]
 print("- Oracle: %s programs and %s variants compared, %s live, %s programs set aside" % (o["programs_compared"], o["variants_compared"], o["live"], o["set_aside"]))
 print("- Termination pairs (outside the noninterference guarantee, recorded): %s" % s["termination_pairs"]["count"])
+names = {"timing": "Family W under the cost clock", "servers": "Family N through scripts of connections"}
+for key in ("timing", "servers"):
+    st = s.get("stages", {}).get(key)
+    if st is None:
+        print("- %s: did not run" % names[key])
+        continue
+    print("- %s: %s; seed %s, %s programs, %s variants compared, %s seconds (budget %s), %s findings, %s errors" % (
+        names[key], st["verdict"], st.get("seed"), st.get("programs"),
+        st.get("pin_values", {}).get("variants_compared"),
+        st.get("seconds"), st.get("budget"), len(st.get("findings", [])), len(st.get("errors", []))))
 print("- Canaries: " + ", ".join("%s %s" % (k, "caught" if v else "missed") for k, v in sorted(s["canaries"].items())))
 print("- Findings: %s; errors: %s" % (len(s["findings"]), len(s["errors"])))
 ' "$OUT/hunt/summary.json" || echo "The hunt summary could not be read."

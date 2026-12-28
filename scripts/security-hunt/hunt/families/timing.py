@@ -9,14 +9,15 @@ data at most `internal` (§10 rule 4). The closed forms, open programs with an e
 the same programs with that label missed: a correct checker rejects them, and one that accepted
 them would let the oracle see the secret.
 
-`hunt timing` runs them through the oracle under the cost clock (`una run --virtual-time
+The hunt gate's timing stage (`hunt/costclock.py`, #2884), and `hunt timing` alone, runs them
+through the oracle under the cost clock (`una run --virtual-time
 --cost-clock`, `spec/27 §8` rule 6): each check point moves the virtual clock by one millisecond, so
 the secret's work decides whether a deadline passes or a token is left, and a missing timing
 label turns into a difference of values. Under the plain virtual clock no deadline would pass and
 these programs would test nothing.
 
 The family is not part of the release gate's fixed run (seed 767): its operators are in
-`TIMING_OPERATORS`, apart from `OPERATORS`, which the gate runs; `hunt gen --ops W` and
+`TIMING_OPERATORS`, apart from `OPERATORS`, which the fixed run generates; `hunt gen --ops W` and
 `hunt repro --op W1` reach them.
 Every loop on the secret is bounded (`count` clamps to `CLAMP`), so a varied value as large as
 2^53 never makes a run long.

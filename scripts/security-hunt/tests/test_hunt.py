@@ -4,7 +4,9 @@
 """
 
 import argparse
+import contextlib
 import dataclasses
+import inspect
 import io
 import json
 import os
@@ -1199,7 +1201,7 @@ class Gate(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             open(os.path.join(tmp, "old"), "w").close()
             with self.assertRaises(SystemExit):
-                gate.run("una", tmp, "0" * 40, "una-core-check", "z3")
+                gate.run("una", tmp, "0" * 40, "una-core-check", "z3", "una-test")
 
     def test_shards_keep_row_order(self):
         rows = [{"n": i} for i in range(10)]
@@ -1719,7 +1721,7 @@ class Edition03Guards(unittest.TestCase):
         self.assertIn("none pinned for the other sandbox", gate.budget_record(1, "other"))
         self.assertEqual(gate.BUDGET_MODES, ("judge", "record"))
         with self.assertRaises(SystemExit):
-            gate.run("una", tempfile.mkdtemp(), "tip", "core", "z3", budget="skip")
+            gate.run("una", tempfile.mkdtemp(), "tip", "core", "z3", "una-test", budget="skip")
 
 
 class Native(unittest.TestCase):
@@ -2752,6 +2754,151 @@ class CostClock(unittest.TestCase):
         self.assertEqual(len(costclock.coverage_errors(progs, rows[2:])), 4)
         self.assertEqual(len(costclock.coverage_errors(progs, [dict(r, live=False) for r in rows])),
                          2)
+
+    def test_the_gate_stage_has_its_pins_and_budgets(self):
+        # #2884: the generators fix the size; a measured run fixes the rest, exactly.
+        self.assertEqual(len(costclock.programs()), costclock.PINNED_PROGRAMS)
+        self.assertEqual(set(costclock.PINS), {"programs_compared", "variants_compared",
+                                               "live_programs"})
+        self.assertEqual(set(costclock.TIME_BUDGETS), set(gate.TIME_BUDGETS))
+
+    def test_no_program_needs_the_machine_s_clock(self):
+        # #2884: under the cost clock time is the program's own work. `Clock` is the one way to
+        # read it, and the oracle sets such a program aside, so none may be in the stage. (`within`
+        # and the limits take a duration, which the cost clock moves.)
+        for p in costclock.programs() + [costclock.canary_cost()]:
+            for path, text in p.files.items():
+                self.assertNotRegex(text, r"\bClock\b", f"{p.name} {path}")
+        self.assertIn("cost=True", inspect.getsource(costclock.stage))
+        self.assertIn("--cost-clock", inspect.getsource(oracle))
+
+
+class Stages(unittest.TestCase):
+    """The gate's stages after the fixed run (#2884): family W on the product, family N on the
+    test build, each judged by its own summary, its canaries and its budget."""
+
+    def stages(self, timing, servers, budget="judge"):
+        from hunt import serving
+        from unittest import mock
+        calls = []
+
+        def fake(result):
+            def stage(una, root):
+                calls.append((una, os.path.basename(root)))
+                if isinstance(result, BaseException):
+                    raise result
+                return json.loads(json.dumps(result))
+            return stage
+        budgets = {"sandbox-exec": 30, "landlock": 45}
+        with mock.patch.multiple(costclock, stage=fake(timing), TIME_BUDGETS=budgets), \
+                mock.patch.multiple(serving, stage=fake(servers), TIME_BUDGETS=budgets), \
+                mock.patch.object(sandbox, "backend", lambda: "sandbox-exec"):
+            return gate.run_stages("product", "test-build", "/out", budget), calls
+
+    @staticmethod
+    def passed(**canaries):
+        return {"verdict": "PASS", "seed": 1, "programs": 1, "errors": [], "findings": [],
+                "canaries": canaries, "seconds": 1.0}
+
+    def test_each_stage_runs_on_its_own_una_and_directory(self):
+        (summaries, errors, findings, canaries), calls = self.stages(
+            self.passed(cost=True, plain=True), self.passed(answered=True, planted=True,
+                                                            wire=True))
+        self.assertEqual(calls, [("product", "timing"), ("test-build", "servers")])
+        self.assertEqual((errors, findings), ([], []))
+        self.assertEqual(sorted(canaries), ["servers answered", "servers planted", "servers wire",
+                                            "timing cost", "timing plain"])
+        self.assertTrue(all(canaries.values()))
+        self.assertEqual(sorted(summaries), ["servers", "timing"])
+
+    def test_a_stage_that_fails_fails_the_gate(self):
+        failed = dict(self.passed(cost=False, plain=True), verdict="FAIL",
+                      errors=["canary-cost: x"], findings=["oracle W1-0.4-1: y"])
+        (_, errors, findings, canaries), _ = self.stages(failed, self.passed(wire=True))
+        self.assertEqual(errors, ["timing: canary-cost: x"])
+        self.assertEqual(findings, ["timing: oracle W1-0.4-1: y"])
+        self.assertFalse(canaries["timing cost"])
+
+    def test_a_una_that_is_not_a_test_build_fails_the_server_stage(self):
+        from hunt import serving
+        (summaries, errors, _, canaries), _ = self.stages(
+            self.passed(cost=True), serving.NotATestBuild("hunt servers: not a test build"))
+        self.assertEqual(summaries["servers"]["verdict"], "FAIL")
+        self.assertEqual(errors, ["servers: hunt servers: not a test build"])
+        self.assertFalse(canaries["servers canaries"])
+
+    def test_a_stage_over_three_times_its_budget_fails(self):
+        slow = dict(self.passed(cost=True), seconds=3 * 30.0)
+        (summaries, errors, _, _), _ = self.stages(slow, self.passed(wire=True))
+        self.assertEqual(summaries["timing"]["verdict"], "FAIL")
+        self.assertEqual(summaries["timing"]["budget"], 30)
+        self.assertEqual(len(errors), 1)
+        self.assertIn("the timing stage took 90 seconds, over its budget of 30", errors[0])
+
+        # A hosted runner records the time and does not judge it (#2692).
+        with contextlib.redirect_stdout(io.StringIO()) as printed:
+            (_, errors, _, _), _ = self.stages(slow, self.passed(wire=True), "record")
+        self.assertEqual(errors, [])
+        self.assertIn("RECORD performance: hunt gate budget: the timing stage took 90 seconds, "
+                      "budget 30", printed.getvalue())
+
+    def test_the_pins_are_of_the_gates_seed_and_count_alone(self):
+        """The exploratory run (#2907) calls the stages with other seeds: no pin applies there, and
+        no such run is a PASS."""
+        from hunt import serving
+        from unittest import mock
+        import collections
+        quiet = dict(programs=lambda seed, count: [], coverage_errors=lambda *a: [],
+                     _sharded=lambda *a: (collections.Counter(), []),
+                     PINS={"variants_compared": 5})
+        timing = dict(quiet, canary=lambda *a: {}, canary_errors=lambda *a: [])
+        servers = dict(quiet, canaries=lambda *a: ([], []), oracle_canary=lambda *a: ({}, []))
+        for module, fakes in ((costclock, timing), (serving, servers)):
+            with mock.patch.multiple(module, **fakes), tempfile.TemporaryDirectory() as d:
+                ours = module.stage("una", d)
+                self.assertEqual(ours["verdict"], "FAIL")
+                self.assertEqual(len(ours["errors"]), 2)  # the programs, and `PINS`
+                self.assertNotIn("partial", ours)
+                for seed, count in ((module.SEED + 1, module.COUNT), (module.SEED, 2)):
+                    other = module.stage("una", d, seed, count)
+                    self.assertEqual((other["verdict"], other["errors"]), ("INCOMPLETE", []))
+                    self.assertIn(f"seed {seed} and {count} seeds", other["partial"])
+
+    def test_a_pin_or_budget_not_yet_measured_is_refused(self):
+        from hunt import serving
+        for module in (costclock, serving):
+            got = dict.fromkeys(module.PINS, 7)
+            none = dict.fromkeys(module.PINS, gate.NOT_MEASURED)
+            self.assertEqual(len(gate.stage_pin_errors(none, got)), len(none))
+            self.assertIn("not yet measured", gate.stage_pin_errors(none, got)[0])
+            self.assertEqual(gate.stage_pin_errors(got, got), [])
+            for name in got:
+                for value in (6, 8):
+                    self.assertEqual(len(gate.stage_pin_errors(got, {**got, name: value})), 1)
+            for backend in module.TIME_BUDGETS:
+                self.assertIsNotNone(gate.budget_error(
+                    1, backend, "0.6.1", {backend: gate.NOT_MEASURED}, "the stage"))
+
+    def test_no_stage_opens_a_port_or_waits(self):
+        # #2884: family N's peers are a script that the engine reads, and the sandbox denies every
+        # network operation, so a stage has no listener to end and no fixed wait.
+        from hunt import serving
+        from hunt.families import servers, timing
+        for module in (costclock, serving, servers, timing):
+            source = inspect.getsource(module)
+            self.assertNotRegex(source, r"(?m)^\s*(import|from) .*\b(socket|socketserver|http)\b")
+            self.assertNotIn("time.sleep(", source)
+
+    def test_an_incomplete_stage_fails_the_gate(self):
+        partial = dict(self.passed(cost=True), verdict="INCOMPLETE")
+        (_, errors, _, _), _ = self.stages(partial, self.passed(wire=True))
+        self.assertEqual(errors, ["timing: the timing stage ended INCOMPLETE"])
+
+    def test_the_gate_needs_a_test_build_for_the_server_stage(self):
+        from hunt.__main__ import main
+        with self.assertRaises(SystemExit):
+            main(["gate", "--una", "u", "--out", "o", "--tip", "t", "--core-check", "c",
+                  "--z3", "z"])
 
 
 class Messages(unittest.TestCase):

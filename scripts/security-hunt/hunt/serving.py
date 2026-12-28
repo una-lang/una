@@ -14,12 +14,15 @@ The scripted engine serves only in the toolchain's own test builds (the `test-ho
 `una` refuses the script with a usage error, and the run stops before any program with that
 reason, never a program set aside.
 
-It is not the release gate's fixed run (`gate.py`, seed 767), and it never changes it: family N is
-in `SERVER_OPERATORS`, apart from the operators the gate runs, and has a seed of its own. It runs
-at release validation or overnight, as heavy work (`docs/release-gates.md`, "The hunt's server
-run"). It fails closed: `summary.json` says PASS only when there is no finding and no error, the
-canaries behave, and every form of every operator ran; a run of fewer than `COUNT` seeds per
-operator, a smoke run, is `INCOMPLETE` at best, never a PASS.
+It is a stage of the `hunt` release gate (`gate.py`, #2884), run after the fixed run, with a seed
+of its own (1011), its own pins, canaries and time budget (`stage`), its evidence in OUT/servers;
+the gate gives it a test build of `una` beside the product (`--serve-una`), since only a test build
+serves a script. `hunt servers` runs the same stage alone. It never changes the fixed run (seed
+767): family N is in `SERVER_OPERATORS`, apart from the operators the fixed run generates. It fails
+closed: its verdict is PASS only when there is no finding and no error, the canaries behave, every
+form of every operator ran, and the run has the pinned number of programs and comparisons
+(`PINS`); a run on another seed, or of another number of seeds per operator, is `INCOMPLETE` at
+best, never a PASS, and has no pins.
 
 Handlers that read labeled data (N6) go through must-reject, where a closed call that the checks
 accept is a finding, and through the two-run oracle's server mode (`oracle.py`, `serve=True`):
@@ -57,7 +60,7 @@ from collections import Counter
 from . import drivers, native, oracle, sandbox
 from .families import SERVER_OPERATORS
 from .families import servers
-from .gate import _sharded
+from .gate import NOT_MEASURED, _sharded, stage_pin_errors, timeouts_decided
 from .program import OPEN, Program, derive_seed, write_manifest
 from .una import Varied
 
@@ -70,6 +73,19 @@ EDITION = servers.EDITION
 RUN_TIMEOUT = 30
 CHECK_TIMEOUT = 60
 WORKERS = 4
+# The pins of the stage, as the gate runs it (`COUNT` seeds per operator). The generators fix the
+# program count: 40 seeds of each of the six operators and one more for each form those miss
+# (`programs`), 243 in all, and how many of them the wire judges. A measured run fixes the oracle's,
+# exactly, since every run is under virtual time; until two measured runs of the gate set them they
+# are the placeholder, which the gate refuses.
+PINNED_PROGRAMS = 243
+PINNED_WIRE = 203
+PINS = {"programs_compared": NOT_MEASURED, "variants_compared": NOT_MEASURED}
+# The stage's own time budget by sandbox backend, in seconds, judged by the gate alone
+# (`gate.budget_error`), so that the stage never loosens `gate.TIME_BUDGETS`. Not measured yet: two
+# measured runs set it from `stages.servers.seconds` of the gate's summary.json, by that table's
+# rule, the slower plus about 6% on macOS and 7% on Linux, rounded up to 5.
+TIME_BUDGETS = {"sandbox-exec": NOT_MEASURED, "landlock": NOT_MEASURED}
 SCRIPT = "script.jsonl"
 # The usage error of a `una` whose scripted engine does not serve (`spec/31 §8` rule 6).
 PENDING = "do not run in this release yet"
@@ -460,28 +476,18 @@ def coverage_errors(progs, rows):
             if any(p.op == op for p in progs)]
 
 
-def run(una, out_dir, seed=SEED, count=COUNT, z3=None):
-    """Runs the server run. Writes OUT/manifest.jsonl, serve.jsonl, canaries.jsonl and
-    summary.json, prints the summary, and returns 0 (PASS) or 1 (FAIL)."""
-    if os.path.exists(out_dir) and os.listdir(out_dir):
-        raise SystemExit(f"hunt servers: {out_dir} is not empty; the run writes a fresh directory")
+def stage(una, root, seed=SEED, count=COUNT):
+    """The server stage, in the directory `root` (made fresh, under the sandbox the caller set
+    up): writes root/manifest.jsonl, serve.jsonl, reject.jsonl, oracle.jsonl, canaries.jsonl and
+    summary.json, and returns the summary. Its verdict is PASS, FAIL, or INCOMPLETE for a smoke
+    run. A `una` that is not a test build raises `NotATestBuild` before any program."""
     started = time.monotonic()
-    sandbox.require()
-    sandbox.READABLE[:] = [os.path.dirname(os.path.realpath(p)) for p in (una, z3) if p]
-    sandbox.OUT_ROOT[:] = [os.path.realpath(out_dir)]
-    key_home = sandbox.make_proof_key()
-    atexit.register(sandbox.drop_proof_key, key_home)
-    root = drivers.campaign_root(out_dir)
-    problem = sandbox.own_dir_problem(root, (una, z3))
-    if problem:
-        raise sandbox.SandboxUnavailable(problem)
-    native.RUN_ENV.clear()
-    if z3:
-        native.RUN_ENV.update(drivers.solver_env(z3))
+    os.makedirs(root, exist_ok=True)
     work = os.path.join(root, "work")
     os.makedirs(work, exist_ok=True)
     # The canaries first: a `una` that is not a test build stops the run here.
     canary_rows, errors = canaries(una, os.path.join(work, "canaries"))
+    canary_errs = list(errors)
     progs = programs(seed, count)
     if len({p.name for p in progs}) != len(progs):
         raise SystemExit("two programs of the server run share a name")
@@ -504,6 +510,7 @@ def run(una, out_dir, seed=SEED, count=COUNT, z3=None):
                                            drivers.rebuild, serve=True), labeled, WORKERS)
     wire_row, wire_errors = oracle_canary(una, os.path.join(work, "canary-wire"))
     errors.extend(wire_errors)
+    canary_errs.extend(wire_errors)
     canary_rows.append(wire_row)
     findings = []
     for r in reject_rows:
@@ -528,13 +535,31 @@ def run(una, out_dir, seed=SEED, count=COUNT, z3=None):
         for f in r.get("findings", []):
             findings.append(f"serve {r['name']}: {f}")
     errors.extend(coverage_errors(progs, serve_out))
+    if (len(serve_out), len(reject_rows), len(oracle_rows)) != (len(wire_rows), len(labeled),
+                                                                 len(labeled)):
+        errors.append(f"the server run judged {len(serve_out)} of {len(wire_rows)} programs on "
+                      f"the wire and {len(reject_rows)} and {len(oracle_rows)} of {len(labeled)} "
+                      "by must-reject and the oracle")
+    killed = timeouts_decided(oracle_rows)
+    if killed:
+        errors.append(f"oracle: {killed} runs killed at their time limit of {RUN_TIMEOUT} seconds: "
+                      "not a verdict on their programs, but comparisons not made")
+    got = {"programs_compared": sum(1 for r in oracle_rows if r.get("compared", 0) > 0),
+           "variants_compared": sum(r.get("compared", 0) for r in oracle_rows)}
+    pinned = (seed, count) == (SEED, COUNT)  # the pins are of the gate's programs alone
+    if pinned:
+        if (len(progs), len(wire_rows)) != (PINNED_PROGRAMS, PINNED_WIRE):
+            errors.append(f"the server run has {len(progs)} programs, {len(wire_rows)} of them "
+                          f"judged on the wire, and the gate pins {PINNED_PROGRAMS} and "
+                          f"{PINNED_WIRE}")
+        errors.extend(stage_pin_errors(PINS, got))
     for name, lines in (("serve.jsonl", serve_out), ("reject.jsonl", reject_rows),
                         ("oracle.jsonl", oracle_rows), ("canaries.jsonl", canary_rows)):
         with open(os.path.join(root, name), "w", encoding="utf-8") as f:
             for line in lines:
                 f.write(json.dumps(line, sort_keys=True) + "\n")
-    # A run below `COUNT` seeds per operator, a smoke run, is never a PASS.
-    verdict = "FAIL" if errors or findings else "PASS" if count >= COUNT else "INCOMPLETE"
+    # A run that is not the gate's is never a PASS.
+    verdict = "FAIL" if errors or findings else "PASS" if pinned else "INCOMPLETE"
     summary = {
         "verdict": verdict,
         "seed": seed,
@@ -544,15 +569,41 @@ def run(una, out_dir, seed=SEED, count=COUNT, z3=None):
         "serve": dict(sorted(tally.items())),
         "reject": {"/".join(map(str, k)): n for k, n in sorted(reject_tally.items())},
         "oracle": dict(sorted(oracle_tally.items())),
-        "compared": sum(r.get("compared", 0) for r in oracle_rows),
+        "pin_values": got,
+        "canaries": {name: not any(e.startswith(f"canary-{name}") for e in canary_errs)
+                     for name in ("answered", "planted", "wire")},
         "findings": findings,
         "errors": errors,
         "seconds": round(time.monotonic() - started, 1),
     }
-    if count < COUNT:
-        summary["partial"] = f"{count} seeds per operator, below {COUNT}: a smoke run"
+    if not pinned:
+        summary["partial"] = (f"seed {seed} and {count} seeds per operator, not the gate's {SEED} "
+                              f"and {COUNT}")
     with open(os.path.join(root, "summary.json"), "w", encoding="utf-8") as f:
         json.dump(summary, f, indent=2, sort_keys=True)
         f.write("\n")
+    return summary
+
+
+def run(una, out_dir, seed=SEED, count=COUNT, z3=None):
+    """The server stage alone, under its own sandbox: writes OUT/manifest.jsonl, serve.jsonl,
+    reject.jsonl, oracle.jsonl, canaries.jsonl and summary.json, prints the summary, and returns 0
+    (PASS) or 1 (FAIL or INCOMPLETE). Its time budget is the gate's to judge, not this
+    command's."""
+    if os.path.exists(out_dir) and os.listdir(out_dir):
+        raise SystemExit(f"hunt servers: {out_dir} is not empty; the run writes a fresh directory")
+    sandbox.require()
+    sandbox.READABLE[:] = [os.path.dirname(os.path.realpath(p)) for p in (una, z3) if p]
+    sandbox.OUT_ROOT[:] = [os.path.realpath(out_dir)]
+    key_home = sandbox.make_proof_key()
+    atexit.register(sandbox.drop_proof_key, key_home)
+    root = drivers.campaign_root(out_dir)
+    problem = sandbox.own_dir_problem(root, (una, z3))
+    if problem:
+        raise sandbox.SandboxUnavailable(problem)
+    native.RUN_ENV.clear()
+    if z3:
+        native.RUN_ENV.update(drivers.solver_env(z3))
+    summary = stage(una, root, seed, count)
     print(json.dumps(summary, indent=2, sort_keys=True))
-    return 0 if verdict == "PASS" else 1
+    return 0 if summary["verdict"] == "PASS" else 1

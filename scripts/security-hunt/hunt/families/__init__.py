@@ -22,12 +22,13 @@ OPERATORS.update(conditions.OPERATORS)
 OPERATORS.update(dependencies.OPERATORS)
 OPERATORS.update(registry.OPERATORS)
 
-# Family W, tasks and time (#973), runs under the cost clock in `hunt timing` alone, never in the
-# release gate's fixed run, which runs every operator of `OPERATORS`: so it is kept apart.
+# Family W, tasks and time (#973), runs under the cost clock in the gate's timing stage (#2884)
+# and `hunt timing`, never in the release gate's fixed run, which runs every operator of
+# `OPERATORS`: so it is kept apart, with a seed of its own.
 TIMING_OPERATORS = dict(timing.OPERATORS)
 
-# Family N, servers (#1011), runs through a script of connections in `hunt servers` alone, never in
-# the release gate's fixed run: so it is kept apart too.
+# Family N, servers (#1011), runs through a script of connections in the gate's server stage
+# (#2884) and `hunt servers`, never in the release gate's fixed run: so it is kept apart too.
 SERVER_OPERATORS = dict(servers.OPERATORS)
 
 # Family L, long-running loop forms (#2908), runs in `hunt loops` alone, in editions 0.5 and 0.4,
