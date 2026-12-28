@@ -19,6 +19,9 @@
 //! the packages of `EXPECTED_DIFFERENCES_0_6`: the rules that target edition `0.6` (#2919, #3462,
 //! #3434, #3438, #3051). The package's `ita.lock` moves too, to the encoding of its edition
 //! (`spec/12 §9`), as `una ita lock` writes it.
+//!
+//! The module `clashes` derives the clashes of the pairs `0.3` to `0.4` and `0.4` to `0.5` from
+//! the compiler's own tables, so that a clash that a record forgot fails (#2901).
 
 // Tests may unwrap freely (compiler/conventions.md §1).
 #![allow(
@@ -31,10 +34,14 @@
 #[path = "common/pinned_una.rs"]
 mod pinned_una;
 
+#[path = "editions/clashes.rs"]
+mod clashes;
+
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
 use serde_json::Value;
+use una_project::Edition;
 
 /// An edition `0.3` package whose output in edition `0.4` differs by design: the diagnostics a
 /// rule that targets edition `0.4` adds, and those it removes, a code and `file:line:col` each.
@@ -563,6 +570,38 @@ fn packages(dir: &Path, out: &mut Vec<PathBuf>) {
             packages(&entry, out);
         }
     }
+}
+
+/// The `ita.lock` of a package with no `needs`.
+const LOCK: &str = "lock 1\n\nsolver\n  encoding \"una-smt-1\"\n  name \"z3\"\n  version \"5.1.0\"\n  logic \"QF_UFLIA\"\n  steps 5000000\n  seed 0\n";
+
+/// Writes the project files of a package of `edition` at `root`: `ita.una` and `ita.lock`, or
+/// before edition `0.4` `una.toml` and `verification.lock`. `sections` follows the head.
+fn write_project(root: &Path, edition: Edition, sections: &str) {
+    let name = edition.name();
+    if edition >= Edition::V0_4 {
+        write_ita(root, name, sections);
+    } else {
+        std::fs::write(
+            root.join("una.toml"),
+            format!(
+                "[package]\nname = \"demo\"\nversion = \"0.1.0\"\nedition = \"{name}\"\n{sections}"
+            ),
+        )
+        .unwrap();
+        let lock = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../verification.lock");
+        std::fs::copy(lock, root.join("verification.lock")).unwrap();
+    }
+}
+
+/// Writes at `root` an `ita.una` that names `edition`, and its lock.
+fn write_ita(root: &Path, edition: &str, sections: &str) {
+    std::fs::write(
+        root.join("ita.una"),
+        format!("ita demo\n  version 0.1.0\n  edition {edition}\n{sections}"),
+    )
+    .unwrap();
+    std::fs::write(root.join("ita.lock"), LOCK).unwrap();
 }
 
 fn copy_dir(from: &Path, to: &Path) {

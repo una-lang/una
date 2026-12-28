@@ -32,3 +32,10 @@ pub use types::{
 pub fn std_module_names(path: &str, edition: una_project::Edition) -> &'static [&'static str] {
     names::prelude::exports(path, edition)
 }
+
+/// Every name of the prelude in a module of `edition`, as the resolver lists them (`spec/14
+/// §1`): its functions, types, variants and capabilities. Read-only, for the clash checks
+/// between editions (ADR 0121 rule 11), which take the difference of two editions from it.
+pub fn prelude_names(edition: una_project::Edition) -> Vec<&'static str> {
+    names::prelude_names(edition)
+}

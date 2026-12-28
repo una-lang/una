@@ -144,6 +144,76 @@ enum Space {
     Upper,
 }
 
+/// The names of the prelude that [`Resolver::visible`] finds in `space` in a module of
+/// `edition`, in a fixed order. `Array` and `Decimal` are here from edition 0.2, as variants of
+/// `Json`; the types of these names are of edition 0.5.
+fn prelude_names(space: Space, edition: Edition) -> Vec<&'static str> {
+    let edition_0_2 = edition >= Edition::V0_2;
+    let mut names: Vec<&'static str> = Vec::new();
+    match space {
+        Space::Lower => {
+            names.extend(prelude::LOWER);
+            if edition_0_2 {
+                names.extend([
+                    "set",
+                    "sort",
+                    "empty_map",
+                    "parse_json",
+                    "to_json",
+                    "quote_json",
+                    "is_json_number",
+                ]);
+                names.extend(prelude::TEXT_0_2);
+            }
+            if edition >= Edition::V0_3 {
+                names.extend(prelude::FLOAT_0_3);
+            }
+            if edition >= Edition::V0_5 {
+                names.extend(prelude::DECIMAL_0_5);
+                names.extend(prelude::DENSE_0_5);
+                names.extend(prelude::FLOAT_0_5);
+                names.extend(prelude::COMPLEX_0_5);
+            }
+        }
+        Space::Upper => {
+            names.extend(prelude::UPPER);
+            if edition_0_2 {
+                names.extend(IntType::ALL.iter().map(|int| int.as_str()));
+                names.extend([
+                    "Map",
+                    "Entry",
+                    "ParseError",
+                    "Empty",
+                    "NotADigit",
+                    "NoDigits",
+                    "TooLong",
+                ]);
+                names.extend(JSON_NAMES.iter().copied());
+                names.extend(HTTP_NAMES.iter().copied());
+            }
+            if edition >= Edition::V0_3 {
+                names.push("F64");
+            }
+            if edition >= Edition::V0_4 {
+                names.extend(prelude::HTTP_0_4);
+            }
+            if edition >= Edition::V0_5 {
+                names.extend(prelude::ROUNDING_0_5);
+                names.extend(["Matrix", "Tensor", "Lu"]);
+                names.extend(prelude::UPPER_0_5);
+            }
+        }
+    }
+    names
+}
+
+/// Every name of the prelude in a module of `edition`, of both name spaces.
+pub(super) fn every_prelude_name(edition: Edition) -> Vec<&'static str> {
+    let mut names = prelude_names(Space::Lower, edition);
+    names.extend(prelude_names(Space::Upper, edition));
+    names
+}
+
 impl<'a> Resolver<'_, '_, 'a> {
     fn name(&self, ident: &Ident) -> &'a str {
         self.checker.name(ident)
@@ -285,7 +355,6 @@ impl<'a> Resolver<'_, '_, 'a> {
     /// order, for the suggestions of U1001; only built when a name is not found.
     fn candidates(&self, space: Space) -> Vec<&'a str> {
         let table = self.table;
-        let edition_0_2 = self.edition() >= Edition::V0_2;
         let lower = |name: &&str| name.starts_with(|c: char| c.is_lowercase());
         let mut names: Vec<&'a str> = Vec::new();
         match space {
@@ -293,62 +362,15 @@ impl<'a> Resolver<'_, '_, 'a> {
                 names.extend(self.locals.names());
                 names.extend(table.lower.keys().copied());
                 names.extend(table.imported.keys().copied().filter(lower));
-                names.extend(prelude::LOWER);
-                if edition_0_2 {
-                    names.extend([
-                        "set",
-                        "sort",
-                        "empty_map",
-                        "parse_json",
-                        "to_json",
-                        "quote_json",
-                        "is_json_number",
-                    ]);
-                    names.extend(prelude::TEXT_0_2);
-                }
-                if self.edition() >= Edition::V0_3 {
-                    names.extend(prelude::FLOAT_0_3);
-                }
-                if self.edition() >= Edition::V0_5 {
-                    names.extend(prelude::DECIMAL_0_5);
-                    names.extend(prelude::DENSE_0_5);
-                    names.extend(prelude::FLOAT_0_5);
-                    names.extend(prelude::COMPLEX_0_5);
-                }
             }
             Space::Upper => {
                 names.extend(self.types.names());
                 names.extend(table.upper.keys().copied());
                 names.extend(table.imported.keys().copied().filter(|n| !lower(n)));
                 names.extend(table.imported_variants.iter().copied());
-                names.extend(prelude::UPPER);
-                if edition_0_2 {
-                    names.extend(IntType::ALL.iter().map(|int| int.as_str()));
-                    names.extend([
-                        "Map",
-                        "Entry",
-                        "ParseError",
-                        "Empty",
-                        "NotADigit",
-                        "NoDigits",
-                        "TooLong",
-                    ]);
-                    names.extend(JSON_NAMES.iter().copied());
-                    names.extend(HTTP_NAMES.iter().copied());
-                }
-                if self.edition() >= Edition::V0_3 {
-                    names.push("F64");
-                }
-                if self.edition() >= Edition::V0_4 {
-                    names.extend(prelude::HTTP_0_4);
-                }
-                if self.edition() >= Edition::V0_5 {
-                    names.extend(prelude::ROUNDING_0_5);
-                    names.extend(["Matrix", "Tensor", "Lu"]);
-                    names.extend(prelude::UPPER_0_5);
-                }
             }
         }
+        names.extend(prelude_names(space, self.edition()));
         names
     }
 
