@@ -6,7 +6,9 @@ lands, for the two-run oracle (docs/plan/security-hunt-oracle.md §2).
 """
 
 import json
+import re
 
+from .itaty import lock_text
 from .program import LOCK
 
 # Labels a policy's `from` and `to` take, lowest first.
@@ -101,9 +103,65 @@ class Varied:
         return out, positions
 
 
+def ita_grant(spec):
+    """A grant of `una.toml` (`spec/13 §5`) as its line of `ita.una` (`spec/30 §2`): `console`,
+    and `keys "<file>"` for `keys:<file>`. The families grant no other."""
+    kind, _, file = spec.partition(":")
+    if spec == "console":
+        return spec
+    if kind == "keys" and file:
+        return f"keys {json.dumps(file)}"
+    raise ValueError(f"no `ita.una` line is written for the grant {spec!r}")
+
+
+def ita_una(name, edition, categories=(), trusted=None, entry=None, grants=(), tables=()):
+    """`ita.una`, the manifest from edition 0.4 on, of what `toml` writes for 0.3, its sections in
+    the canonical order (`spec/30 §2` rule 2)."""
+    tables = dict(tables)
+    blocks = [[f"ita {name}", "  version 0.1.0", f"  edition {edition}"]]
+    if categories:
+        blocks.append(["labels"] + ["  " + c for c in categories])
+    if trusted:
+        blocks.append(["trusted"] + ["  " + m for m in trusted])
+    if tables.get("boundaries"):
+        block = ["boundaries"]
+        for module, ceiling in tables["boundaries"]:
+            block.append("  " + module)
+            if ceiling:
+                block.append("    may " + ", ".join(ceiling))
+        blocks.append(block)
+    if tables.get("contracts"):
+        block = ["contracts"]
+        for function, clauses in tables["contracts"]:
+            block += ["  " + function] + ["    " + c for c in clauses]
+        blocks.append(block)
+    if entry is not None:
+        block = ["run", f"  entry {entry}"]
+        if grants:
+            block += ["  grants"] + ["    " + ita_grant(g) for g in grants]
+        blocks.append(block)
+    return "\n\n".join("\n".join(b) for b in blocks) + "\n"
+
+
+def binding_words(text):
+    """A module in edition 0.5's binding words (`spec/02 §6`): `const` for `let` and `var` for `let
+    edit`, where a line binds a name. The generators write the words of 0.3 and 0.4."""
+    text = re.sub(r"(?m)^(\s*)let edit\b", r"\1var", text)
+    return re.sub(r"(?m)^(\s*)let\b", r"\1const", text)
+
+
 def package(name, edition, modules, categories=(), trusted=None, entry=None, grants=(),
             tables=()):
-    """The files of a package: `una.toml`, `verification.lock` and each module."""
+    """The files of a package: its manifest, its lock and each module. Editions 0.1 to 0.3 are
+    described by `una.toml` and `verification.lock`; from 0.4 on it is `ita.una` and `ita.lock`,
+    and 0.5 has its own binding words. The gate runs these families in 0.3 (and its section of 0.1
+    and 0.2) alone; the exploratory run (#2907) runs them in 0.4 and 0.5 too."""
+    if edition not in ("0.1", "0.2", "0.3"):
+        files = {"ita.una": ita_una(name, edition, categories, trusted, entry, grants, tables),
+                 "ita.lock": lock_text()}
+        for module, text in modules.items():
+            files[module_file(module)] = text if edition == "0.4" else binding_words(text)
+        return files
     files = {
         "una.toml": toml(name, edition, categories, trusted, entry, grants, tables),
         "verification.lock": LOCK,
