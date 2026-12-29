@@ -128,6 +128,14 @@ pub fn check_names_indexed(package: &PackageInput<'_>) -> (Vec<Diagnostic>, Vec<
     check_names_with(package, None)
 }
 
+/// Every name that the prelude holds in a module of `edition`: its functions, then its types,
+/// variants, capabilities and constraints that a name can reach, as the resolver lists them for
+/// the suggestions of U1001. Not the functions that only method syntax on a dense value
+/// reaches, nor the names that only an import of a standard module brings.
+pub(crate) fn prelude_names(edition: Edition) -> Vec<&'static str> {
+    resolve::every_prelude_name(edition)
+}
+
 fn check_names_with(
     package: &PackageInput<'_>,
     poison: Option<&BTreeMap<FileId, Poison>>,
