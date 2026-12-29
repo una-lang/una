@@ -1193,3 +1193,14 @@ ADR 0141, accepted by the Owner on 2026-12-01: with its `hypot` and `atan2`, `ab
 | `0120-to-finite-dense` | a package function `to_finite`, accepted by an earlier release in edition `0.5`, whose first parameter is an `Array`, a `Matrix` or a `Tensor` of `F64` elements or of a type parameter, or is a type parameter; or an import of one | U1002: the built-in resolves ahead (rule 36) |
 
 Note (2026-12-25): the `abs` and `arg` of `Complex[F64]` of the note of 2026-12-01 are methods of edition `0.6`, by ADR 0141's amendment of the same date.
+
+## Amendment (2026-12-29, Proposed): the clashes of `to_f32`, `to_decimal` and `to_finite` cover predicates and policies (rules 4, 8, 15 and 36)
+
+- Status: Proposed on 2026-12-29, for the Owner to accept. The accepted text of this record above this amendment, and its earlier amendments and notes, are unchanged; where they differ, this amendment governs.
+- Issue: #3568.
+
+1. **Rule 4**, "Built-in conversions resolved ahead of a package function", and item 2 of the amendment of 2026-12-20 on `to_f32` on decimals (decision 167): "a package function" reads "a package function, predicate or policy", and the `from` type of a policy is its first parameter. For a predicate or a policy, a refinement of a type that the conversion takes and a measured one, as `F64 of Meter`, count as that type. The conversions of rules 8 and 15 do not change.
+2. **The clash table** of section "Edition `0.4`": the rows `0120-to-f32-integer` and `0120-to-decimal-integer` read so too, and so does the row `0120-to-f32-decimal`, which item 2 of the same amendment of 2026-12-20 adds, and with them the rows that say "the same". The ids are unchanged.
+3. **Rule 36**, `to_finite`: the row `0120-to-finite-dense`, which the amendment of 2026-12-25 adds (decision 212), reads "a package function, predicate or policy" too, with the `from` type of a policy as its first parameter. Its reason is another one. The dense values are of edition `0.5` and later, so no program changes its result here when it moves to edition `0.5`. Release 0.6.0 accepts such a predicate or policy and has no built-in `to_finite` (#3367): without this item, the first release that has the built-in would change the result in the same edition, which ADR 0121 rule 4 forbids. A predicate and a policy have no type parameters, so "or of a type parameter, or is a type parameter" concerns functions alone.
+4. **A new error in a preview edition.** Edition `0.5` and the later editions refuse a predicate or a policy that they accepted before, also when the program never calls it by method syntax, as they do for a function. Edition `0.5` is a preview (`spec/13 §7`), and ADR 0121 rule 5 allows it: "Stricter is always allowed."
+5. **Migration.** That of the section "Edition `0.4`": rename the declaration, for example `to_f32` to `as_f32` and `to_finite` to `as_finite`. `una fix` does not apply the rename.

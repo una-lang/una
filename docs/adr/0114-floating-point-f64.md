@@ -548,3 +548,14 @@ ADR 0106's amendment of 2026-10-31 withdraws the C-emitting backend; the release
 ADR 0141, accepted by the Owner on 2026-12-01, is the record of rule 18. Rule 3.7's functions, with `atan2` and `hypot`, are methods of edition `0.5`. Two departures from rule 18.3: the implementation is the project's own evaluator in `una_core::elementary`, not CORE-MATH or LLVM's libc; and MPFR is not the test reference, since it is C and the project runs no foreign code in its tests or tools: the reference is an oracle in the project's own code (ADR 0141 rule 7). The accepted text of this record above is unchanged.
 
 Note (2026-12-25): ADR 0141's methods are of edition `0.6`, by its amendment of the same date. In the note of 2026-12-01, 'methods of edition `0.5`' reads 'methods of edition `0.6`'.
+
+## Amendment (2026-12-29, Proposed): the clash of `to_f64` covers predicates and policies (rules 4.1 and 15)
+
+- Status: Proposed on 2026-12-29, for the Owner to accept. The accepted text of this record above this amendment, and its earlier amendments and notes, are unchanged; where they differ, this amendment governs.
+- Issue: #3568.
+
+1. **Rule 4.1.** Method syntax calls a package's predicate or policy as it calls a function, so the reason of the rule, "So that no program changes meaning silently", holds for them too. The words "a package function named `to_f64` whose first parameter has such a type" read "a package function, predicate or policy named `to_f64` whose first parameter (the `from` type of a policy) has such a type", and "an import of such a function" reads "an import of one". Rule 15, "Existing codes" in section 14, "Consequences" and Appendix A name the same declarations. A predicate and a policy have no type parameters, so "or is a type parameter" concerns functions alone.
+2. **A new error in a preview edition.** Edition `0.3` and the later editions refuse a predicate or a policy that they accepted before, also when the program calls it only by function syntax, `to_f64(n)`, or not at all, as they do for a function. Edition `0.3` is a preview and only gets stricter (`spec/13 §7`).
+3. **Migration.** Rename the predicate or the policy. `una fix` does not apply the rename.
+4. **Imports.** No package of edition `0.2` can be imported: a dependency is of edition `0.4` or later (`spec/30`).
+5. **ADR 0056.** Its amendment of 2026-10-16 states the errors that `F64` adds, in the words of rule 15. A dated amendment of that record, of the same date as this one, changes them in the same way.
