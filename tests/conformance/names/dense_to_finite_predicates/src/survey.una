@@ -1,0 +1,6 @@
+module survey
+
+pub measure Meter
+
+--- Whether a grid of heights is square.
+pub predicate opaque to_finite(grid: Matrix[F64 of Meter]) -> Bool = grid.rows == grid.columns

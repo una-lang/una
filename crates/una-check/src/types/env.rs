@@ -1887,11 +1887,12 @@ impl<'a> Env<'a> {
     /// amendment of 2026-12-20 (accepted 2026-12-21, decision 167), #3368. Each rule is the
     /// edition's of the module that declares or imports the function (ADR 0122 rule 49): a
     /// dependency of edition 0.4 may declare `to_decimal(n: Int)`, and a module of edition 0.5
-    /// that imports it is U1002 at the import. `to_finite` follows the same rule for a function
-    /// alone (ADR 0120 rule 36 and its row `0120-to-finite-dense`, ADR 0121 rules 4 and 5): the
-    /// method of a dense value of `F64` elements resolves ahead, so a function `to_finite` whose
-    /// first parameter can take one, an `Array`, a `Matrix` or a `Tensor` of `F64`, refined or
-    /// measured, or of a type parameter, or a type parameter itself, is U1002.
+    /// that imports it is U1002 at the import. `to_finite` follows the same rule for another
+    /// reason (ADR 0120 rule 36, ADR 0121 rules 4 and 5): the dense values are of edition 0.5, and
+    /// a later release of its preview adds the method, so a program would change meaning in one
+    /// edition, between two releases. One `to_finite` whose first parameter can take a dense value
+    /// of `F64` elements, an `Array`, a `Matrix` or a `Tensor` of `F64`, refined or measured, or of
+    /// a type parameter, or a type parameter itself, is U1002.
     fn no_function_to_decimal(&self, report: &mut Report<'_>) {
         if self.edition < Edition::V0_5 {
             return;
@@ -1934,10 +1935,6 @@ impl<'a> Env<'a> {
             ),
         };
         for def in &self.functions {
-            // The row `0120-to-finite-dense` names a function alone.
-            if def.name == "to_finite" && !matches!(def.ast, FnAst::Function(_)) {
-                continue;
-            }
             if self.reports(def.module) && edition_0_5(def.module) && built_in(def) {
                 let (conversion, firsts) = what(def.name);
                 let word = def.ast.word();

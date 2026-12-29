@@ -4632,3 +4632,14 @@ edition = "0.5"
 kind = "stricter"
 ref = "-"
 issue = 3568
+
+# A new case of #3568 (ADR 0120 rule 36): `v0.6.0`, which has no built-in `to_finite`, accepts a
+# predicate or a policy of that name on a dense value of `F64` elements; the candidate, which has
+# it (#3367), reports U1002 at the name.
+
+[[change]]
+case = "names/dense_to_finite_predicates"
+edition = "0.5"
+kind = "stricter"
+ref = "-"
+issue = 3568

@@ -1,0 +1,11 @@
+trusted module journal
+
+--- What the journal shows of a batch of doses.
+pub policy to_finite
+  from secret Array[F64]
+  to Text
+  via covered
+  purpose "journal"
+  owner clinic
+
+covered(doses: secret Array[F64]) -> Text = "a batch"

@@ -1,0 +1,11 @@
+ita to_finite_predicates_run
+  version 0.1.0
+  edition 0.5
+
+trusted
+  journal
+
+run
+  entry readings
+  grants
+    console
