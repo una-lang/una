@@ -136,10 +136,10 @@ fn tier_one_phases<E: Send>(
 ) -> Result<TierOne, E> {
     use crate::timings::{Phase, lap, split};
     if let Some(mismatch) = encoding_mismatch(package) {
-        return TierOne {
+        return Ok(TierOne {
             diagnostics: vec![mismatch],
             verification: None,
-        };
+        });
     }
     let since = lap(timings);
     let layout = source_layout(package);
