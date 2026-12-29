@@ -549,9 +549,9 @@ ADR 0141, accepted by the Owner on 2026-12-01, is the record of rule 18. Rule 3.
 
 Note (2026-12-25): ADR 0141's methods are of edition `0.6`, by its amendment of the same date. In the note of 2026-12-01, 'methods of edition `0.5`' reads 'methods of edition `0.6`'.
 
-## Amendment (2026-12-29, Proposed): the clash of `to_f64` covers predicates and policies (rules 4.1 and 15)
+## Amendment (2026-12-29, Accepted): the clash of `to_f64` covers predicates and policies (rules 4.1 and 15)
 
-- Status: Proposed on 2026-12-29, for the Owner to accept. The accepted text of this record above this amendment, and its earlier amendments and notes, are unchanged; where they differ, this amendment governs.
+- Status: Accepted by the Owner on 2026-12-29 (decision 228). The accepted text of this record above this amendment, and its earlier amendments and notes, are unchanged; where they differ, this amendment governs.
 - Issue: #3568.
 
 1. **Rule 4.1.** Method syntax calls a package's predicate or policy as it calls a function, so the reason of the rule, "So that no program changes meaning silently", holds for them too. The words "a package function named `to_f64` whose first parameter has such a type" read "a package function, predicate or policy named `to_f64` whose first parameter (the `from` type of a policy) has such a type", and "an import of such a function" reads "an import of one". Rule 15, "Existing codes" in section 14, "Consequences" and Appendix A name the same declarations. A predicate and a policy have no type parameters, so "or is a type parameter" concerns functions alone.

@@ -1194,9 +1194,9 @@ ADR 0141, accepted by the Owner on 2026-12-01: with its `hypot` and `atan2`, `ab
 
 Note (2026-12-25): the `abs` and `arg` of `Complex[F64]` of the note of 2026-12-01 are methods of edition `0.6`, by ADR 0141's amendment of the same date.
 
-## Amendment (2026-12-29, Proposed): the clashes of `to_f32`, `to_decimal` and `to_finite` cover predicates and policies (rules 4, 8, 15 and 36)
+## Amendment (2026-12-29, Accepted): the clashes of `to_f32`, `to_decimal` and `to_finite` cover predicates and policies (rules 4, 8, 15 and 36)
 
-- Status: Proposed on 2026-12-29, for the Owner to accept. The accepted text of this record above this amendment, and its earlier amendments and notes, are unchanged; where they differ, this amendment governs.
+- Status: Accepted by the Owner on 2026-12-29 (decision 228). The accepted text of this record above this amendment, and its earlier amendments and notes, are unchanged; where they differ, this amendment governs.
 - Issue: #3568.
 
 1. **Rule 4**, "Built-in conversions resolved ahead of a package function", and item 2 of the amendment of 2026-12-20 on `to_f32` on decimals (decision 167): "a package function" reads "a package function, predicate or policy", and the `from` type of a policy is its first parameter. For a predicate or a policy, a refinement of a type that the conversion takes and a measured one, as `F64 of Meter`, count as that type. The conversions of rules 8 and 15 do not change.

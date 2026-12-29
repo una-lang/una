@@ -121,9 +121,9 @@ The erasure clause of the second amendment of 2026-10-13, that a construct editi
 
 From the release that ADR 0140 rule 1 names, no supported release serves editions `0.1` and `0.2`: the releases from `main` do not, and the v0.1.x and v0.3.x lines that served them are retired, with no more releases and no fixes (ADR 0139, amendment of 2026-11-30). Their users move their packages to an edition `main` serves (ADR 0140 rule 3). In rule 16, "A single file has edition `0.1`" holds for the releases before that one, which stay published and unchanged; from it, a single file has the edition of ADR 0140 rule 10. In the amendment of 2026-10-13, "Editions `0.1` and `0.2` keep their promise" reads: the published releases that served them stay unchanged, and no later release serves them or fixes them (ADR 0140 rule 4). The Gate 1 benchmark stays on edition `0.1`, on tag `v0.1.9` of `release/v0.1`, which is frozen (ADR 0140 rule 8). Edition `0.3` stays cumulative over `0.2`: a rule this record states for edition `0.2` holds in every later edition, unless it says otherwise.
 
-## Amendment (2026-12-29, Proposed): the clash of `to_f64` covers predicates and policies (ADR 0114, #3568)
+## Amendment (2026-12-29, Accepted): the clash of `to_f64` covers predicates and policies (ADR 0114, #3568)
 
-- Status: Proposed on 2026-12-29, for the Owner to accept. The accepted text of this record above this amendment, and its earlier amendments, are unchanged; where they differ, this amendment governs.
+- Status: Accepted by the Owner on 2026-12-29 (decision 228). The accepted text of this record above this amendment, and its earlier amendments, are unchanged; where they differ, this amendment governs.
 - Issue: #3568.
 
 In the amendment of 2026-10-16, "a package function named `to_f64` whose first parameter" reads "a package function, predicate or policy named `to_f64` whose first parameter (the `from` type of a policy)". Its next item, on the edition test, speaks of the same declarations.
