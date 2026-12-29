@@ -153,6 +153,10 @@ pub dense_array_all_finite[T](a: Array[T]) -> Bool
 =
   dense_array_all_finite(a)
 
+pub dense_array_to_finite(a: Array[F64]) -> Option[Array[Finite64]]
+=
+  dense_array_to_finite(a)
+
 pub dense_array_sum_exact[T](a: Array[T]) -> Int
 =
   dense_array_sum_exact(a)
@@ -277,6 +281,10 @@ pub dense_matrix_column_sums[T](m: Matrix[T]) -> Array[T]
 pub dense_matrix_all_finite[T](m: Matrix[T]) -> Bool
 =
   dense_matrix_all_finite(m)
+
+pub dense_matrix_to_finite(m: Matrix[F64]) -> Option[Matrix[Finite64]]
+=
+  dense_matrix_to_finite(m)
 
 pub dense_matrix_sum_exact[T](m: Matrix[T]) -> Int
 =
@@ -936,6 +944,10 @@ pub dense_tensor_sum_axis[T](t: Tensor[T], axis: Int) -> Tensor[T]
 pub dense_tensor_all_finite[T](t: Tensor[T]) -> Bool
 =
   dense_tensor_all_finite(t)
+
+pub dense_tensor_to_finite(t: Tensor[F64]) -> Option[Tensor[Finite64]]
+=
+  dense_tensor_to_finite(t)
 
 pub dense_tensor_sum_exact[T](t: Tensor[T]) -> Int
 =

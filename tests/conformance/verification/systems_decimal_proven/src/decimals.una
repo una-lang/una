@@ -1,4 +1,4 @@
--- test: in a `systems` package, a refinement, a guard or a `requires` that bounds the operands proves the `overflow` obligation of each operation on a decimal; so does it for each step, such as an aligned operand of a sum, a comparison or a quotient; comparisons of one scale, literals that fit once aligned, `coefficient()`, a negated literal, `to_decimal()` of a type of at most 32 bits, values read from JSON, clauses and `reflect` bodies carry none (ADR 0120 rule 19, ADR 0109 rule 3)
+-- test: in a `systems` package, a refinement, a guard or a `requires` that bounds the operands proves the `overflow` obligation of each operation on a decimal; so does it for each step, such as an aligned operand of a sum, a comparison or a quotient; comparisons of one scale, literals that fit once aligned, `coefficient()`, a negated literal, `to_decimal()` of a type of at most 32 bits, values read from JSON or converted from a float, clauses and `reflect` bodies carry none (ADR 0120 rule 19, ADR 0109 rule 3)
 -- spec: spec/29 §16
 -- expect: ok
 module decimals
@@ -74,6 +74,10 @@ pub small(n: U32) -> Decimal[0] = n.to_decimal()
 
 -- No obligation: a value read from outside enters with no operation.
 pub entered(j: Json) -> Option[Decimal[2]] = as_decimal(j, scale: 2)
+
+pub measured(x: F64) -> Option[Decimal[2]] = x.to_decimal(scale: 2, rounding: HalfEven)
+
+pub measured32(x: F32) -> Option[Decimal[2]] = x.to_decimal(scale: 2, rounding: HalfEven)
 
 -- No obligation: a clause computes exactly.
 pub needs(a: Decimal[2], b: Decimal[2]) -> Int

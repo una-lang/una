@@ -1,0 +1,3 @@
+module d
+
+pub to_finite(x: Array[secret F64]) -> Bool = true

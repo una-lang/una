@@ -1493,6 +1493,7 @@ impl<'a> Checker<'_, 'a, '_> {
         // on many input elements and on the inputs' shapes (ADR 0120 IF6).
         // A factorization and a solve choose their pivots from the values, so the top of the
         // `Option` they return, and every position of an `Lu`, are raised the same way (IF6).
+        // `to_finite` gives `None` by the values of the elements, so its result is too.
         if matches!(
             name,
             "sort"
@@ -1510,6 +1511,9 @@ impl<'a> Checker<'_, 'a, '_> {
                 | "dense_lu_pivots"
                 | "dense_tensor_sum_axis"
                 | "dense_tensor_contract"
+                | "dense_array_to_finite"
+                | "dense_matrix_to_finite"
+                | "dense_tensor_to_finite"
         ) {
             return result.raise_deep(&label);
         }
@@ -3519,6 +3523,7 @@ const PRELUDE_LABELED: &[&str] = &[
     "dense_array_dot",
     "dense_array_norm2",
     "dense_array_all_finite",
+    "dense_array_to_finite",
     "dense_array_sum_exact",
     "dense_array_dot_exact",
     "dense_matrix_get",
@@ -3537,6 +3542,7 @@ const PRELUDE_LABELED: &[&str] = &[
     "dense_matrix_row_sums",
     "dense_matrix_column_sums",
     "dense_matrix_all_finite",
+    "dense_matrix_to_finite",
     "dense_matrix_sum_exact",
     "dense_matrix_multiply",
     "dense_matrix_multiply_array",
@@ -3565,6 +3571,7 @@ const PRELUDE_LABELED: &[&str] = &[
     "dense_tensor_sum",
     "dense_tensor_sum_axis",
     "dense_tensor_all_finite",
+    "dense_tensor_to_finite",
     "dense_tensor_sum_exact",
     "dense_tensor_contract",
     // `F32` (ADR 0120 rule 5): the same for `parse_f32` and `f32_from_bits`.

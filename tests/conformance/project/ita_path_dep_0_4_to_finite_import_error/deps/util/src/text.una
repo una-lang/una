@@ -1,0 +1,5 @@
+module text
+
+pub to_finite[T](x: T) -> Option[T] = Some(x)
+
+pub twice(word: Text) -> Text = "{word}{word}"

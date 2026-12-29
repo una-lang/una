@@ -533,6 +533,7 @@ The methods and shape fields of the dense values (`spec/29 §17`), with n the el
 | `Array.dot` | O(n) | O(1); O(n) when an operand is a view of another layout than row-major |
 | `Array.norm2` | O(n) | O(1); O(n) when an operand is a view of another layout than row-major |
 | `Array.all_finite` | O(n) | O(1) |
+| `Array.to_finite` | O(n) | O(1) |
 | `Array.add_scaled` | O(n) | O(1) when `y` and its storage are held once; O(n) otherwise |
 | `Array.scale` | O(n) | O(1) when `x` and its storage are held once; O(n) otherwise |
 | `Array.sum_exact` | O(n) | O(1) |
@@ -558,6 +559,7 @@ The methods and shape fields of the dense values (`spec/29 §17`), with n the el
 | `Matrix.row_sums` | O(n) | O(r), r the rows; O(n) when the receiver is a view of another layout than row-major |
 | `Matrix.column_sums` | O(n) | O(c), c the columns; O(n) when the receiver is a view of another layout than row-major |
 | `Matrix.all_finite` | O(n) | O(1) |
+| `Matrix.to_finite` | O(n) | O(1) |
 | `Matrix.multiply` | O(r · c · q), r and c the rows and columns of the receiver and q the columns of `by` | O(r · q); O(n) more when an operand is a view of another layout than row-major |
 | `Matrix.multiply_array` | O(r · c), r and c the rows and columns of the receiver | O(r); O(n) more when the receiver is a view of another layout than row-major |
 | `Matrix.add_product` | O(r · k · q), r and q the rows and columns of the receiver and k the columns of `of` | O(1) when the receiver and its storage are held once; O(r · q) otherwise; O(r · k + k · q) more when an operand is a view of another layout than row-major |
@@ -587,6 +589,7 @@ The methods and shape fields of the dense values (`spec/29 §17`), with n the el
 | `Tensor.divide_elements` | O(n) | O(n) |
 | `Tensor.sum` | O(n) | O(1) for `t.sum()`; O(n / l) for `t.sum(axis: k)`, l the length along `k`; O(n) more when the receiver is a view of another layout than row-major |
 | `Tensor.all_finite` | O(n) | O(1) |
+| `Tensor.to_finite` | O(n) | O(1) |
 | `Tensor.sum_exact` | O(n) | O(1) |
 | `Tensor.contract` | O(p · l · q), l the length of the contracted axis, p the elements of the receiver over l, and q those of `with` over l | O(p · q); O(n) more when an operand is a view of another layout than row-major |
 | `Lu.size` | O(1) | O(1) |

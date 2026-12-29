@@ -1,0 +1,5 @@
+module c
+
+pub kind Ratio = F64 where it >= 0.5 and it <= 1.0
+
+pub to_finite(x: Tensor[Ratio]) -> Bool = true

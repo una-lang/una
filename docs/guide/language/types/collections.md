@@ -95,7 +95,7 @@ The operations, on numeric elements:
 
 - **Element by element:** `x + y`, `x - y` and `-x` on two values of one shape; `k * x`, `x * k` and `x / k` with a number `k`; `x.map(each: f)`, `x.zip_map(with: y, each: g)`, `edit x.update(each: f)`, `x.fold(initial: v, step: g)`, `x.multiply_elements(by: y)`.
 - **Views,** which share the elements and cost O(1): `a.slice(from:, until:)`, `m.row(index:)`, `m.column(index:)`, `m.block(row_from:, row_until:, column_from:, column_until:)`, `m.transpose()`, `t.permute(axes: [...])`, `t.reshape(shape: [...])`.
-- **Reductions** (`F64`): `a.sum()`, `m.row_sums()`, `m.column_sums()`, `t.sum(axis:)`, `a.dot(with: b)`, `a.norm2()`, `x.all_finite()`.
+- **Reductions** (`F64`): `a.sum()`, `m.row_sums()`, `m.column_sums()`, `t.sum(axis:)`, `a.dot(with: b)`, `a.norm2()`, `x.all_finite()`, and `x.to_finite()`, an `Option` of the same value whose elements are `Finite64`.
 - **Products and solves** (`F64`): `a.multiply(by: b)`, `m.multiply_array(by: v)`, `edit c.add_product(of: a, and: b)`, `edit y.add_scaled(x:, by: k)`, `t.contract(with: u, axis:, other:)`, `a.lu()`, `a.solve(rhs: b)`, `a.solve_array(rhs: v)`, `a.cholesky()`.
 
 There is no `*` between two dense values: write `multiply(by:)` for the matrix product and `multiply_elements(by:)` for the product element by element.

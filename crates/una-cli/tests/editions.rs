@@ -292,6 +292,13 @@ const EXPECTED_DIFFERENCES_0_5: &[Difference04] = &[
         ],
         removed: &[],
     },
+    // ADR 0120 rule 36 (`spec/29 §17` rule 9): from edition 0.5 the built-in `to_finite` of a
+    // dense value resolves ahead of a package function that can take one.
+    Difference04 {
+        case: "names/to_finite_generic_function_in_0_4",
+        added: &[("U1002", "src/m.una:6:5")],
+        removed: &[],
+    },
     // ADR 0120 (`spec/29 §16`): `Decimal[s]` is a type from edition 0.5.
     Difference04 {
         case: "names/decimal_edition_0_4",
@@ -417,6 +424,11 @@ const EXPECTED_DIFFERENCES_0_5: &[Difference04] = &[
     },
     Difference04 {
         case: "project/ita_path_dep_0_4_to_decimal_import_error/deps/util",
+        added: &[("U1002", "src/text.una:3:5")],
+        removed: &[],
+    },
+    Difference04 {
+        case: "project/ita_path_dep_0_4_to_finite_import_error/deps/util",
         added: &[("U1002", "src/text.una:3:5")],
         removed: &[],
     },

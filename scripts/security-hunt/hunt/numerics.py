@@ -41,9 +41,9 @@ FORM_ROUNDS = 3
 # The edition gate's probe: the first `PROBE_COUNT` programs of each operator, in edition 0.4.
 PROBE_COUNT = 12
 SEARCH = 2000
-# The slice's pinned size: 243 rows times 3, 14 M2 forms times 3, 5 M3 forms times 3 and a twin
+# The slice's pinned size: 247 rows times 3, 14 M2 forms times 3, 5 M3 forms times 3 and a twin
 # each, and 36 probes.
-PINNED_PROGRAMS = 830
+PINNED_PROGRAMS = 839
 # The native sample's floor, set from the first run with the runtime beside `una` (2026-12-10, the
 # shared main build at e46b56581, 2 workers, under load): 17 programs compared natively (the first
 # of each of the 14 M2 forms, and 3 more by the hash of their names), 102 variants. The sample is

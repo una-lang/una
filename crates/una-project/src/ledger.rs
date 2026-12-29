@@ -794,12 +794,22 @@ pub static LEDGER: [Entry; Construct::COUNT] = [
         variants: &[],
         manifest: &[],
         codes: &["U2038"],
-        clashes: &[Clash {
-            id: "0120-type-names",
-            program: "a kind, variant, capability or unit named `F32`, `Decimal`, `Complex`, \
-                      `Array`, `Matrix`, `Tensor` or `Lu`",
-            diagnostic: "U1002",
-        }],
+        clashes: &[
+            Clash {
+                id: "0120-type-names",
+                program: "a kind, variant, capability or unit named `F32`, `Decimal`, `Complex`, \
+                          `Array`, `Matrix`, `Tensor` or `Lu`",
+                diagnostic: "U1002",
+            },
+            // Between releases inside the preview of edition 0.5 (ADR 0121 rules 4 and 5).
+            Clash {
+                id: "0120-to-finite-dense",
+                program: "a package function `to_finite` whose first parameter is an `Array`, a \
+                          `Matrix` or a `Tensor` of `F64` elements or of a type parameter, or is \
+                          a type parameter; or an import of one",
+                diagnostic: "U1002",
+            },
+        ],
         trust: Trust {
             package: "",
             toolchain: "the atomically counted buffers shared across task heaps (ADR 0120 rule \

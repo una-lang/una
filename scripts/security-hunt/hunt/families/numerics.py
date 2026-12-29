@@ -175,6 +175,7 @@ METHODS = (
        row("Array", "dot", (("with", "same"),), "E"),
        row("Array", "norm2", (), "E"),
        row("Array", "all_finite", (), "Bool"),
+       row("Array", "to_finite", (), "Option[R]"),
        row("Array", "add_scaled", (("x", "same"), ("by", "elem")), "R", edit=True),
        row("Array", "scale", (("by", "elem"),), "R", edit=True),
        row("ArrayI", "sum_exact", (), "Int"),
@@ -201,6 +202,7 @@ METHODS = (
        row("Matrix", "row_sums", (), "Array[E]"),
        row("Matrix", "column_sums", (), "Array[E]"),
        row("Matrix", "all_finite", (), "Bool"),
+       row("Matrix", "to_finite", (), "Option[R]"),
        row("MatrixI", "sum_exact", (), "Int"),
        row("Matrix", "multiply", (("by", "same"),), "R"),
        row("Matrix", "multiply_array", (("by", "array"),), "Array[E]"),
@@ -235,6 +237,7 @@ METHODS = (
        row("Tensor", "sum", (), "E"),
        row("Tensor", "sum", (("axis", "axis"),), "R", note="sum_axis"),
        row("Tensor", "all_finite", (), "Bool"),
+       row("Tensor", "to_finite", (), "Option[R]"),
        row("TensorI", "sum_exact", (), "Int"),
        row("Tensor", "contract", (("with", "same"), ("axis", "axis"), ("other", "other_axis")),
            "R")]

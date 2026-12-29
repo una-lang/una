@@ -1155,6 +1155,10 @@ mod tests {
             "if !states_refinement(&field.ty) || field.f.sort() != sort(&field.ty) {",
             // ADR 0103 rule 6: a generic call's result carries those of its type arguments.
             "if !contract.type_params.is_empty() && states_refinement(&result) {",
+            // ADR 0103 rule 6: an element read from a dense value carries those of the
+            // receiver's element type, once: a result whose own type states them has them.
+            "if !states_refinement(&x.ty)",
+            "&& states_refinement(element)",
         ];
         assert_eq!(uses(parent, "states_refinement("), assumed);
         // The facts on access of ADR 0103 rule 6, which assume what the arguments state.

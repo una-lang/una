@@ -90,6 +90,12 @@ const METHODS: &[(Dense, &str, &str, Needs)] = &[
     ),
     (
         Dense::Array,
+        "to_finite",
+        "dense_array_to_finite",
+        Needs::Float,
+    ),
+    (
+        Dense::Array,
         "add_scaled",
         "dense_array_add_scaled",
         Needs::Float,
@@ -179,6 +185,12 @@ const METHODS: &[(Dense, &str, &str, Needs)] = &[
         Dense::Matrix,
         "all_finite",
         "dense_matrix_all_finite",
+        Needs::Float,
+    ),
+    (
+        Dense::Matrix,
+        "to_finite",
+        "dense_matrix_to_finite",
         Needs::Float,
     ),
     (
@@ -287,6 +299,12 @@ const METHODS: &[(Dense, &str, &str, Needs)] = &[
         Dense::Tensor,
         "all_finite",
         "dense_tensor_all_finite",
+        Needs::Float,
+    ),
+    (
+        Dense::Tensor,
+        "to_finite",
+        "dense_tensor_to_finite",
         Needs::Float,
     ),
     (
@@ -404,9 +422,10 @@ pub(crate) const SYNTHESIZING: &[&str] = &[
 ];
 
 /// The methods of dense values whose units are a rule of their own (ADR 0120 rule 64): they
-/// multiply or divide the units of their operands, or add a product to their receiver. Every
-/// other method is generic in its element type, unit included.
-const UNIT_KERNELS: [&str; 9] = [
+/// multiply or divide the units of their operands, or add a product to their receiver;
+/// `to_finite`, whose element types are written, `F64` and `Finite64`, keeps its receiver's.
+/// Every other method is generic in its element type, unit included.
+const UNIT_KERNELS: [&str; 10] = [
     "multiply_elements",
     "divide_elements",
     "dot",
@@ -416,6 +435,7 @@ const UNIT_KERNELS: [&str; 9] = [
     "multiply",
     "multiply_array",
     "add_product",
+    "to_finite",
 ];
 
 /// `ty`, a dense type, with its element in `unit` in place of its own, labels and
@@ -427,6 +447,21 @@ pub(crate) fn dense_in_unit(ty: &Ty, unit: Option<&Unit>) -> Ty {
             Ty::Labeled(label.clone(), Shared::new(dense_in_unit(inner, unit)))
         }
         Ty::Dense(dense, element) => Ty::Dense(*dense, Shared::new(element_in_unit(element, unit))),
+        other => other.clone(),
+    }
+}
+
+/// `ty`, an `Option` of a dense type, with that type's element in `unit` ([`dense_in_unit`]),
+/// labels and refinements kept: the result of `to_finite`.
+fn option_in_unit(ty: &Ty, unit: Option<&Unit>) -> Ty {
+    match ty {
+        Ty::Labeled(label, inner) => {
+            Ty::Labeled(label.clone(), Shared::new(option_in_unit(inner, unit)))
+        }
+        Ty::Kind(id, args) => {
+            let args: Vec<Ty> = args.iter().map(|arg| dense_in_unit(arg, unit)).collect();
+            Ty::Kind(*id, args.into())
+        }
         other => other.clone(),
     }
 }
@@ -1088,7 +1123,8 @@ impl Checker<'_, '_, '_> {
     /// `dot` multiply the units of the receiver and `by` or `with`, `divide_elements` divides
     /// them; `add_scaled` and `add_product` add a product to their receiver, which must have
     /// its unit, and `scale` scales its receiver in place by a unitless factor (U2028
-    /// otherwise, at the argument). `found` holds each argument's label, type and span.
+    /// otherwise, at the argument). `to_finite` keeps its receiver's unit inside its `Option`.
+    /// `found` holds each argument's label, type and span.
     fn kernel_units(
         &mut self,
         method: &str,
@@ -1159,6 +1195,8 @@ impl Checker<'_, '_, '_> {
                 }
                 result
             }
+            // The same elements, in the receiver's unit.
+            "to_finite" => option_in_unit(&result, own.as_ref()),
             // `scale`: in place, so the receiver's type, unit included, does not change.
             _ => {
                 if by.is_some() {

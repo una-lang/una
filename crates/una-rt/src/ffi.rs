@@ -500,6 +500,7 @@ exported! {
     una_rt_dense_array_dot => values::dense::array_dot, (site, a, with);
     una_rt_dense_array_norm2 => values::dense::array_norm2, (site, a);
     una_rt_dense_array_all_finite => values::dense::array_all_finite, (site, a);
+    una_rt_dense_array_to_finite => values::dense::array_to_finite, (site, a);
     una_rt_dense_array_sum_exact => values::dense::array_sum_exact, (site, a);
     una_rt_dense_array_dot_exact => values::dense::array_dot_exact, (site, a, with);
     una_rt_dense_array_add_scaled => values::dense::array_add_scaled, (site, a, x, by);
@@ -522,6 +523,7 @@ exported! {
     una_rt_dense_matrix_row_sums => values::dense::matrix_row_sums, (site, m);
     una_rt_dense_matrix_column_sums => values::dense::matrix_column_sums, (site, m);
     una_rt_dense_matrix_all_finite => values::dense::matrix_all_finite, (site, m);
+    una_rt_dense_matrix_to_finite => values::dense::matrix_to_finite, (site, m);
     una_rt_dense_matrix_sum_exact => values::dense::matrix_sum_exact, (site, m);
     una_rt_dense_matrix_multiply => values::dense::matrix_multiply, (site, m, by);
     una_rt_dense_matrix_multiply_array => values::dense::matrix_multiply_array, (site, m, by);
@@ -612,6 +614,7 @@ exported! {
     una_rt_dense_tensor_sum => values::dense::tensor_sum, (site, t);
     una_rt_dense_tensor_sum_axis => values::dense::tensor_sum_axis, (site, t, axis);
     una_rt_dense_tensor_all_finite => values::dense::tensor_all_finite, (site, t);
+    una_rt_dense_tensor_to_finite => values::dense::tensor_to_finite, (site, t);
     una_rt_dense_tensor_sum_exact => values::dense::tensor_sum_exact, (site, t);
     una_rt_dense_tensor_contract => values::dense::tensor_contract, (site, t, with, axis, other);
     una_rt_dense_count => values::dense::dense_count, (d);

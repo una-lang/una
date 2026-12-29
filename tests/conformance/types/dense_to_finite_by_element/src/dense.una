@@ -1,0 +1,9 @@
+-- test: `to_finite` is a method of dense values of `F64` elements only: on another element type the name resolves as a function of the package, which has none
+-- spec: spec/29 §17
+-- expect: error U1001 at src/dense.una:7:51
+-- expect: error U1001 at src/dense.una:9:55
+module dense
+
+pub ints(a: Array[I32]) -> Option[Array[I32]] = a.to_finite()
+
+pub counts(m: Matrix[I64]) -> Option[Matrix[I64]] = m.to_finite()
