@@ -371,6 +371,14 @@ def _sub_run(name, fn, out):
         return {"verdict": "FAIL", "errors": [f"{name}: no summary: {e}"], "findings": []}
 
 
+def known_gap(row):
+    """Whether a row of family V is rejected as its known, open completeness gap says
+    (`verified.KNOWN_REJECTED`): `verified.verdicts` lists it, and calls it no error."""
+    codes = sorted({c[0] for c in (row.get("full") or {}).get("codes", [])})
+    return (row["op"] in VERIFIED_OPERATORS and verified.known_rejected_card(row) is not None
+            and codes == verified.KNOWN_REJECTED_CODES)
+
+
 def _sub_live(path):
     """The sub-run's programs judged in their edition, by (family, edition), from its rows."""
     live = Counter()
@@ -385,7 +393,8 @@ def _sub_live(path):
                     ran = (r.get("verdict") in ("accepted", "rejected")
                            and not outside_edition(r.get("codes") or [], r.get("expect")))
                 else:
-                    ran = not r.get("error") and r.get("check") != "error"
+                    # A proven program that a known gap makes rejected is judged, not an error.
+                    ran = not r.get("error") and (r.get("check") != "error" or known_gap(r))
                 if ran:
                     live[(family_of(r["op"]), r.get("edition", SERVER_EDITIONS[0]))] += 1
     return live

@@ -204,6 +204,21 @@ class Plan(unittest.TestCase):
             live = explore._sub_live(tmp)
         self.assertEqual(dict(live), {("L", "0.5"): 1, ("L", "0.4"): 1})
 
+    def test_the_verified_sub_run_counts_a_known_gap_and_no_other_error(self):
+        """A proven program of family V that the full check rejects by its known, open gap
+        (`verified.KNOWN_REJECTED`) is judged in its edition; one with another code or of another
+        form, or a twin of the form, is an error and does not count."""
+        gap = {"op": "V3", "edition": "0.5", "class": "must-accept", "check": "error",
+               "variant": "lambda-result", "full": {"codes": [["U5001", 1, 1]]}}
+        rows = [gap, dict(gap, full={"codes": [["U5002", 1, 1]]}), dict(gap, variant="other"),
+                dict(gap, **{"class": "must-reject", "variant": "lambda-result-twin"}),
+                dict(gap, error="stopped")]
+        for row, count in zip(rows, (1, 0, 0, 0, 0)):
+            with tempfile.TemporaryDirectory() as tmp:
+                with open(os.path.join(tmp, "verified.jsonl"), "w", encoding="utf-8") as f:
+                    f.write(json.dumps(row) + "\n")
+                self.assertEqual(sum(explore._sub_live(tmp).values()), count, row)
+
     def test_dry_run_writes_the_manifest_and_runs_nothing(self):
         with tempfile.TemporaryDirectory() as tmp:
             out = os.path.join(tmp, "run")
