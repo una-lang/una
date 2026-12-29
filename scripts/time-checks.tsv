@@ -134,6 +134,10 @@ timing-channel	crates/una-rt/src/host.rs	an_untraced_operation_costs_the_same_wh
 timing-channel	crates/una-rt/src/host.rs	the_measure_of_untraced_operations_finds_a_cost_in_the_size	ambiguous, classed timing-channel: the negative control of the test above; blocking in every run
 performance	scripts/security-hunt/hunt/gate.py	*	the hunt gate's whole-run budget (TIME_BUDGETS); warns until 1.0.0 (budget_warning); each run's own time limit is a hard timeout
 hard-timeout	scripts/security-hunt/hunt/gate.py	*	CHECK_TIMEOUT and RUN_TIMEOUT of each compiler run, MAX_TIMEOUTS_DECIDED
+performance	scripts/security-hunt/hunt/costclock.py	*	the budget of the hunt gate's timing stage (TIME_BUDGETS, #2884), judged by gate.budget_error; warns until 1.0.0
+hard-timeout	scripts/security-hunt/hunt/costclock.py	*	CHECK_TIMEOUT and RUN_TIMEOUT of each compiler run
+performance	scripts/security-hunt/hunt/serving.py	*	the budget of the hunt gate's server stage (TIME_BUDGETS, #2884), judged by gate.budget_error; warns until 1.0.0
+hard-timeout	scripts/security-hunt/hunt/serving.py	*	CHECK_TIMEOUT and RUN_TIMEOUT of each compiler run
 hard-timeout	.github/workflows/linux-x86-64.yml	*	timeout-minutes of each job
 hard-timeout	.github/workflows/validate.yml	*	timeout-minutes of each job
 hard-timeout	.config/nextest.toml	*	slow-timeout and terminate-after

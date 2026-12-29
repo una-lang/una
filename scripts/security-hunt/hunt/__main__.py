@@ -3,20 +3,23 @@
     python3 -m hunt gen --ops T1,T4 --count 50 --seed 7 --out DIR
     python3 -m hunt reject --manifest DIR/manifest.jsonl --una PATH --root DIR
     python3 -m hunt keep --manifest DIR/manifest.jsonl --una PATH --root DIR
-    python3 -m hunt repro --op T4 --seed SEED --edition 0.2 --out DIR
-    python3 -m hunt gate --una PATH --out DIR --tip SHA
+    python3 -m hunt repro --op T4 --seed SEED --edition 0.3 --out DIR
+    python3 -m hunt gate --una PATH --out DIR --tip SHA --core-check PATH --z3 PATH --serve-una PATH
     python3 -B -m hunt timing --una PATH --out DIR [--seed 973] [--count 40] [--z3 PATH]
     python3 -B -m hunt servers --una PATH --out DIR [--seed 1011] [--count 40] [--z3 PATH]
     python3 -B -m hunt loops --una PATH --out DIR [--seed 2908] [--count 20] [--workers 2]
     python3 -B -m hunt numerics --una PATH --out DIR [--z3 PATH] [--workers 4]
     python3 -B -m hunt verified --una PATH --out DIR --z3 PATH [--seed 2811] [--count N] [--workers 4]
     python3 -B -m hunt corpus --una PATH --out DIR [--z3 PATH]
+    python3 -B -m hunt explore --seed-from-date --una PATH --out DIR [--count N] [--dry-run]
+    python3 -B -m hunt saturation record|triage|sweep|legs|export|show --tsv FILE ...
 
 `gen --ops W` and `repro --op W1` reach family W (tasks and time, #973), which no default
-selection and no gate includes: `timing` runs it, through must-reject and the oracle under the
-cost clock (`spec/27 §8` rule 6, `hunt/costclock.py`). Likewise `gen --ops N` and `repro --op N1`
-reach family N (servers, #1011), which `servers` runs through scripts of connections
-(`spec/31 §8` rule 6, `hunt/serving.py`) with a test build of `una`. `gen --ops L` and
+selection includes: the gate's timing stage runs it, through must-reject and the oracle under the
+cost clock (`spec/27 §8` rule 6, `hunt/costclock.py`), and `timing` runs that stage alone. Likewise
+`gen --ops N` and `repro --op N1` reach family N (servers, #1011), which the gate's server stage
+runs through scripts of connections (`spec/31 §8` rule 6, `hunt/serving.py`) with a test build of
+`una` (`--serve-una`), and `servers` runs that stage alone (#2884). `gen --ops L` and
 `repro --op L1` reach family L (long-running loop forms, #2908), in editions 0.5 and 0.4, which
 `loops` runs through must-reject, the oracle, the accounting oracle and the verified run
 (`hunt/longrun.py`). `gen --ops M` and `repro --op M1` reach family M (numerics, dense
@@ -28,9 +31,13 @@ native sample (`hunt/verified.py`); its fixed slice is also a section of `gate`.
 the regression corpus, every confirmed reproducer of a finding pinned with its fixed verdict
 (`hunt/corpus.py`, #2877), also a section of `gate`.
 
-`gen` and `repro` only write files. `reject`, `keep`, `gate`, `timing`, `servers`, `loops`,
-`numerics`, `verified` and `corpus` run the compiler, which is heavy work: only in a machine slot. `gate` is the release gate's fixed run
-(`hunt/gate.py`).
+`explore` is the exploratory run (#2907, `hunt/explore.py`): every family on a seed drawn from the
+date, over editions 0.3 to 0.5. `saturation` keeps its counters and writes the record of a triaged
+round (`hunt/saturation.py`). Both write only outside every Git repository, and send nothing.
+
+`gen`, `repro` and `saturation` only write files. `reject`, `keep`, `gate`, `timing`, `servers`,
+`loops`, `numerics`, `verified`, `corpus` and `explore` run the compiler, which is heavy work: only
+in a machine slot. `gate` is the release gate's fixed run (`hunt/gate.py`).
 """
 
 import argparse
@@ -38,9 +45,10 @@ import os
 import sys
 from collections import Counter
 
-from . import corpus, costclock, drivers, gate, longrun, numerics, serving, verified
+from . import corpus, costclock, drivers, explore, gate, longrun, numerics, saturation, serving
+from . import verified
 from .families import (LOOP_OPERATORS, NUMERIC_OPERATORS, OPERATORS, SERVER_OPERATORS,
-                       TIMING_OPERATORS, VERIFIED_OPERATORS, editions_for, family_of)
+                       TIMING_OPERATORS, VERIFIED_OPERATORS, family_of)
 from .families.loops import EDITIONS as LOOP_EDITIONS
 from .families.numerics import EDITIONS as NUMERIC_EDITIONS
 from .families.servers import EDITIONS as SERVER_EDITIONS
@@ -79,14 +87,14 @@ def cmd_gen(a):
                                  verified.build(op, seed, edition, True)]
                 continue
             # Families W and N have the constructs of edition 0.4 alone. `--editions gate` writes
-            # the i-th program in the editions the gate's fixed run gives it (`editions_for`:
-            # the operator's own, and the edition 0.3 sample's first seeds), so a sample of the
-            # gate's programs can be checked outside it (#1911).
+            # the i-th program in the editions the gate gives it (`gate.gate_editions`: the fixed
+            # run's, and those of the section of 0.1 and 0.2), so a sample of the gate's programs
+            # can be checked outside it (#1911).
             editions = (TIMING_EDITIONS if op in TIMING_OPERATORS else
                         SERVER_EDITIONS if op in SERVER_OPERATORS else
                         LOOP_EDITIONS if op in LOOP_OPERATORS else
                         NUMERIC_EDITIONS if op in NUMERIC_OPERATORS else
-                        editions_for(op, i) if a.editions == "gate" else a.editions.split(","))
+                        gate.gate_editions(op, i) if a.editions == "gate" else a.editions.split(","))
             for edition in editions:
                 programs.append(drivers._build(op, seed, edition))
     root = drivers.campaign_root(a.out)
@@ -137,7 +145,7 @@ def main(argv=None):
     g.add_argument("--ops", default="")
     g.add_argument("--count", type=int, default=10)
     g.add_argument("--seed", type=int, required=True)
-    g.add_argument("--editions", default="0.1,0.2")
+    g.add_argument("--editions", default="0.3")
     g.add_argument("--out", required=True)
     r = sub.add_parser("repro")
     r.add_argument("--op", required=True)
@@ -167,6 +175,9 @@ def main(argv=None):
     gt.add_argument("--core-check", required=True,
                     help="the una-core-check executable (formal/.lake/build/bin)")
     gt.add_argument("--z3", required=True, help="the pinned solver, for the residual rows")
+    gt.add_argument("--serve-una", required=True,
+                    help="a test build of una of the same commit (`--features test-hooks`), for "
+                         "the server stage alone (#2884)")
     gt.add_argument("--budget", choices=gate.BUDGET_MODES, default="judge",
                     help="judge the whole-run time budget (the release gate), or record it only "
                          "(a hosted runner: the quiet Mac judges it, #2692)")
@@ -214,7 +225,13 @@ def main(argv=None):
     cp.add_argument("--una", required=True)
     cp.add_argument("--out", required=True)
     cp.add_argument("--z3", help="the pinned solver: its directory goes first on the runs' PATH")
+    explore.add_parser(sub)
+    saturation.add_parser(sub)
     a = ap.parse_args(argv)
+    if a.cmd == "explore":
+        return explore.main(a)
+    if a.cmd == "saturation":
+        return saturation.main(a)
     if a.cmd == "corpus":
         return corpus.run(os.path.realpath(a.una), a.out,
                           os.path.realpath(a.z3) if a.z3 else None)
@@ -230,7 +247,7 @@ def main(argv=None):
                             os.path.realpath(a.z3), a.workers)
     if a.cmd == "gate":
         return gate.run(os.path.realpath(a.una), a.out, a.tip, os.path.realpath(a.core_check),
-                        os.path.realpath(a.z3), a.budget)
+                        os.path.realpath(a.z3), os.path.realpath(a.serve_una), a.budget)
     if a.cmd == "timing":
         return costclock.run(os.path.realpath(a.una), a.out, a.seed, a.count,
                              os.path.realpath(a.z3) if a.z3 else None)

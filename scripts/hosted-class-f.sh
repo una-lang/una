@@ -240,6 +240,11 @@ hunt() {
     PATH="$z3/bin:$PATH"
     export PATH
     scripts/check-solver.sh || return 1
+    # The server stage's test build of the commit (#2884), beside the product, never in its place.
+    cargo build --locked -p una-cli --features test-hooks || return 1
+    serve_una=$root/target/debug/una
+    LC_ALL=C grep -a -q UNA_CLI_TEST_HOOKS_MARKER "$serve_una" \
+        || { echo "$serve_una is not a test build of una-cli (#2884)"; return 1; }
     # scripts/lean-env.sh reads `root`, and is sourced in a subshell of its own.
     (
         . scripts/lean-env.sh || exit 1
@@ -248,7 +253,7 @@ hunt() {
         [ -x "$core_check" ] || { echo "no una-core-check at $core_check"; exit 1; }
         cd scripts/security-hunt && PYTHONDONTWRITEBYTECODE=1 python3 -B -m hunt gate \
             --una "$UNA_PRODUCT" --out "$evidence" --tip "$commit" --core-check "$core_check" \
-            --z3 "$z3/bin/z3" --budget record
+            --z3 "$z3/bin/z3" --serve-una "$serve_una" --budget record
     )
     status=$?
     [ -f "$evidence/summary.json" ] && cp "$evidence/summary.json" "$out/hunt-summary.json"

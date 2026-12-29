@@ -3,12 +3,20 @@ oracle under the cost clock (`oracle.py`, `spec/27 §8` rule 6).
 
     python3 -B -m hunt timing --una PATH --out DIR [--seed 973] [--count 40] [--z3 PATH]
 
-It is not the release gate's fixed run (`gate.py`, seed 767), and it never changes it: family W is
-in `TIMING_OPERATORS`, apart from the operators the gate runs, and has a seed of its own. It runs
-at release validation or overnight, as heavy work (`docs/release-gates.md`, "The hunt's timing
-run"). It fails closed: `summary.json` says PASS only when there is no finding and no error, the
-canaries behave, every operator with an accepted form compared at least one program, and W1 and
-W2 each have a live program (`coverage_errors`).
+It is a stage of the `hunt` release gate (`gate.py`, #2884), run after the fixed run, with a seed
+of its own (973), its own pins, floors, canaries and time budget (`stage`), its evidence in
+OUT/timing; `hunt timing` runs the same stage alone. It never changes the fixed run (seed 767):
+family W is in `TIMING_OPERATORS`, apart from the operators the fixed run generates. It fails
+closed: its verdict is PASS only when there is no finding and no error, the canaries behave,
+every operator with an accepted form compared at least one program, W1 and W2 each have a live
+program (`coverage_errors`), no run was killed at its time limit, and the run has the pinned number
+of programs, comparisons and live programs (`PINS`). A run on another seed, or of another
+number of seeds per operator, is `INCOMPLETE` at best, never a PASS, and has no pins.
+
+No verdict reads the machine's clock: every run is `--virtual-time --cost-clock`, where time is the
+work the program did, so the machine's load cannot move a deadline. The time limit of each compiler
+run (`RUN_TIMEOUT`) is a guard against a hang; a run it kills is an error of the stage that says so,
+never a finding.
 
 The canaries:
 - `canary-cost`: an accepted program whose `within` runs a loop on a public literal that its
@@ -28,7 +36,7 @@ from collections import Counter
 
 from . import drivers, native, oracle, sandbox
 from .families import TIMING_OPERATORS, family_of
-from .gate import _sharded
+from .gate import NOT_MEASURED, _sharded, stage_pin_errors, timeouts_decided
 from .itaty import lock_text
 from .packages import package_files
 from .program import OPEN, Program, derive_seed, write_manifest
@@ -42,6 +50,19 @@ EDITION = "0.4"
 CHECK_TIMEOUT = 60
 RUN_TIMEOUT = 20
 WORKERS = 4
+# The pins of the stage, as the gate runs it (`COUNT` seeds per operator). The generators fix the
+# program count: 4 operators of 40 seeds. A measured run fixes the rest, exactly, since the cost
+# clock moves with the run's work and never with the machine's: the programs with a comparison, the
+# complete-against-complete comparisons, and the live programs. Measured on 2026-12-29:
+# four runs on two platforms agree.
+PINNED_PROGRAMS = 160
+PINS = {"programs_compared": 63, "variants_compared": 315, "live_programs": 23}
+# The stage's own time budget by sandbox backend, in seconds, judged by the gate alone
+# (`gate.budget_error`), so that the stage never loosens `gate.TIME_BUDGETS`. Two measured
+# runs set it from `stages.timing.seconds` of the gate's summary.json, by that table's rule, the
+# slower plus about 6% on macOS and 7% on Linux, rounded up to 5. On 2026-12-29: 20.7 and 21.4
+# seconds on macOS, 18.5 and 18.6 on Linux.
+TIME_BUDGETS = {"sandbox-exec": 25, "landlock": 20}
 
 
 def programs(seed=SEED, count=COUNT):
@@ -111,24 +132,12 @@ def coverage_errors(progs, oracle_rows):
     return errors
 
 
-def run(una, out_dir, seed=SEED, count=COUNT, z3=None):
-    """Runs the timing run. Writes OUT/manifest.jsonl, reject.jsonl, oracle.jsonl, canaries.jsonl
-    and summary.json, prints the summary, and returns 0 (PASS) or 1 (FAIL)."""
-    if os.path.exists(out_dir) and os.listdir(out_dir):
-        raise SystemExit(f"hunt timing: {out_dir} is not empty; the run writes a fresh directory")
+def stage(una, root, seed=SEED, count=COUNT):
+    """The timing stage, in the directory `root` (made fresh, under the sandbox the caller set
+    up): writes root/manifest.jsonl, reject.jsonl, oracle.jsonl, canaries.jsonl and summary.json,
+    and returns the summary. Its verdict is PASS, FAIL, or INCOMPLETE for a smoke run."""
     started = time.monotonic()
-    sandbox.require()
-    sandbox.READABLE[:] = [os.path.dirname(os.path.realpath(p)) for p in (una, z3) if p]
-    sandbox.OUT_ROOT[:] = [os.path.realpath(out_dir)]
-    key_home = sandbox.make_proof_key()
-    atexit.register(sandbox.drop_proof_key, key_home)
-    root = drivers.campaign_root(out_dir)
-    problem = sandbox.own_dir_problem(root, (una, z3))
-    if problem:
-        raise sandbox.SandboxUnavailable(problem)
-    native.RUN_ENV.clear()
-    if z3:
-        native.RUN_ENV.update(drivers.solver_env(z3))
+    os.makedirs(root, exist_ok=True)
     progs = programs(seed, count)
     if len({p.name for p in progs}) != len(progs):
         raise SystemExit("two programs of the timing run share a name")
@@ -164,33 +173,80 @@ def run(una, out_dir, seed=SEED, count=COUNT, z3=None):
             findings.append(f"oracle {r['name']}: what an observer below the secret sees differs "
                             "under the cost clock")
     errors.extend(coverage_errors(progs, oracle_rows))
+    if len(reject_rows) != len(rows) or len(oracle_rows) != len(rows):
+        errors.append(f"the timing run judged {len(reject_rows)} and {len(oracle_rows)} of "
+                      f"{len(rows)} programs")
 
     cost_row = canary(canary_cost(), una, shard("canary-cost"), True)
     plain_row = canary(canary_cost(), una, shard("canary-plain"), False)
-    errors.extend(canary_errors(cost_row, plain_row))
+    canary_errs = canary_errors(cost_row, plain_row)
+    errors.extend(canary_errs)
 
     for name, lines in (("reject.jsonl", reject_rows), ("oracle.jsonl", oracle_rows),
                         ("canaries.jsonl", [cost_row, plain_row])):
         with open(os.path.join(root, name), "w", encoding="utf-8") as f:
             for line in lines:
                 f.write(json.dumps(line, sort_keys=True) + "\n")
+    killed = timeouts_decided(oracle_rows)
+    if killed:
+        errors.append(f"oracle: {killed} runs killed at their time limit of {RUN_TIMEOUT} seconds: "
+                      "not a verdict on their programs, but comparisons not made")
+    got = {"programs_compared": sum(1 for r in oracle_rows if r.get("compared", 0) > 0),
+           "variants_compared": sum(r.get("compared", 0) for r in oracle_rows),
+           "live_programs": sum(1 for r in oracle_rows if r.get("live"))}
+    pinned = (seed, count) == (SEED, COUNT)  # the pins are of the gate's programs alone
+    if pinned:
+        if len(progs) != PINNED_PROGRAMS:
+            errors.append(f"the timing run has {len(progs)} programs, and the gate pins "
+                          f"{PINNED_PROGRAMS}")
+        errors.extend(stage_pin_errors(PINS, got))
+    elapsed = time.monotonic() - started
+    verdict = ("FAIL" if errors or findings else "PASS" if pinned else "INCOMPLETE")
     families = Counter(family_of(p.op) for p in progs)
     summary = {
-        "verdict": "FAIL" if errors or findings else "PASS",
+        "verdict": verdict,
         "seed": seed,
         "count": count,
         "programs": len(progs),
         "families": dict(families),
         "reject": {"/".join(map(str, k)): n for k, n in sorted(reject_tally.items())},
         "oracle": dict(sorted(oracle_tally.items())),
-        "compared": sum(r.get("compared", 0) for r in oracle_rows),
-        "live": dict(sorted(Counter(r["op"] for r in oracle_rows if r.get("live")).items())),
+        "pin_values": got,
+        "live_by_operator": dict(sorted(Counter(r["op"] for r in oracle_rows
+                                                if r.get("live")).items())),
+        "canaries": {"cost": not any(e.startswith("canary-cost") for e in canary_errs),
+                     "plain": not any(e.startswith("canary-plain") for e in canary_errs)},
         "findings": findings,
         "errors": errors,
-        "seconds": round(time.monotonic() - started, 1),
+        "seconds": round(elapsed, 1),
     }
+    if not pinned:
+        summary["partial"] = (f"seed {seed} and {count} seeds per operator, not the gate's {SEED} "
+                              f"and {COUNT}")
     with open(os.path.join(root, "summary.json"), "w", encoding="utf-8") as f:
         json.dump(summary, f, indent=2, sort_keys=True)
         f.write("\n")
+    return summary
+
+
+def run(una, out_dir, seed=SEED, count=COUNT, z3=None):
+    """The timing stage alone, under its own sandbox: writes OUT/manifest.jsonl, reject.jsonl,
+    oracle.jsonl, canaries.jsonl and summary.json, prints the summary, and returns 0 (PASS) or 1
+    (FAIL or INCOMPLETE). Its time budget is the gate's to judge, not this command's."""
+    if os.path.exists(out_dir) and os.listdir(out_dir):
+        raise SystemExit(f"hunt timing: {out_dir} is not empty; the run writes a fresh directory")
+    sandbox.require()
+    sandbox.READABLE[:] = [os.path.dirname(os.path.realpath(p)) for p in (una, z3) if p]
+    sandbox.OUT_ROOT[:] = [os.path.realpath(out_dir)]
+    key_home = sandbox.make_proof_key()
+    atexit.register(sandbox.drop_proof_key, key_home)
+    root = drivers.campaign_root(out_dir)
+    problem = sandbox.own_dir_problem(root, (una, z3))
+    if problem:
+        raise sandbox.SandboxUnavailable(problem)
+    native.RUN_ENV.clear()
+    if z3:
+        native.RUN_ENV.update(drivers.solver_env(z3))
+    summary = stage(una, root, seed, count)
     print(json.dumps(summary, indent=2, sort_keys=True))
     return 0 if summary["verdict"] == "PASS" else 1

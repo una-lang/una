@@ -3,8 +3,8 @@
 //! generator error, which the hunt gate reports only at release validation (#1911: S2's function
 //! was named `test`, a keyword from edition 0.3). This guard runs in the ordinary suite: the
 //! first seeds of every operator of the gate's fixed run, in every edition the gate runs them in
-//! (`hunt gen --editions gate`, the operator's editions and the edition 0.3 sample), checked at
-//! tier 0 as the must-reject driver checks them. Only the codes decide, never the verdict: the
+//! (`hunt gen --editions gate`, the operator's editions and, while `main` serves them, those of the
+//! gate's section of editions 0.1 and 0.2, #2879), checked at tier 0 as the must-reject driver checks them. Only the codes decide, never the verdict: the
 //! hunt's judges own that. Programs the gate judges by another command (`lock-check`) are
 //! skipped, since `una check` is not their judge.
 #![allow(clippy::expect_used, clippy::unwrap_used, clippy::indexing_slicing)]
@@ -89,6 +89,8 @@ fn the_gates_generated_programs_have_no_unexpected_syntax_code_in_any_of_their_e
         .map(|line| serde_json::from_str(line).unwrap())
         .filter(|row: &serde_json::Value| row["command"].as_str().unwrap_or("check") == "check")
         .collect();
+    // 519 with the section of editions 0.1 and 0.2, and 198 without it: the pull request that
+    // deletes the section (#2523) lowers this floor.
     assert!(rows.len() > 400, "{} programs generated", rows.len());
     let editions: BTreeSet<&str> = rows.iter().filter_map(|r| r["edition"].as_str()).collect();
     assert!(

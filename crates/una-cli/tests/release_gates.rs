@@ -5884,9 +5884,10 @@ fn a_schedule_switch_that_is_neither_0_nor_1_stops_the_run_before_any_gate() {
 /// two packages, examples/a and tests/conformance/c. A fake `cargo`, in `dir/bin`, which `product_path`
 /// puts first on PATH: `cargo build` writes target/release/una, a script that logs its
 /// arguments, prints `{}` after `--json`, and holds the text of `STUB_UNA_TEXT`, and
-/// target/release/libuna_rt.a; `cargo test` relinks target/release/una with the test hooks'
-/// marker when `STUB_RELINK` is set, as `cargo test --release` does, prints a conformance
-/// summary for `--test conformance`, and fails when `STUB_TEST_FAIL` is set. Then a copy of the gate script and a run of its clone gate into
+/// target/release/libuna_rt.a, and a debug `cargo build --features test-hooks` writes
+/// target/debug/una, a test build that holds the marker, for the hunt's server stage (#2884);
+/// `cargo test` relinks target/release/una with the test hooks' marker when `STUB_RELINK` is set,
+/// as `cargo test --release` does, prints a conformance summary for `--test conformance`, and fails when `STUB_TEST_FAIL` is set. Then a copy of the gate script and a run of its clone gate into
 /// `dir/out`. Gives the script, the commit and `out`.
 fn product_fixture(dir: &Path) -> (PathBuf, String, PathBuf) {
     let source = dir.join("source");
@@ -5958,7 +5959,7 @@ fn product_fixture(dir: &Path) -> (PathBuf, String, PathBuf) {
     std::fs::write(dir.join("z3/bin/z3"), "#!/bin/sh\nexit 0\n").unwrap();
     std::fs::write(
         dir.join("bin/cargo"),
-        "#!/bin/sh\necho \"cargo $*\" >> \"$STUB_LOG\"\ncase $1 in\n    build)\n        mkdir -p target/release || exit 1\n        printf '#!/bin/sh\\necho \"una $*\" >> \"$STUB_LOG\"\\n[ \"$1\" != --json ] || echo {}\\n# %s\\n' \"${STUB_UNA_TEXT:-shipped}\" > target/release/una\n        chmod 755 target/release/una && echo runtime > target/release/libuna_rt.a ;;\n    test)\n        [ -z \"${STUB_RELINK:-}\" ] || printf '#!/bin/sh\\n# UNA_CLI_TEST_HOOKS_MARKER\\n' > target/release/una\n        case \" $* \" in *\" --test conformance \"*) echo 'conformance: 2 cases'; echo 'test result: ok. 2 passed; 0 failed; finished in 0.1s' ;; esac\n        [ -z \"${STUB_TEST_FAIL:-}\" ] || exit 1 ;;\nesac\n",
+        "#!/bin/sh\necho \"cargo $*\" >> \"$STUB_LOG\"\ncase $1 in\n    build)\n        case \" $* \" in *\" --release \"*) ;; *\" --features test-hooks \"*) mkdir -p target/debug && printf '#!/bin/sh\\n# UNA_CLI_TEST_HOOKS_MARKER\\n' > target/debug/una && chmod 755 target/debug/una; exit $? ;; esac\n        mkdir -p target/release || exit 1\n        printf '#!/bin/sh\\necho \"una $*\" >> \"$STUB_LOG\"\\n[ \"$1\" != --json ] || echo {}\\n# %s\\n' \"${STUB_UNA_TEXT:-shipped}\" > target/release/una\n        chmod 755 target/release/una && echo runtime > target/release/libuna_rt.a ;;\n    test)\n        [ -z \"${STUB_RELINK:-}\" ] || printf '#!/bin/sh\\n# UNA_CLI_TEST_HOOKS_MARKER\\n' > target/release/una\n        case \" $* \" in *\" --test conformance \"*) echo 'conformance: 2 cases'; echo 'test result: ok. 2 passed; 0 failed; finished in 0.1s' ;; esac\n        [ -z \"${STUB_TEST_FAIL:-}\" ] || exit 1 ;;\nesac\n",
     )
     .unwrap();
     let status = Command::new("chmod")
@@ -6297,6 +6298,12 @@ fn the_gates_that_run_the_product_pass_with_it_and_a_failed_build_leaves_none() 
         format!(
             "hunt gate --una {una} --out {}",
             physical.join("hunt").display()
+        ),
+        // The server stage's test build, built in the clone, beside the product (#2884).
+        "cargo build --locked -p una-cli --features test-hooks".to_owned(),
+        format!(
+            "--serve-una {}",
+            physical.join("clone/target/debug/una").display()
         ),
         "una --json check examples/a".to_owned(),
         "una --json check tests/conformance/c".to_owned(),

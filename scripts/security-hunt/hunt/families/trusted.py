@@ -155,7 +155,12 @@ SPELLINGS = [
 def t3(seed, edition):
     rng = rng_for(seed)
     s = setup(rng)
-    variant, spelled = rng.choice(SPELLINGS)
+    spellings = SPELLINGS
+    if edition not in ("0.1", "0.2", "0.3"):
+        # A line of `ita.una` holds a path, not a string: a space at its end is not part of the
+        # name (`spec/01`), so that spelling names the module itself.
+        spellings = [(v, text) for v, text in SPELLINGS if text == text.rstrip()]
+    variant, spelled = rng.choice(spellings)
     mods = {
         KEYS: keys_module(s),
         CALLER: caller_module(s, f"pub use_it(t: {s.frm}) -> {s.to} = mask(t)"),

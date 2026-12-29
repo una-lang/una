@@ -29,7 +29,7 @@ The first two classes are two more cheap oracles. They need only `una check`, ab
   2. A mutator edits declarations, statements and expressions by their canonical layout.
   3. A mutant that does not parse is dropped and counted against its operator, never judged.
 - **Inside the importer's vocabulary**, for part (b). A mutator that targets the re-check uses only what the importer reads: `if`, `case` on `Option` and `Result`, `attempt`, `handle`, loops, `Files`, `Http`, `Env.get`, one other operation, generics, `map`, `filter`, `fold`, `first_where`, B1 policies, and the primitives the model has. Otherwise its programs come back "not re-checked", and they belong to the oracle instead.
-- **Both editions.** Each operator states its editions. A program is written once per edition it applies to, since the rules differ (edition 0.1's defense in depth, ADR 0067's summaries).
+- **Both editions.** Each operator states its editions. A program is written once per edition it applies to, since the rules differ (edition 0.1's defense in depth, ADR 0067's summaries). Since #2879 the fixed run of the `hunt` gate runs edition 0.3, 120 seeds per operator, and families D and Y 0.3 and 0.4, 50 seeds in each; it keeps every form it had before (`extra_forms`, `docs/release-gates.md`, the hunt gate). The programs it had in editions 0.1 and 0.2 are a section of the gate of their own until ADR 0140's switch (#2523), after which a package that names either is U7002. The generators keep their branches for 0.1 and 0.2 until the code of those editions is removed (ADR 0140 §9, card 6).
 - **Code.** Python 3, the standard library only, in `scripts/security-hunt/`. Programs and evidence go to a directory outside the repository, under the oracle's temporary root. Nothing generated is committed except minimized repros of findings, which follow the S-xx process.
 
 ## 3. Values
@@ -95,7 +95,7 @@ Each family targets one row of `docs/reviews/security-hunt/coverage.md`. The fam
 
 ### C. `together` (`spec/19`)
 
-As built (`hunt/families/concurrency.py`); in edition 0.1 every program is must-reject U0103, which checks the edition gate.
+As built (`hunt/families/concurrency.py`); in edition 0.1 every program is must-reject U0103, which checks the edition gate, in the gate's section of editions 0.1 and 0.2 (#2879).
 
 | Id | Program | Class |
 |---|---|---|
@@ -109,7 +109,7 @@ Not generated: the relative order of the effects of different tasks, and how far
 
 ### B. Authority boundaries (ADR 0093, `spec/05 §4`, `spec/07 §6`)
 
-As built (`hunt/families/boundaries.py`, #813). `[boundaries]` is a table of edition 0.3, so the fixed run generates B in editions 0.2 and 0.3 (`OPERATOR_EDITIONS`): in 0.2 every program is a must-reject probe of the edition gate, an unknown table (U7002), with a parse error (U0101) where it narrows a binding (`@console[print]`), and nothing of it runs.
+As built (`hunt/families/boundaries.py`, #813). `[boundaries]` is a table of edition 0.3, so the gate generates B in 0.3, in its fixed run, and in 0.2, in its section of editions 0.1 and 0.2, until #2523: in 0.2 every program is a must-reject probe of the edition gate, an unknown table (U7002), with a parse error (U0101) where it narrows a binding (`@console[print]`), and nothing of it runs.
 
 | Id | Program | Class |
 |---|---|---|
@@ -126,7 +126,7 @@ As built (`hunt/families/conditions.py`, #813), in editions 0.2 and 0.3 like B: 
 | Q2 | What only the full check decides: a conditioned operation used where its condition may be false, directly, in a lambda, through an unconditioned helper, through a callee that promises less, or after reassigning an `edit` parameter (U5001); a header condition that does not imply its lock's (U3023, through the solver) | residual, with an expected code: tier 0 accepts them, and the full check, with the pinned solver, must reject each with its code and no other (`judge_residual`); an acceptance is a finding, a rejection by another code an error. Twins (guarded, under `requires`, a callee that promises the condition) are residual rows the full check must prove (`prove`): a rejection of one is an error |
 | Q3 | A conditioned public operation whose condition is on a public parameter, while a secret goes to an operation that accepts it | open, for the oracle; a closed call puts the condition on a secret, so the public operation runs under a secret branch (U4003), which the oracle sets aside: a checker that took the condition for a guard would let the number of public events show the secret |
 
-Not generated yet (#813's second part): units (ADR 0104), refined elements (ADR 0103), U3025 and U3026 (ADR 0100), and an edition 0.3 sample of every older family.
+Not generated yet (#813's second part): units (ADR 0104), refined elements (ADR 0103), U3025 and U3026 (ADR 0100), and an edition 0.3 sample of every older family (done by #818; since #2879 every family's fixed run is in edition 0.3).
 
 ### D. Authority, information flow and trust across packages (ADR 0122 rules 49 to 53, `spec/30 §12` and §13)
 
@@ -180,7 +180,7 @@ The class is open, but for F1's and F7's endings that reveal the secret at `publ
 
 ### N. Servers (ADR 0123, `spec/31`, #1011)
 
-Edition 0.4. Each program is a server in the language form (`spec/31 §1` rule 6) and a script of connections (`spec/31 §8` rule 6) that stands for its peers under virtual time, so no run binds a listener or reaches a network. They are not judged by `una check`: `hunt servers` (`scripts/security-hunt/hunt/serving.py`) runs each one twice with `--serve-script` and `--serve-out`, and judges what the peers received against the expectation the generator wrote (`Program.serve`). The family is kept apart from the operators of the release gate's fixed run (`SERVER_OPERATORS`), with a seed of its own, 1011.
+Edition 0.4. Each program is a server in the language form (`spec/31 §1` rule 6) and a script of connections (`spec/31 §8` rule 6) that stands for its peers under virtual time, so no run binds a listener or reaches a network. They are not judged by `una check`: `hunt servers` (`scripts/security-hunt/hunt/serving.py`) runs each one twice with `--serve-script` and `--serve-out`, and judges what the peers received against the expectation the generator wrote (`Program.serve`). The family is kept apart from the operators of the release gate's fixed run (`SERVER_OPERATORS`), with a seed of its own, 1011; the gate runs it as its server stage, after the fixed run (#2884).
 
 **Malformed requests** (N1 to N4). The server answers each request it is given `200` with `seen <target>`. Each program sends one request, malformed by one rule or a well-formed twin of it, then `GET /behind` on the same connection, which a peer that smuggles wants read. A refusal must be the host's own answer alone (its status, `Content-Length: 0`, `Connection: close`, the side shut), and the request behind it never answered, so the program sees neither; a twin is answered `200`, the request behind it too unless the first closes the connection. The same bytes go again on a second connection, split at one to four random byte boundaries over several instants, and must get the same bytes back but for `Date` (`spec/31 §3` rule 10); a third connection then sends a valid request, which must be answered, so no malformed request ends the server. The program's `reply` events must count exactly the requests delivered.
 
@@ -197,7 +197,7 @@ Edition 0.4. Each program is a server in the language form (`spec/31 §1` rule 6
 |---|---|---|
 | N5 | `spec/31 §5` rule 1 | the twin `echoed`; a value with CRLF, with a bare LF or CR, with NUL, another control byte or 0x7F; a name the host writes itself (`Content-Length`, `Transfer-Encoding`, `Connection`, `Date`, `Keep-Alive`, `Proxy-Connection`, `TE`, `Trailer`, `Upgrade`, in any case); a name that is not a token (a space, a colon, a trailing space, a CRLF, non-ASCII, empty); a body on a `204` or a `304` |
 
-**Handlers that read labeled data** (N6, ADR 0123 IF2 and IF7, `spec/31 §1` rule 5): a request task reads a `secret` balance from a capability of the program, or binds a secret literal, with one varied secret literal, for the two-run oracle's server mode (`docs/plan/security-hunt-oracle.md` §11). Forms `read-dropped`, `local-dropped` and `released` (through a policy to `internal`) are accepted; `body-shown`, `status-chosen` and `header-shown` are closed calls (U4001), and `branch-reply` one (U4003, beside U4002).
+**Handlers that read labeled data** (N6, ADR 0123 IF2 and IF7, `spec/31 §1` rule 5): a request task reads a `secret` balance from a capability of the program, or binds a secret literal, with one varied secret literal, for the two-run oracle's server mode (`docs/plan/security-hunt-oracle.md` §11). Forms `read-dropped` and `local-dropped` are accepted; `body-shown`, `status-chosen` and `header-shown` are closed calls (U4001), `branch-reply` one (U4003, beside U4002), and `released`, through a policy to `internal`, one (U4002, `spec/27 §8` rule 5).
 
 The `reply` events of N5 are not counted: the fallback replies under a program counter its failure raises, quiet code whose operations append no event (`spec/11 §5`, `spec/26 §6` rule 4); the wire is the judge.
 
@@ -219,7 +219,7 @@ Editions 0.5 and 0.4 (edition 0.4 writes `let` and `let edit` where 0.5 writes `
 
 **The verified run.** The full check (`una check`) must refuse each guardless L5 form with U5001 or U5002 and prove its twin; the twin's `una run` must end with exit 0, never with U8001, the abort of a check that a proof excluded.
 
-The run takes, per edition, the first two seeds of each form of L1, L2, L3 and L5 and 20 seeds of L4 (208 programs). The findings of open cards (#2890, #2893, #2894, #2906) are pinned by form in `KNOWN`: reported apart, and an error once they no longer reproduce. Each judge has a canary and a floor.
+The run takes, per edition, the first two seeds of each form of L1, L2, L3 and L5 and 20 seeds of L4 (208 programs). The findings of open cards are pinned by form in `KNOWN`, reported apart, and an error once they no longer reproduce; it is empty since #2890, #2893, #2894 and #2906 were fixed. Each judge has a canary and a floor.
 
 ### M. Numerics, dense values and the binding words of edition 0.5 (#2910)
 

@@ -138,6 +138,12 @@ class Judges(unittest.TestCase):
         self.assertTrue(longrun.judge_sites(q, report_of(q, listed, 0))[2])
 
     def test_known_findings_by_form_and_position(self):
+        self.assertEqual(longrun.KNOWN, {})  # each is fixed; the mechanism stays
+        self.assertIsNone(longrun.known_of({"op": "L1", "variant": "skip-taken-for"}))
+        pins = {("L1", "skip-taken"): "#2893", ("L2", "on-stop-start"): "#2894",
+                ("L4", "on-stop"): "#2906", ("L4", "checked until-cond"): "#2906"}
+        longrun.KNOWN.update(pins)
+        self.addCleanup(longrun.KNOWN.clear)
         self.assertEqual(longrun.known_of({"op": "L1", "variant": "skip-taken-for"}), "#2893")
         self.assertIsNone(longrun.known_of({"op": "L1", "variant": "end-taken-for"}))
         self.assertEqual(longrun.known_of({"op": "L2", "variant": "on-stop-start"}), "#2894")

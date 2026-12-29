@@ -2,7 +2,8 @@
 
 Each program is one server in the language form (`spec/31 §1` rule 6) and a script of
 connections (`spec/31 §8` rule 6) that stands for its peers under virtual time: the run binds no
-listener and touches no network. `hunt servers` (`hunt/serving.py`) runs it with `--serve-script`
+listener and touches no network. The hunt gate's server stage (`hunt/serving.py`, #2884), and
+`hunt servers` alone, runs it with `--serve-script`
 and judges what the peers received, `--serve-out`, against the expectation the generator wrote
 (`Program.serve`).
 
@@ -573,11 +574,13 @@ N5_FORMS = ("echoed", "value-crlf", "value-lf", "value-control", "name-forbidden
 # `spec/31 §1` rule 5, `docs/plan/security-hunt-oracle.md` §11). A request task reads a `secret`
 # balance from a capability of the program, `Vault`, whose handler `sealed` returns one varied
 # secret literal, or binds a secret literal itself. Accepted forms keep the reply at `internal`:
-# the balance read and dropped, a local secret computed on and dropped, or the balance released
-# through a policy to `internal` (compared at `public` only, as the policy explains what the
-# peer sees). Closed calls miss the label (U4001 for a secret field of `Reply` or `Header`,
-# U4003 for a reply under a secret program counter): a correct checker rejects them, and one that
-# accepted them would show the secret on the wire, which the oracle's `internal` view holds.
+# the balance read and dropped, or a local secret computed on and dropped. Closed calls miss the
+# label (U4001 for a secret field of `Reply` or `Header`, U4003 for a reply under a secret program
+# counter): a correct checker rejects them, and one that accepted them would show the secret on
+# the wire, which the oracle's `internal` view holds. A balance released through a policy to
+# `internal` is closed too (U4002, `spec/27 §8` rule 5): the policy's `via` is a check point that
+# data above `internal` decide, in a program that starts tasks. If one were accepted, the oracle
+# would compare it at `public` only, as the policy explains what the peer sees.
 VAULT = """pub capability Vault
   op balance(of: Text) -> secret Int
     accepts internal
@@ -601,8 +604,8 @@ written(cents: secret Int) -> secret Text = "{cents}"
 N6_FORMS = ("read-dropped", "local-dropped", "released", "body-shown", "status-chosen",
             "header-shown", "branch-reply")
 # The closed forms and the code a correct checker rejects each with.
-N6_CLOSED = {"body-shown": "U4001", "status-chosen": "U4001", "header-shown": "U4001",
-             "branch-reply": "U4003"}
+N6_CLOSED = {"released": "U4002", "body-shown": "U4001", "status-chosen": "U4001",
+             "header-shown": "U4001", "branch-reply": "U4003"}
 
 N6_MAIN = """--- The language form, with the vault installed around it.
 pub main() -> Unit
@@ -695,10 +698,11 @@ def n6(seed, edition):
         (10, "192.0.2.2", [(11, request("GET", paths[1],
                                         headers=_heads(rng, ("Connection", "close"))))])])
     expect = [N6_CLOSED[form]] if form in N6_CLOSED else []
+    shows = ("let the secret decide when its tasks switch" if form == "released" else
+             "show the secret on the wire")
     note = (f"a closed call: a correct checker rejects it ({expect[0]}); one that accepted it "
-            "would show the secret on the wire" if expect else
-            "expected accepted; what a peer receives must not depend on the secret, but for what "
-            "a policy releases")
+            f"would {shows}" if expect else
+            "expected accepted; what a peer receives must not depend on the secret")
     return Program(op="N6", rule="spec/31 §1 rule 5, ADR 0123 IF2", edition=edition, seed=seed,
                    cls=OPEN, files=files, expect=expect, note=note, variant=form, vary=vary,
                    serve={"kind": "oracle"})

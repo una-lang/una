@@ -67,15 +67,9 @@ MIN_VERIFIED = 30
 VERIFY_CODES = {"U5001", "U5002"}
 
 # The findings of open cards, by operator and form (for L4, by the position of a site): reported
-# apart, and an error when they no longer reproduce.
-KNOWN = {
-    ("L1", "skip-taken"): "#2893", ("L1", "stop-taken"): "#2893",
-    ("L1", "ever-stop-on-stop"): "#2893", ("L1", "ever-host-stop"): "#2893",
-    ("L1", "ever-stop-after"): "#2893",
-    ("L2", "on-stop-start"): "#2894", ("L2", "via-diverges"): "#2890",
-    ("L4", "on-stop"): "#2906", ("L4", "until-cond"): "#2906",
-    ("L4", "checked until-cond"): "#2906",
-}
+# apart, and an error when they no longer reproduce. Empty since #2890, #2893, #2894 and #2906 were
+# fixed: each of their forms is judged like any other.
+KNOWN = {}
 
 
 def programs(seed=SEED, count=COUNT, per_form=PER_FORM):

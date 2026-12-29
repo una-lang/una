@@ -31,7 +31,7 @@ from collections import Counter
 from . import drivers, native, oracle, sandbox
 from .families import numerics
 from .gate import _sharded
-from .program import MUST_REJECT, OPEN, Program, write_manifest
+from .program import MUST_REJECT, OPEN, Program, derive_seed, write_manifest
 from .una import Varied, header, join_decls
 
 # M1 seeds are 0 to `len(METHODS) * M1_ROUNDS - 1`: row `seed % len(METHODS)`, so each row has
@@ -55,16 +55,16 @@ RUN_TIMEOUT = 20
 WORKERS = 4
 
 
-def _by_form(op, rounds):
-    """The first seeds of `op` that give each of its forms `rounds` programs of edition 0.5: for
-    M3, `rounds` of the form's secret program and one of its twin."""
+def _by_form(op, rounds, base=0):
+    """The first seeds of `op` from `base` on that give each of its forms `rounds` programs of
+    edition 0.5: for M3, `rounds` of the form's secret program and one of its twin."""
     if op == "M2":
         want = {f: rounds for f in numerics.M2_FORMS}
     else:
         want = {**{f: rounds for f in numerics.M3_FORMS},
                 **{f + "-twin": 1 for f in numerics.M3_FORMS}}
     seen, seeds = Counter(), []
-    for seed in range(SEARCH):
+    for seed in range(base, base + SEARCH):
         variant = numerics.OPERATORS[op](seed, numerics.EDITION).variant
         if seen[variant] < want.get(variant, 0):
             seen[variant] += 1
@@ -74,14 +74,23 @@ def _by_form(op, rounds):
     raise ValueError(f"{op}: no seed below {SEARCH} gives every form its programs")
 
 
-def programs():
-    """The slice, in a fixed order."""
+def programs(campaign=None):
+    """The slice, in a fixed order; with `campaign`, a slice of the same size and forms on the seeds
+    of that campaign seed (the exploratory run, #2907). M1's method is its seed's remainder by the
+    number of methods, so its first seed is a multiple of it."""
+    def base(op):
+        if campaign is None:
+            return 0
+        first = derive_seed(campaign, op, 0) >> 1  # room for the seeds after it in 64 bits
+        return first - first % len(numerics.METHODS)
     out = [numerics.m1(seed, numerics.EDITION)
-           for seed in range(len(numerics.METHODS) * M1_ROUNDS)]
+           for seed in range(base("M1"), base("M1") + len(numerics.METHODS) * M1_ROUNDS)]
     for op in ("M2", "M3"):
-        out += [numerics.OPERATORS[op](seed, numerics.EDITION) for seed in _by_form(op, FORM_ROUNDS)]
+        out += [numerics.OPERATORS[op](seed, numerics.EDITION)
+                for seed in _by_form(op, FORM_ROUNDS, base(op))]
     for op in ("M1", "M2", "M3"):
-        out += [numerics.OPERATORS[op](seed, numerics.PROBE_EDITION) for seed in range(PROBE_COUNT)]
+        out += [numerics.OPERATORS[op](seed, numerics.PROBE_EDITION)
+                for seed in range(base(op), base(op) + PROBE_COUNT)]
     return out
 
 
@@ -130,8 +139,10 @@ def judge_oracle(rows):
     return findings, errors
 
 
-def floor_errors(progs, reject_rows, oracle_rows):
-    """The structural floors (the module's docstring)."""
+def floor_errors(progs, reject_rows, oracle_rows, fixed=True):
+    """The structural floors (the module's docstring). The native sample's size is a pin of the
+    `fixed` slice alone, since part of it follows the programs' names; that each M2 form is compared
+    natively holds on every seed."""
     errors = []
     verdict = {r["name"]: r["verdict"] for r in reject_rows}
     rows_rejected, rows_twin = set(), set()
@@ -168,7 +179,8 @@ def floor_errors(progs, reject_rows, oracle_rows):
                 if r["native"].get("compared", 0) > 0}
     native_programs = sum(1 for r in oracle_rows if r["native"].get("compared", 0) > 0)
     native_variants = sum(r["native"].get("compared", 0) for r in oracle_rows)
-    if native_programs < MIN_NATIVE_PROGRAMS or native_variants < MIN_NATIVE_VARIANTS:
+    if fixed and (native_programs < MIN_NATIVE_PROGRAMS
+                  or native_variants < MIN_NATIVE_VARIANTS):
         errors.append(f"floor: {native_programs} programs and {native_variants} variants compared "
                       f"natively, under the floor of {MIN_NATIVE_PROGRAMS} and "
                       f"{MIN_NATIVE_VARIANTS}")
@@ -235,10 +247,10 @@ def native_sample(rows):
     return out
 
 
-def run(una, out_dir, z3=None, workers=WORKERS):
-    """Runs the slice, `workers` compiler runs at a time. Writes OUT/campaign/manifest.jsonl,
-    reject.jsonl, oracle.jsonl, canaries.jsonl and summary.json, prints the summary, and returns
-    0 (PASS) or 1 (FAIL)."""
+def run(una, out_dir, z3=None, workers=WORKERS, campaign=None):
+    """Runs the slice (`programs(campaign)`), `workers` compiler runs at a time. Writes
+    OUT/manifest.jsonl, reject.jsonl, oracle.jsonl, canaries.jsonl and summary.json,
+    prints the summary, and returns 0 (PASS) or 1 (FAIL)."""
     if os.path.exists(out_dir) and os.listdir(out_dir):
         raise SystemExit(f"hunt numerics: {out_dir} is not empty; the run writes a fresh directory")
     started = time.monotonic()
@@ -254,7 +266,7 @@ def run(una, out_dir, z3=None, workers=WORKERS):
     native.RUN_ENV.clear()
     if z3:
         native.RUN_ENV.update(drivers.solver_env(z3))
-    progs = programs()
+    progs = programs(campaign)
     if len({p.name for p in progs}) != len(progs):
         raise SystemExit("two programs of the numerics slice share a name")
     write_manifest(os.path.join(root, "manifest.jsonl"), progs)
@@ -294,7 +306,7 @@ def run(una, out_dir, z3=None, workers=WORKERS):
     f2, e2 = judge_oracle(oracle_rows)
     findings += f2
     errors += e2
-    errors += floor_errors(progs, reject_rows, oracle_rows)
+    errors += floor_errors(progs, reject_rows, oracle_rows, campaign is None)
     canary_rows, canary_errors = run_canaries(una, shard("canary"))
     errors += canary_errors
 

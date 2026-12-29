@@ -238,6 +238,25 @@ class SliceJudges(unittest.TestCase):
         errors = slice_.floor_errors([], [], more)
         self.assertFalse(any("compared natively" in e for e in errors))
 
+    def test_a_campaign_keeps_the_size_the_forms_and_every_method(self):
+        """The exploratory run (#2907) runs the slice on other seeds: the same number of programs,
+        a secret program and a twin of each method, and every form; only the native sample's size,
+        which follows the programs' names, is the fixed slice's own."""
+        fixed = slice_.programs()
+        for campaign in (1, 2 ** 64 - 1):
+            progs = slice_.programs(campaign)
+            self.assertEqual(len(progs), slice_.PINNED_PROGRAMS)
+            self.assertFalse({p.name for p in progs} & {p.name for p in fixed})
+            both = {(p.seed % len(numerics.METHODS), p.cls) for p in progs
+                    if p.op == "M1" and p.edition == numerics.EDITION}
+            self.assertEqual(len(both), 2 * len(numerics.METHODS))
+            self.assertEqual({p.variant for p in progs if p.op != "M1"},
+                             {p.variant for p in fixed if p.op != "M1"})
+        self.assertTrue(any("compared natively" in e for e in slice_.floor_errors([], [], [])))
+        errors = slice_.floor_errors([], [], [], fixed=False)
+        self.assertFalse(any("compared natively" in e for e in errors))
+        self.assertTrue(any("has no native comparison" in e for e in errors))
+
     def test_canaries_are_built(self):
         self.assertEqual(slice_.canary_reject().cls, MUST_REJECT)
         self.assertEqual(len(slice_.canary_oracle().vary), 1)

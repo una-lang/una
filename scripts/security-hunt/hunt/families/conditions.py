@@ -222,6 +222,8 @@ def q3(seed, edition):
 
 
 OPERATORS = {"Q1": q1, "Q2": q2, "Q3": q3}
-# The editions the fixed run generates for each operator: the last one before conditions, as the
-# edition gate's probe, and 0.3.
+# The editions the fixed run generated for each operator before #2879: the last one before
+# conditions, as the edition gate's probe, and 0.3. The fixed run is now in 0.3 alone
+# (`families.DEFAULT_EDITIONS`); the 0.2 programs run in the gate's section of the editions that
+# leave with #2523 (`gate.retiring_programs`), and these name them and the forms the run keeps.
 EDITIONS = {"Q1": ("0.2", "0.3"), "Q2": ("0.2", "0.3"), "Q3": ("0.2", "0.3")}
