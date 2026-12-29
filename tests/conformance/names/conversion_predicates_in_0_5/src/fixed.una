@@ -1,0 +1,10 @@
+module fixed
+
+--- Whether `level` is a step of the display.
+pub predicate reflect to_f64(level: U8) -> Bool = level <= 100
+
+--- Whether a balance is in credit.
+pub predicate reflect to_f32(cents: I32) -> Bool = cents >= 0
+
+--- Whether `count` fits a decimal field of six digits.
+pub predicate opaque to_decimal(count: Nat) -> Bool = count <= 999999

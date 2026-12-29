@@ -750,8 +750,9 @@ pub static LEDGER: [Entry; Construct::COUNT] = [
         clashes: &[
             Clash {
                 id: "0120-to-decimal-integer",
-                program: "a package function `to_decimal` whose first parameter has an integer \
-                          type, or an import of one",
+                program: "a package function, predicate or policy `to_decimal` whose first \
+                          parameter (the `from` type of a policy) has an integer type, or \
+                          an import of one",
                 diagnostic: "U1002",
             },
             Clash {
@@ -807,9 +808,10 @@ pub static LEDGER: [Entry; Construct::COUNT] = [
             // Between releases inside the preview of edition 0.5 (ADR 0121 rules 4 and 5).
             Clash {
                 id: "0120-to-finite-dense",
-                program: "a package function `to_finite` whose first parameter is an `Array`, a \
-                          `Matrix` or a `Tensor` of `F64` elements or of a type parameter, or is \
-                          a type parameter; or an import of one",
+                program: "a package function, predicate or policy `to_finite` whose first \
+                          parameter (the `from` type of a policy) is an `Array`, a `Matrix` or a \
+                          `Tensor` of `F64` elements or of a type parameter, or is a type \
+                          parameter; or an import of one",
                 diagnostic: "U1002",
             },
         ],
@@ -970,8 +972,9 @@ pub static LEDGER: [Entry; Construct::COUNT] = [
         clashes: &[
             Clash {
                 id: "0120-to-f32-integer",
-                program: "a package function `to_f32` whose first parameter has an integer type, \
-                          or an import of one",
+                program: "a package function, predicate or policy `to_f32` whose first parameter \
+                          (the `from` type of a policy) has an integer type, or an import \
+                          of one",
                 diagnostic: "U1002",
             },
             Clash {

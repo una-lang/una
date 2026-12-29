@@ -1,0 +1,7 @@
+module lists
+
+--- Whether a list holds a reading.
+pub filled[T](xs: List[T]) -> Bool = xs.len > 0
+
+--- Whether a list of counts holds one.
+pub predicate reflect to_f32(xs: List[Int]) -> Bool = xs.len > 0

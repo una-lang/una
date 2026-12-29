@@ -1,0 +1,12 @@
+-- test: a root of edition 0.5 that imports a predicate `to_f32` and a policy `to_decimal` on an `Int` from a dependency of edition 0.4 is refused with U1002 at each import, as for a function, while the declarations are valid in their own edition (ADR 0122 rule 49, ADR 0120 rule 4)
+-- spec: spec/30 §12
+-- expect: error U1002 at src/main.una:7:21
+-- expect: error U1002 at src/main.una:8:22
+module main
+
+import util.counts (to_f32)
+import util.journal (to_decimal)
+
+pub noted(n: secret Int) -> Text = to_decimal(n)
+
+pub exact(n: Int) -> Bool = to_f32(n)

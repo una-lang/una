@@ -1,0 +1,4 @@
+module counts
+
+--- Whether `n` is exact as a 32-bit float.
+pub predicate reflect to_f32(n: Int) -> Bool = n in -16777216..16777216

@@ -6,10 +6,9 @@ use std::collections::BTreeMap;
 use una_core::Coll;
 use una_diag::Code;
 use una_project::Edition;
-use una_syntax::Span;
 
 use super::Report;
-use super::env::{Entity, Env, FnAst};
+use super::env::{Entity, Env};
 use super::ty::Ty;
 
 /// The built-in methods of each collection type (ADR 0119 rules 5 to 7 and 12 to 14).
@@ -164,7 +163,7 @@ pub(crate) fn method_names(env: &Env<'_>, report: &mut Report<'_>) {
             flagged.insert(id, types);
             continue;
         }
-        let span = name_span(def.ast);
+        let span = def.ast.name_span();
         report.error(
             Code::U1002,
             span,
@@ -202,14 +201,5 @@ pub(crate) fn method_names(env: &Env<'_>, report: &mut Report<'_>) {
                 );
             }
         }
-    }
-}
-
-/// Where a function, predicate or policy declares its name.
-fn name_span(ast: FnAst<'_>) -> Span {
-    match ast {
-        FnAst::Function(decl) => decl.name.span,
-        FnAst::Predicate(decl) => decl.name.span,
-        FnAst::Policy(decl) => decl.name.span,
     }
 }

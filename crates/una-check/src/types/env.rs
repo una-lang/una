@@ -192,6 +192,26 @@ pub(crate) enum FnAst<'a> {
     Policy(&'a PolicyDecl),
 }
 
+impl FnAst<'_> {
+    /// Where the declaration writes its name.
+    pub(crate) fn name_span(self) -> Span {
+        match self {
+            FnAst::Function(decl) => decl.name.span,
+            FnAst::Predicate(decl) => decl.name.span,
+            FnAst::Policy(decl) => decl.name.span,
+        }
+    }
+
+    /// What a message calls the declaration.
+    fn word(self) -> &'static str {
+        match self {
+            FnAst::Function(_) => "function",
+            FnAst::Predicate(_) => "predicate",
+            FnAst::Policy(_) => "policy",
+        }
+    }
+}
+
 /// A parameter of a function, operation or handler.
 #[derive(Clone, Debug)]
 pub(crate) struct ParamDef<'a> {
@@ -1828,32 +1848,30 @@ impl<'a> Env<'a> {
     }
 
     /// ADR 0114 rule 4.1: in edition 0.3, `n.to_f64()` on an integer is built in, ahead of a
-    /// function of that name, so a package function `to_f64` whose first parameter has an
-    /// integer type, a refinement or a measured one, or is a type parameter, is U1002 at its
-    /// name: no program changes meaning silently.
-    /// The rule is its module's edition's (ADR 0122 rule 49).
+    /// function of that name, so a package function, predicate or policy `to_f64` whose first
+    /// parameter (the `from` type of a policy) has an integer type, a refinement or a measured
+    /// one, or is a type parameter, is U1002 at its name: no program changes meaning silently
+    /// (#3568). The rule is its module's edition's (ADR 0122 rule 49). An import needs no check
+    /// of its own: a dependency is of edition 0.4 or later, where its declaration is U1002.
     fn no_function_to_f64(&self, report: &mut Report<'_>) {
         for def in &self.functions {
-            let FnAst::Function(function) = def.ast else {
-                continue;
-            };
             if def.name != "to_f64"
                 || !self.reports(def.module)
                 || self.edition_of(def.module) < Edition::V0_3
             {
                 continue;
             }
-            let integer = def.params.first().is_some_and(|param| {
-                matches!(
-                    param.ty.base.unlabeled(),
-                    Ty::Int | Ty::Fixed(_) | Ty::Param(_) | Ty::Measured(..)
-                )
+            let integer = conversion_receiver(def).is_some_and(|ty| {
+                matches!(ty, Ty::Int | Ty::Fixed(_) | Ty::Param(_) | Ty::Measured(..))
             });
             if integer {
                 report.error(
                     Code::U1002,
-                    function.name.span,
-                    "`to_f64` on an integer is a built-in conversion from edition 0.3, so a function cannot take its name for an integer or a type parameter".to_owned(),
+                    def.ast.name_span(),
+                    format!(
+                        "`to_f64` on an integer is a built-in conversion from edition 0.3, so a {} cannot take its name for an integer or a type parameter",
+                        def.ast.word()
+                    ),
                 );
             }
         }
@@ -1861,26 +1879,27 @@ impl<'a> Env<'a> {
 
     /// ADR 0120 rules 4, 8 and 15: in edition 0.5, `to_decimal` on an integer or a float, and
     /// `to_f32` on an integer, an `F64` or a `Decimal[s]`, are built in, ahead of a function of
-    /// that name, so a package function `to_decimal` whose first parameter has an integer
-    /// type, a refinement or a measured one, `F64`, `F32`, or a type parameter, and a package
-    /// function `to_f32` whose first parameter has an integer type, `F64`, `Decimal[s]`, or a
-    /// type parameter, is U1002 at its name, and so is an import of one: no program changes
-    /// meaning silently. `Decimal[s]` follows the ADR 0120 amendment of 2026-12-20 (pending
-    /// the Owner's signature), #3368. Each rule is
-    /// the edition's of the module that declares or imports the function (ADR 0122 rule 49):
-    /// a dependency of edition 0.4 may declare `to_decimal(n: Int)`, and a module of edition
-    /// 0.5 that imports it is U1002 at the import. `to_finite` follows the same rule (ADR 0120
-    /// rule 36, ADR 0121 rules 4 and 5): the method of a dense value of `F64` elements resolves
-    /// ahead, so a function `to_finite` whose first parameter can take one, an `Array`, a
-    /// `Matrix` or a `Tensor` of `F64`, refined or measured, or of a type parameter, or a type
-    /// parameter itself, is U1002.
+    /// that name, so a package function, predicate or policy `to_decimal` whose first parameter
+    /// (the `from` type of a policy) has an integer type, a refinement or a measured one, `F64`,
+    /// `F32`, or a type parameter, and one named `to_f32` whose first parameter has an integer
+    /// type, `F64`, `Decimal[s]`, or a type parameter, is U1002 at its name, and so is an import
+    /// of one: no program changes meaning silently (#3568). `Decimal[s]` follows the ADR 0120
+    /// amendment of 2026-12-20 (accepted 2026-12-21, decision 167), #3368. Each rule is the
+    /// edition's of the module that declares or imports the function (ADR 0122 rule 49): a
+    /// dependency of edition 0.4 may declare `to_decimal(n: Int)`, and a module of edition 0.5
+    /// that imports it is U1002 at the import. `to_finite` follows the same rule for another
+    /// reason (ADR 0120 rule 36, ADR 0121 rules 4 and 5): the dense values are of edition 0.5, and
+    /// a later release of its preview adds the method, so a program would change meaning in one
+    /// edition, between two releases. One `to_finite` whose first parameter can take a dense value
+    /// of `F64` elements, an `Array`, a `Matrix` or a `Tensor` of `F64`, refined or measured, or of
+    /// a type parameter, or a type parameter itself, is U1002.
     fn no_function_to_decimal(&self, report: &mut Report<'_>) {
         if self.edition < Edition::V0_5 {
             return;
         }
         let edition_0_5 = |module: usize| self.edition_of(module) >= Edition::V0_5;
         let built_in = |def: &FnDef<'_>| {
-            let first = def.params.first().map(|param| param.ty.base.unlabeled());
+            let first = conversion_receiver(def);
             let integer = first.is_some_and(|ty| {
                 matches!(ty, Ty::Int | Ty::Fixed(_) | Ty::Param(_) | Ty::Measured(..))
             });
@@ -1916,22 +1935,20 @@ impl<'a> Env<'a> {
             ),
         };
         for def in &self.functions {
-            let FnAst::Function(function) = def.ast else {
-                continue;
-            };
             if self.reports(def.module) && edition_0_5(def.module) && built_in(def) {
                 let (conversion, firsts) = what(def.name);
+                let word = def.ast.word();
                 let mut diagnostic = report.make(
                     Code::U1002,
-                    function.name.span,
+                    def.ast.name_span(),
                     format!(
-                        "{conversion} is a built-in conversion from edition 0.5, so a function cannot take its name for {firsts}"
+                        "{conversion} is a built-in conversion from edition 0.5, so a {word} cannot take its name for {firsts}"
                     ),
                 );
                 // ADR 0120 "Migration": the rename is the program's choice, so `una fix` does
                 // not apply it.
                 diagnostic.repairs.push(super::Report::advice(format!(
-                    "rename the function, for example to `as_{}`",
+                    "rename the {word}, for example to `as_{}`",
                     def.name.trim_start_matches("to_")
                 )));
                 report.push(diagnostic);
@@ -1954,16 +1971,17 @@ impl<'a> Env<'a> {
                         continue;
                     };
                     // Not when its declaration is U1002 already.
-                    let foreign = self.functions.get(*id).is_some_and(|def| {
+                    let foreign = self.functions.get(*id).filter(|def| {
                         built_in(def) && !(self.reports(def.module) && edition_0_5(def.module))
                     });
-                    if foreign {
+                    if let Some(def) = foreign {
                         let (conversion, firsts) = what(name);
+                        let word = def.ast.word();
                         report.error(
                             Code::U1002,
                             ident.span,
                             format!(
-                                "{conversion} is a built-in conversion from edition 0.5, so an imported function of that name for {firsts} would never be called"
+                                "{conversion} is a built-in conversion from edition 0.5, so an imported {word} of that name for {firsts} would never be called"
                             ),
                         );
                     }
@@ -3492,6 +3510,18 @@ impl<'a> Env<'a> {
             None => base.to_string(),
         }
     }
+}
+
+/// The type of the first parameter of `def`, for the clashes of the built-in conversions. Of a
+/// predicate or a policy it is the magnitude, so a measured type is refused only when the
+/// conversion takes its number: `to_f64` on an `F64 of Meter` is free. Of a function it is the
+/// type itself, and every measured one is refused.
+fn conversion_receiver<'t>(def: &'t FnDef<'_>) -> Option<&'t Ty> {
+    let ty = &def.params.first()?.ty.base;
+    Some(match def.ast {
+        FnAst::Function(_) => ty.unlabeled(),
+        FnAst::Predicate(_) | FnAst::Policy(_) => ty.magnitude(),
+    })
 }
 
 /// The first requirement of each name: a reference bound twice is U1002, and the first binding

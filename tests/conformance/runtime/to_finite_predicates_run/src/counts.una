@@ -1,0 +1,6 @@
+module counts
+
+--- Whether a list of counts has any.
+predicate reflect to_finite(counts: Array[Int]) -> Bool = counts.len > 0
+
+pub filled(counts: Array[Int]) -> Bool = counts.to_finite()

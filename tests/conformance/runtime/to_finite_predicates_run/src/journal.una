@@ -1,0 +1,13 @@
+trusted module journal
+
+--- What the journal shows of a note.
+policy to_finite
+  from secret Text
+  to Text
+  via blank
+  purpose "journal"
+  owner clinic
+
+blank(note: secret Text) -> Text = "a note"
+
+pub noted(note: secret Text) -> Text = note.to_finite()

@@ -1,0 +1,25 @@
+trusted module journal
+
+--- What the journal shows of a count.
+policy to_decimal
+  from secret Int
+  to Text
+  via rounded
+  purpose "journal"
+  owner clinic
+
+--- What the journal shows of a dose.
+policy to_f32
+  from secret F64
+  to Text
+  via hidden
+  purpose "journal"
+  owner clinic
+
+rounded(n: secret Int) -> Text = "about 5000"
+
+hidden(dose: secret F64) -> Text = "a dose"
+
+pub noted(n: secret Int) -> Text = n.to_decimal()
+
+pub shown(dose: secret F64) -> Text = dose.to_f32()

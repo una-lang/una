@@ -1,0 +1,15 @@
+-- test: in edition 0.2, method syntax on an `Int` calls the package's own predicate `to_f64` and its own policy `to_f64`; edition 0.3, where the name is a built-in conversion, refuses both declarations, so neither call changes its result silently (ADR 0114 rule 4.1)
+-- spec: spec/29 §13
+-- grant: console
+-- expect: run-output "true about 5000"
+module counts
+
+import journal (noted)
+
+--- Whether `n` is exact as a 64-bit float.
+predicate reflect to_f64(n: Int) -> Bool = n in -9007199254740992..9007199254740992
+
+pub main() -> Unit
+  uses @console: Console[print]
+=
+  @console.print("{5021.to_f64()} {noted(5021)}")

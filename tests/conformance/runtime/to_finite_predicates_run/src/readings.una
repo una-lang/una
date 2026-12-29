@@ -1,0 +1,17 @@
+-- test: a predicate `to_finite` on an `F64` or on an `Array` of integers, and a policy `to_finite` from a `Text`, are the package's own as methods in edition 0.5, whose built-in `to_finite` is a method of dense values of `F64` elements only
+-- spec: spec/29 §17
+-- grant: console
+-- expect: run-output "true false true a note"
+module readings
+
+import counts (filled)
+import journal (noted)
+
+--- Whether a reading is in the range of the sensor.
+predicate reflect to_finite(reading: F64) -> Bool = reading <= 100.0
+
+pub main() -> Unit
+  uses @console: Console[print]
+=
+  const rest = noted("rest")
+  @console.print("{20.5.to_finite()} {120.0.to_finite()} {filled(array([3, 5]))} {rest}")

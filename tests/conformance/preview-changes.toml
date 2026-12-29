@@ -4615,3 +4615,31 @@ issue = 3367
 quotes = [
   "Not yet implemented, and refused until their steps land: `to_finite` (the kinds `Finite64` and `Finite32` themselves are in the prelude, §18 rule 9); the element types `F32`, `Complex[F64]` and `Complex[F32]` of the dense values, measured or not; and `simd required`.",
 ]
+
+# New cases of #3568 (ADR 0114 rule 4.1, ADR 0120 rule 4): `v0.6.0` accepts a predicate or a policy
+# named like a built-in conversion of its first type, the candidate reports U1002 at its name.
+
+[[change]]
+case = "names/conversion_predicates_in_0_3"
+edition = "0.3"
+kind = "stricter"
+ref = "-"
+issue = 3568
+
+[[change]]
+case = "names/conversion_predicates_in_0_5"
+edition = "0.5"
+kind = "stricter"
+ref = "-"
+issue = 3568
+
+# A new case of #3568 (ADR 0120 rule 36): `v0.6.0`, which has no built-in `to_finite`, accepts a
+# predicate or a policy of that name on a dense value of `F64` elements; the candidate, which has
+# it (#3367), reports U1002 at the name.
+
+[[change]]
+case = "names/dense_to_finite_predicates"
+edition = "0.5"
+kind = "stricter"
+ref = "-"
+issue = 3568

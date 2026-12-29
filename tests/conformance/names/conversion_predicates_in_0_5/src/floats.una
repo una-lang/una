@@ -1,0 +1,7 @@
+module floats
+
+--- Whether a reading is in the range of the sensor.
+pub predicate reflect to_f32(x: F64) -> Bool = x <= 100.0
+
+--- Whether a sample is in the range of the field.
+pub predicate reflect to_decimal(x: F32) -> Bool = x <= 100.0

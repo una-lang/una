@@ -1,0 +1,12 @@
+module lengths
+
+pub measure Meter
+
+--- Whether a distance is short enough for a chart.
+pub predicate reflect to_f64(d: Int of Meter) -> Bool = d <= 1000000
+
+--- Whether a height is below the bridge.
+pub predicate reflect to_f32(d: F64 of Meter) -> Bool = d <= 4.5
+
+--- Whether a depth fits a decimal field of six digits.
+pub predicate opaque to_decimal(d: I32 of Meter) -> Bool = d <= 999999

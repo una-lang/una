@@ -1,0 +1,15 @@
+-- test: in edition 0.3, a package predicate or policy `to_f64` whose first parameter, the `from` type of a policy, is an integer, a refinement of one or a measured one is U1002 at its name, as a function is; on another type the name is free, and so are `to_f32` and `to_decimal`, which are built in from edition 0.5 (ADR 0114 rule 4.1)
+-- spec: spec/29 §4
+-- expect: error U1002 at src/counts.una:9:23
+-- expect: error U1002 at src/distances.una:6:22
+-- expect: error U1002 at src/journal.una:4:12
+module counts
+
+--- Whether `n` is exact as a 64-bit float.
+pub predicate reflect to_f64(n: Int) -> Bool = n in -9007199254740992..9007199254740992
+
+--- Whether `n` is exact as a 32-bit float.
+pub predicate reflect to_f32(n: Int) -> Bool = n in -16777216..16777216
+
+--- Whether `n` fits a decimal field of six digits.
+pub predicate reflect to_decimal(n: Int) -> Bool = n in -999999..999999

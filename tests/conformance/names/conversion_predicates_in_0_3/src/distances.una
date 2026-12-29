@@ -1,0 +1,6 @@
+module distances
+
+pub measure Meter
+
+--- Whether a distance is short enough for a chart.
+pub predicate opaque to_f64(d: Int of Meter) -> Bool = d <= 1000000
