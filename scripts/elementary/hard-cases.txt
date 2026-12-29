@@ -1,0 +1,267 @@
+# Hard cases of the elementary functions of F64: arguments whose exact result lies very close
+# to the midpoint of two adjacent numbers. One per line: the function, then the bits of its
+# arguments. Data only (ADR 0141, Question X): 120 of the hardest found, by oracle.py, in
+# samples of the lists src/binary64/<function>/<function>.wc of CORE-MATH at commit
+# 441f0ee772d5643ff21b223ebdaf320505302694. Their results are computed here, never copied.
+# The notice of those lists:
+#
+# This file is part of the CORE-MATH project
+# (https://core-math.gitlabpages.inria.fr/).
+#
+# Permission is hereby granted, free of charge, to any person obtaining a copy
+# of this software and associated documentation files (the "Software"), to deal
+# in the Software without restriction, including without limitation the rights
+# to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+# copies of the Software, and to permit persons to whom the Software is
+# furnished to do so, subject to the following conditions:
+#
+# The above copyright notice and this permission notice shall be included in
+# all copies or substantial portions of the Software.
+#
+# THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+# IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+# FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+# AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+# LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+# OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+# SOFTWARE.
+exp c0412d31a20fb38b
+exp 3e09e9cbbfd6080b
+exp bf9f3977bddea77f
+exp bf78e4aaad97ed04
+exp be76ff486dc6f81a
+exp be04bd46601ae1ef
+exp bc90000000000000
+exp 3f1ba07d73250de7
+exp 3dbffff7fffe0001
+exp bebe0d16d8ccf167
+exp be1ff171507f8ba5
+exp be185e60704a3a9c
+exp 3feaccfbe46b4ef0
+exp 3f76a4d1af9cc989
+exp 3f521c3bb0c54ae3
+exp 3ebe5ba92aa9b1ef
+exp 3eb282aae3169ee7
+exp 3dafffefffff0001
+exp 3d9fffdfffff8001
+exp 3d8fffbfffffc001
+exp 3d7fff7fffffe001
+exp 3d6ffefffffff001
+exp 3d5ffdfffffff801
+exp 3d4ffbfffffffc01
+exp 3d3ff7fffffffe01
+exp 3d2fefffffffff01
+exp 3d1fdfffffffff81
+exp 3d0fbfffffffffc1
+exp 3cff7fffffffffe1
+exp 3ceefffffffffff1
+exp 3cddfffffffffff9
+exp 3ccbfffffffffffd
+exp 3cb7ffffffffffff
+exp c0559f038076039c
+exp c02c794ddcbd661a
+exp c0254c9218baa581
+exp c0002393d5976769
+exp bfcd3f3799439415
+exp bfba8f783d749a8f
+exp bf77fb235d76cce7
+exp bf52f632e0dde09c
+exp bf3ceff32831e2c2
+exp bf1664716b68a409
+exp be8104f8cafa922e
+exp be5d48d65db32a94
+exp be30401ae48409b5
+exp be156a1890395280
+exp be0e64b0a039bc10
+exp bdbcfd2c0001a42e
+exp 4082c1e030b5decd
+exp 401273c188aa7b14
+exp 3ffaca7ae8da5a7b
+exp 3fed086543694c5a
+exp 3fa8ae823850230b
+exp 3f34a5cae9902908
+exp 3efa3ad76e4d7a6d
+exp 3e1f8e165f8388f7
+exp 3e0413f33fe6ce07
+exp 3de836b2fff6d6cb
+exp 3dd8cd99fffb319c
+exp 3dcffff3fffc0003
+exp 3ca0000000000000
+exp c0171e0b869b5e79
+exp bffd6afc66ac9b0b
+exp bfe22e24fa3d5cf9
+exp bfcbc21f0ba4ae83
+exp bfc3b89bb1b787cd
+exp bfbe997e57006edc
+exp bfbca36132b44160
+exp bf0d1d85a7f253d3
+exp bf0c507ca55367e4
+exp bee20b9714119fc7
+exp bec89d0e9d1cf18e
+exp be5c72046952477d
+exp be58ac7fe3c1986d
+exp be58000001800000
+exp be0b736d202f18d1
+exp be07b69560232511
+exp bdfddbbcc01bdc2b
+exp bdfb29a8c0170e83
+exp bdf8aafc4013040c
+exp bde96863800a1638
+exp bd8816a000002444
+exp bd6fa58000000fa6
+exp bd06a00000000020
+exp bcf2c0000000000b
+exp bcea80000000000b
+exp bcc6000000000002
+exp bcb4000000000001
+exp bca8000000000001
+exp bc90000000000001
+exp 4061c11f1687d68f
+exp 40100091a4a0dae5
+exp 3fe005ae04256bab
+exp 3fdbcab27d05abde
+exp 3fca065fefae814f
+exp 3fc7d7fc2e4f5fcc
+exp 3f95a75293a5dcda
+exp 3f3d83e8bdd4f7e4
+exp 3f3a02a866632735
+exp 3efc1d04f5e50962
+exp 3eed0c9d5bd3eadc
+exp 3ee2d7a4ea628bbc
+exp 3edca3be0aa46f88
+exp 3e87757f6edad2a4
+exp 3e3e0c72263c8a52
+exp 3e1c72855f9ad7f3
+exp 3e13ca795fcf0a3b
+exp 3e03939a3fe80c20
+exp c0588bdda11a6b24
+exp c04ac026dccaa781
+exp c0326f017502c873
+exp c02fe6c9574f16e9
+exp c024aa3f6748dc93
+exp c02150dd1bf6ae1d
+exp c014456337fb0e78
+exp c001ee2ac330b7b5
+exp bffcec5971d0a324
+exp bfe85068c07fbbf6
+exp bfe35f9609b17477
+log 6dbfd15daa6ce332
+log 705be87838f1a47c
+log 61e6b3d29c0f9e6e
+log 5f5d6a413a59c7ea
+log 553b7f71a488641a
+log 3dc613955dc802f8
+log 27f9476e304cd7c7
+log 5dfad9cb1932cb03
+log 54abbdf7dd7ac127
+log 4c01f19ae6db054e
+log 4b95996e62e5753f
+log 325c37623fffd8a1
+log 1ffc573e7d6a51ca
+log 1c191f8729a9282b
+log 167452c8337ad7d3
+log 142e9d2ef9b57262
+log 0d0a8346abf875c7
+log 7c131143c7c0b1e6
+log 792edce031790119
+log 7365c2e78e590c40
+log 6cdc561b55246db6
+log 5e76fda0b1009a70
+log 5dcb4870d2098262
+log 5ced4a93d69f93eb
+log 5cbf2382637c71c2
+log 5c86ab13075e3f2d
+log 566123add2cfe736
+log 507dd6cee1a13ad7
+log 49658bba4db12da9
+log 43ed3da559aa99f5
+log 13c0e35a88cfc273
+log 0c574579daa31dc9
+log 0b5c0a65f9234893
+log 0a57682766c32453
+log 0366fb77644d2449
+log 7f4fcdb4d6db2715
+log 75de65df55368954
+log 6a55b46700fda328
+log 688b67b4f02f33d6
+log 683618a1864daf76
+log 6780c2b0c8ad63d5
+log 6481d676463a3fce
+log 61db5b78085c0f06
+log 60f777a4f7107178
+log 608382c35530591f
+log 5a719aa3b9c3a117
+log 55d44a2f58075274
+log 503f720a128ff6d5
+log 4f350d57691544d7
+log 4e38171a16d5fda7
+log 4ab12e24c5146e47
+log 48804517520386e5
+log 35257223881884a4
+log 32f5a6c5e0dc444e
+log 2e493e17ed15431a
+log 2e22895cf0fcc84b
+log 2700521018d5cde3
+log 245cc70b99337b47
+log 23953e26bdfeaad1
+log 1f1038fa8c7bd6ff
+log 0fc7de2fbd7c7cdc
+log 0e24a6edf0f1da6d
+log 0556a087e93288fe
+log 01f0852b64518f8c
+log 7e647319eb62df64
+log 7c950b305dd47b5f
+log 79fd5f2acc8f774a
+log 79ce7b915e057d3a
+log 78dffa782593240a
+log 76bf56da88c500c3
+log 717e9273da07b1e8
+log 716c729e57ae8af2
+log 70958ac70a5c4c2f
+log 6ad2939ac23b4f9c
+log 69bd2374bc9b742f
+log 6484c291c1208248
+log 63627febcf1290a5
+log 633caa4ef2af9402
+log 612e4a048cf48923
+log 5e75cf1cb3e083ae
+log 5d9f0f5ce368a042
+log 5d417ee22e5bfba5
+log 5c3a9bbdcebbe098
+log 57ee9932a9538279
+log 55749f24f35d3f37
+log 54cb6dc28149d20f
+log 504ce2c23e6dd5fd
+log 4e347baa094d50e0
+log 4e0ca3a239cc7ba3
+log 4df01ab6d1b4ef3d
+log 4be1be7575f49c6b
+log 494c35165a3660fb
+log 48525813392d8780
+log 4793c73757a964bf
+log 4646a5df33e01575
+log 452aa6dbc039eaff
+log 451526b38ab2ed1f
+log 427ada8efe03f7ec
+log 4248a4d015196b15
+log 3f610cdb4aa1770b
+log 3e4089ddea776f11
+log 32f21abccd99b2b6
+log 311a96a7ae555af8
+log 3052576386d59a13
+log 2d342a536051f3ba
+log 2c40205b1074764a
+log 27c58ac769a37b3c
+log 27654ff65c6d05be
+log 2744fb998cdb55ef
+log 26e5b9156db08c96
+log 2259c6aec5a24271
+log 1fea2278ec89ff6f
+log 1b2906b6afea290f
+log 19940944aeae59c4
+log 18cde9a9c8041302
+log 17f5b8ff5b6f349c
+log 14cf77de3610ac33
+log 13a0767b224880e3
+log 127a83cd2138f4a5
+log 109dfccaaa611300
