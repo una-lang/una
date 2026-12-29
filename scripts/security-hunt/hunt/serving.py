@@ -76,16 +76,17 @@ WORKERS = 4
 # The pins of the stage, as the gate runs it (`COUNT` seeds per operator). The generators fix the
 # program count: 40 seeds of each of the six operators and one more for each form those miss
 # (`programs`), 243 in all, and how many of them the wire judges. A measured run fixes the oracle's,
-# exactly, since every run is under virtual time; until two measured runs of the gate set them they
-# are the placeholder, which the gate refuses.
+# exactly, since every run is under virtual time. Measured on 2026-12-29: four runs on two platforms
+# agree.
 PINNED_PROGRAMS = 243
 PINNED_WIRE = 203
-PINS = {"programs_compared": NOT_MEASURED, "variants_compared": NOT_MEASURED}
+PINS = {"programs_compared": 14, "variants_compared": 70}
 # The stage's own time budget by sandbox backend, in seconds, judged by the gate alone
-# (`gate.budget_error`), so that the stage never loosens `gate.TIME_BUDGETS`. Not measured yet: two
-# measured runs set it from `stages.servers.seconds` of the gate's summary.json, by that table's
-# rule, the slower plus about 6% on macOS and 7% on Linux, rounded up to 5.
-TIME_BUDGETS = {"sandbox-exec": NOT_MEASURED, "landlock": NOT_MEASURED}
+# (`gate.budget_error`), so that the stage never loosens `gate.TIME_BUDGETS`. Two measured
+# runs set it from `stages.servers.seconds` of the gate's summary.json, by that table's rule, the
+# slower plus about 6% on macOS and 7% on Linux, rounded up to 5. On 2026-12-29: 14.7 and 13.9
+# seconds on macOS, 12.2 and 11.9 on Linux.
+TIME_BUDGETS = {"sandbox-exec": 20, "landlock": 15}
 SCRIPT = "script.jsonl"
 # The usage error of a `una` whose scripted engine does not serve (`spec/31 §8` rule 6).
 PENDING = "do not run in this release yet"

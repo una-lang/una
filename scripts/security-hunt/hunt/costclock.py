@@ -53,16 +53,16 @@ WORKERS = 4
 # The pins of the stage, as the gate runs it (`COUNT` seeds per operator). The generators fix the
 # program count: 4 operators of 40 seeds. A measured run fixes the rest, exactly, since the cost
 # clock moves with the run's work and never with the machine's: the programs with a comparison, the
-# complete-against-complete comparisons, and the live programs. Until two measured runs of the gate
-# set them they are the placeholder, which the gate refuses.
+# complete-against-complete comparisons, and the live programs. Measured on 2026-12-29:
+# four runs on two platforms agree.
 PINNED_PROGRAMS = 160
-PINS = {"programs_compared": NOT_MEASURED, "variants_compared": NOT_MEASURED,
-        "live_programs": NOT_MEASURED}
+PINS = {"programs_compared": 63, "variants_compared": 315, "live_programs": 23}
 # The stage's own time budget by sandbox backend, in seconds, judged by the gate alone
-# (`gate.budget_error`), so that the stage never loosens `gate.TIME_BUDGETS`. Not measured yet: two
-# measured runs set it from `stages.timing.seconds` of the gate's summary.json, by that table's
-# rule, the slower plus about 6% on macOS and 7% on Linux, rounded up to 5.
-TIME_BUDGETS = {"sandbox-exec": NOT_MEASURED, "landlock": NOT_MEASURED}
+# (`gate.budget_error`), so that the stage never loosens `gate.TIME_BUDGETS`. Two measured
+# runs set it from `stages.timing.seconds` of the gate's summary.json, by that table's rule, the
+# slower plus about 6% on macOS and 7% on Linux, rounded up to 5. On 2026-12-29: 20.7 and 21.4
+# seconds on macOS, 18.5 and 18.6 on Linux.
+TIME_BUDGETS = {"sandbox-exec": 25, "landlock": 20}
 
 
 def programs(seed=SEED, count=COUNT):

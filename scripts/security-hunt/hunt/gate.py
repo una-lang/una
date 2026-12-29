@@ -137,10 +137,9 @@ MIN_ACCEPTED_DECLARATIONS = 1598
 class NotMeasured:
     """The placeholder of a pin that only a measured run of the fixed run can set (#2879).
 
-    The run of 7,321 programs has not been measured yet, so these pins have no value: the gate
-    refuses the placeholder, an error that names the pin, on every run and every platform, and so
-    it cannot pass until two measured runs set every pin (card #3003). No pin is a note in the
-    meantime."""
+    The gate refuses the placeholder, an error that names the pin, on every run and every platform,
+    and so it cannot pass until two measured runs set every pin (card #3003). No pin is a note in
+    the meantime. A change of the fixed run sets the pins it moves back to it."""
 
     def __repr__(self):
         return "NOT_MEASURED"
@@ -148,13 +147,37 @@ class NotMeasured:
 
 NOT_MEASURED = NotMeasured()
 # Documents the re-check reads as a whole fallback (every line `not re-checked` for one reason):
-# nothing in them is compared, so their count is pinned per reason, exactly. Not yet measured for
-# the run of 7,321 programs (#2879); the run of 6,888 programs had 6 reasons, 73 documents.
-PINNED_FALLBACK = NOT_MEASURED
+# nothing in them is compared, so their count is pinned per reason, exactly. The run of 7,321
+# programs has none, measured in four runs on two platforms (2026-12-29, #2879); the run of 6,888
+# programs, editions 0.1 and 0.2 included, had 6 reasons, 73 documents.
+PINNED_FALLBACK = {}
 # The program's own declarations the re-check does not re-check, outside those documents, per
-# reason, exactly: a change in what it reads is visible. Not yet measured for the run of 7,321
-# programs (#2879); the run of 6,888 programs had 23 reasons.
-PINNED_NOT_RECHECKED = NOT_MEASURED
+# reason, exactly: a change in what it reads is visible. Measured on 2026-12-29 (#2879).
+PINNED_NOT_RECHECKED = {
+    "B1 restriction (impure via): `app.keys.masked`": 37,
+    "F1 restriction (`div` on operands of mixed or unknown integer types)": 2,
+    "a `case` on `app.main.Either`": 13,
+    "a `case` on `app.main.Maybe`": 5,
+    "a `handler` declaration": 515,
+    "a `via` function, which no label rule checks": 591,
+    "a `with` of a source other than a handler": 67,
+    "a call of `app.edge.stash`, whose handler of `Vault.note` no `with` scope installs here": 21,
+    "a call of `prelude.sort`": 25,
+    "a conditioned operation (ADR 0092)": 178,
+    "reaches `app.main.block`, which is not re-checked (the form `together`)": 14,
+    "reaches `app.main.both`, which is not re-checked (the form `together`)": 11,
+    "reaches `app.main.fan`, which is not re-checked (the form `together_for`)": 12,
+    "the constraint `integer`": 28,
+    "the constraint `ord`": 16,
+    "the form `together_for`": 202,
+    "the form `together`": 238,
+    "the type `app.main.Bad`": 24,
+    "the type `app.main.Box` with type arguments": 84,
+    "the type `app.main.Chain` with type arguments": 28,
+    "the type `app.main.Maybe` with type arguments": 7,
+    "the type `app.main.Outer` with type arguments": 34,
+    "the type `app.main.Sink` with type arguments": 119,
+}
 ACCEPTED = ("accepted", "accepted, conditional on A3")
 # The planted Core documents of the re-check comparison (docs/reviews/formal-m2-replay/core-s27):
 # v0.3.14's exports of S-27's two cases, each of which the re-check must reject at
@@ -191,9 +214,16 @@ MIN_FAMILY_COMPARED = {"B": (32, 162), "C": (35, 175), "D": (25, 126), "Q": (34,
 # form, or every live program of one, fails even above the floors; and the programs it sets aside
 # because the checks reject them, among them the closed calls of B2, C6 and Q3 that a correct
 # checker rejects (docs/release-gates.md).
-# Not yet measured for the run of 7,321 programs (#2879); the run of 6,888 programs compared 28
-# forms. A measured value is the tuple of `pin_values.ORACLE_FORMS` in summary.json (sorted).
-ORACLE_FORMS = NOT_MEASURED
+# Measured on 2026-12-29 (#2879): the tuple of `pin_values.ORACLE_FORMS` in summary.json (sorted).
+ORACLE_FORMS = (
+    "B2:function-value", "B2:grant-handler", "B2:narrowed", "C6:branch-value", "C6:for-elements",
+    "C6:secret-fan-out", "C6:secret-sink", "C6:under-public-pc", "D2:generic-path",
+    "D2:generic-registry", "D2:grant-after-path", "D2:grant-after-registry",
+    "D2:higher-order-path", "D2:higher-order-registry", "D2:keep-path", "D2:keep-registry",
+    "H3:install-under-pc", "H3:reach-under-pc", "K4:list", "K4:record", "K4:text", "P1:list",
+    "P1:option", "P1:scalar", "Q3:guarded-dry", "Q3:guarded-live", "T8:effect-public",
+    "T8:via-calls-policy",
+)
 # Liveness is read from the example probe since #1911 (`oracle.run_probe`): a run's trace leaves
 # out every operation performed in quiet code (S-42, #1515), and an example's trace keeps them,
 # but never those of a handler instance that quiet code installed (S-41, #1514, #1544), which no
@@ -201,10 +231,8 @@ ORACLE_FORMS = NOT_MEASURED
 # any trace shows, is compared (its public view must not move) and is no longer live; the forms
 # whose secret decides which operations of an instance installed under a public program counter
 # run stay live (docs/release-gates.md, the hunt gate).
-# Not yet measured for the run of 7,321 programs (#2879); the run of 6,888 programs found
-# `C6:secret-fan-out` and `H3:reach-under-pc` live. A measured value is the tuple of
-# `pin_values.LIVE_FORMS` in summary.json (sorted).
-LIVE_FORMS = NOT_MEASURED
+# Measured on 2026-12-29 (#2879): the tuple of `pin_values.LIVE_FORMS` in summary.json (sorted).
+LIVE_FORMS = ("C6:secret-fan-out", "H3:reach-under-pc")
 PINNED_SET_ASIDE_REJECTED = {"B": 32, "C": 42, "D": 22, "Q": 31, "T": 35}
 # The example probe (#1911): the programs the oracle compares whose probe is unavailable, by
 # reason, pinned exactly, so that a probe lost for a new reason, or for more programs, is seen.
@@ -237,8 +265,10 @@ RUN_TIMEOUT = 20
 WORKERS = 4
 # The time budget of the whole gate but the section of editions 0.1 and 0.2, which has its own
 # (`RETIRING_TIME_BUDGETS`), in seconds, never a limit on coverage. The fixed run of 7,321 programs
-# (#2879) has not been measured: it is held to the budget of before, which held the 6,888. Every check and run has a
-# time limit of its own, so a hang ends there; the budget guards against slowness that adds up
+# (#2879) is held to the budget of before, which held the 6,888: it took 584 and 650 seconds on
+# macOS, over its 430, and 469 and 449 on Linux, within its 620 (2026-12-29). #2879 raises
+# neither. Every check and run has a time limit of its own, so a hang ends there; the budget
+# guards against slowness that adds up
 # over the run, from a regression or a machine too loaded to measure on. The fixed run of 6,288
 # programs, the edition 0.3 sample included, took 226 to 253 seconds in four runs (2026-10-16),
 # the slower ones under more load (load average at the start and the end): 228 (1.9, 3.8), 226
@@ -435,10 +465,10 @@ RETIRING = Pins(
     native_compared=30,
     native_variants=126)
 # Its own time budget, apart from the gate's, so that the section never loosens `TIME_BUDGETS` and
-# leaves with nothing to pin again. Not measured yet: the gate refuses the placeholder on the
-# platform it runs on. Two measured quiet runs set it from `retiring.seconds` of summary.json, by
-# the rule of `TIME_BUDGETS`: the slower plus about 6% on macOS and 7% on Linux, rounded up to 5.
-RETIRING_TIME_BUDGETS = {"sandbox-exec": NOT_MEASURED, "landlock": NOT_MEASURED}
+# leaves with nothing to pin again. Two measured quiet runs set it from `retiring.seconds` of
+# summary.json, by the rule of `TIME_BUDGETS`: the slower plus about 6% on macOS and 7% on Linux,
+# rounded up to 5. On 2026-12-29: 338 and 358 seconds on macOS, 252 and 256 on Linux.
+RETIRING_TIME_BUDGETS = {"sandbox-exec": 380, "landlock": 275}
 # The edition of the canaries that the section runs again beside those of the fixed run.
 RETIRING_CANARY_EDITION = "0.2"
 
