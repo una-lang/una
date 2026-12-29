@@ -23,6 +23,10 @@
 # ascending, and a heading with no bullet is not written. The order depends only on the file
 # names and the fields, so two runs on the same fragments give the same bytes.
 #
+# The commit that makes `0.3`, `0.4` and `0.5` stable (ADR 0144) must also change this script, so that
+# their fragments go under a heading "### Stable editions ...": the preview gate reads the evidence
+# of a stable edition under that heading alone (docs/release-gates.md, "The stable mode").
+#
 #   --check   checks the fragments and that `## Unreleased` is empty, and changes nothing
 #
 # Exit code: 0 done, 1 a fragment out of shape or a non-empty `## Unreleased`, 2 a usage error.

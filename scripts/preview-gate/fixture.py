@@ -1,5 +1,5 @@
 """A small repository and two stand-in binaries for the self-tests of the preview gate's kinds
-(addition.py, moved_error.py, internal_error.py), servers.py and scope. scripts/preview-gate.py --self-test
+(addition.py, moved_error.py, internal_error.py), stable.py, servers.py and scope. scripts/preview-gate.py --self-test
 runs them; nothing here is read by a run of the gate."""
 
 import hashlib
@@ -39,6 +39,10 @@ default = {{"check": {{"schema": "una.diagnostics/1", "diagnostics": []}},
            "run": {{"schema": "una.run/1", "status": "ok", "output": [], "trace": []}},
            "test": {{"schema": "una.test/2", "tests": []}}}}
 out = documents.get(key, {{}}).get(command, {{}}).get(ROLE, default[command])
+locked = documents.get("--steps")
+if locked and os.path.exists("ita.lock") and f"  steps {{locked[ROLE]}}\n" not in open("ita.lock", encoding="utf-8").read():
+    out = {{"exit": 1, "doc": {{"schema": "una.diagnostics/1", "diagnostics": [
+        {{"code": "U5003", "severity": "error", "message": "m", "primary": {{"file": "ita.lock"}}}}]}}}}
 if "signal" in out:
     os.kill(os.getpid(), out["signal"])
 if "raw" in out:
@@ -54,7 +58,8 @@ sys.exit(out["exit"] if "doc" in out else 0)
 # It reads no key exactly: it answers only when no key of the program's sources is quoted in the behavior file, and
 # hands over whatever it does not read plainly (a hidden entry, a symbolic link, a source that does not end in a
 # line end, a byte outside ASCII but one `§` in a line without a key) and every call when the behavior file has a
-# name that starts with `--`, which holds for every program. Text of a case is only compared, never run.
+# name that starts with `--`, which holds for every program. Only `--version` is not such a name: a stand-in reads
+# it for `una --json --version` alone, a call that the front hands over. Text of a case is only compared, never run.
 FRONT = r'''#!/bin/sh
 stand_in={full} behavior={behavior} known= more=
 {commands}
@@ -103,10 +108,15 @@ plain() {{
   done
 }}
 case $known in
-  *'""'* | *'"--'*) exec "$stand_in" "$@" ;;
+  *'""'*) exec "$stand_in" "$@" ;;
   "{{"*"}}") ;;
   *) exec "$stand_in" "$@" ;;
 esac
+names=$known
+while :; do
+  case $names in *'"--'*) names=${{names#*'"--'}} ;; *) break ;; esac
+  case $names in 'version": '*) ;; *) exec "$stand_in" "$@" ;; esac
+done
 plain . || exec "$stand_in" "$@"
 printf '%s\n' "$answer"
 '''
@@ -129,7 +139,7 @@ def front(path, full, role, behavior):
 # The stand-ins that FRONT was written for: preview-gate.py's and STAND_IN. When one learns something new (a file, a
 # variable, an argument, a name of the behavior file), the front may answer past it. So first look whether FRONT hands
 # over every call that the change concerns, add such a call to `front_test`, and only then change the digest here.
-WRITTEN_FOR = ("92e6ac6d99513f8f", "3d9df7e8ea6404f0")
+WRITTEN_FOR = ("92e6ac6d99513f8f", "8f97540880f11b01")
 
 
 def front_test(gate_stand_in):
@@ -140,10 +150,19 @@ def front_test(gate_stand_in):
     plain, known = "-- spec: spec/29 §5\n-- key: other\nmodule m\n", "-- key: k\nmodule m\n"
     behavior = {"k": {"check": {role: {"raw": f"{role}\n", "exit": 3} for role in ("old", "new")}}}
     calls = [(f"`{command}`", plain, [command, "."], behavior, True) for command in ("check", "obligations", "report", "core", "run", "test")]
+    version, steps = {"--version": "editions: 0.3"}, {"--steps": {"old": "5", "new": "6"}}
     calls += [("a grant", plain, ["run", ".", "--grant", "console"], behavior, True), ("no key", "module m\n", ["check", "."], behavior, True),
               ("no behavior", known, ["check", "."], {}, True), ("a known key", known, ["check", "."], behavior, False),
               ("a name for every program", plain, ["check", "."], dict(behavior, **{"--any": "x"}), False),
+              ("the steps of a lock", plain, ["check", "."], {**behavior, **steps}, False),
+              ("the steps after the version", plain, ["check", "."], {**version, **behavior, **steps}, False),
+              ("the steps before the version", plain, ["check", "."], {**steps, **behavior, **version}, False),
+              ("a longer name than the version's", plain, ["check", "."], {**behavior, "--versions": "x"}, False),
+              ("a known key and the version", known, ["check", "."], {**version, **behavior}, False),
+              ("the version itself", plain, ["--version"], version, False),
               ("no final line end", plain + "-- key: k", ["check", "."], behavior, False),
+              *((f"`{command}` and the version", plain, [command, "."], {**version, **behavior}, True)
+                for command in ("check", "obligations", "report", "core", "run", "test")),
               ("another command", plain, ["--version"], behavior, False)]
     serve = ("--serve-out", plain, ["run", ".", "--serve-script", "../script", "--serve-out", "../out"], behavior, False)
     with tempfile.TemporaryDirectory(prefix="preview-gate-front-") as tmp:
@@ -372,12 +391,12 @@ grants = ["http:https://a.example:get"]
                 "doc": {"schema": "una.diagnostics/1", "diagnostics": found}}
 
     def scenario(self, name, verdict, documents, edits=lambda: None, want=None, unwanted=None, base="v0.5.7",
-                 builds=True, served=()):
+                 builds=True, served=(), stages=2):
         """Runs both stages on the tag and the edited repository, with the stand-ins' documents by
         key, command and role, and records whether the verdict and the line wanted came, and no line
         unwanted. With `builds`, the stand-ins are the test builds of the servers too. The gate
-        looks for the servers when a revision has a file of one, or else for `served`. A scenario of another
-        share of the self-test (parts.py) does nothing."""
+        looks for the servers when a revision has a file of one, or else for `served`. With `stages` 1,
+        stage 1 runs alone. A scenario of another share of the self-test (parts.py) does nothing."""
         if parts.skips(self.results, name):
             return
         with open(os.path.join(self.tools, "documents.json"), "w", encoding="utf-8") as f:
@@ -392,7 +411,7 @@ grants = ["http:https://a.example:get"]
             served = self.gate.servers.SERVERS
         log, failures, incomplete = [], [], []
         try:
-            log, failures, incomplete = self.gate.compare(self.repo, base, "HEAD", tuple(self.binaries), 2,
+            log, failures, incomplete = self.gate.compare(self.repo, base, "HEAD", tuple(self.binaries) if stages == 2 else None, 2,
                                                           hunt=lambda *_: ([], {}, ()),
                                                           tests=tuple(self.binaries) if builds else None,
                                                           served=served)
