@@ -1097,7 +1097,7 @@ pub static LEDGER: [Entry; Construct::COUNT] = [
         clashes: &[],
         trust: NO_TRUST,
         unsettled: &[],
-        landed: "v0.6.0",
+        landed: "v0.6.1",
         changed: &[],
     },
 ];

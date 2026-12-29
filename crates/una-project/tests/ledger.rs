@@ -75,10 +75,10 @@ fn the_ledger_is_ordered_and_well_formed() {
         }
         for release in std::iter::once(&entry.landed).chain(entry.changed) {
             // The release that lands `const` and `var` is the one U7007 names (ADR 0137 rule
-            // 1), and edition 0.6 lands in v0.6.0; until a release is cut, its entries are
-            // under the changelog's `Unreleased`.
+            // 1), and the first construct of edition 0.6 lands in v0.6.1; until a release is
+            // cut, its entries are under the changelog's `Unreleased`.
             let pending = (*release == una_syntax::keywords::LET_CHANGED_IN
-                || *release == "v0.6.0")
+                || *release == "v0.6.1")
                 && changelog.contains("\n## Unreleased\n");
             assert!(
                 pending || changelog.contains(&format!("\n## {release}\n")),
