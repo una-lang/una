@@ -502,6 +502,15 @@ mod tests {
         assert_eq!(read(&bind(call("pure"), unit())), some(&[]));
         assert_eq!(read(&bind(op("clock"), unit())), some(&["clock"]));
         assert_eq!(read(&bind(call("logs"), unit())), some(&["log"]));
+        // A policy takes the capabilities of its `via` function (`spec/07 §5` rule 1).
+        let declassify = Rhs::Declassify {
+            policy: path("policy"),
+            via: path("logs"),
+            arg: Atom::Unit,
+            arg_span: span(),
+            span: span(),
+        };
+        assert_eq!(read(&bind(declassify, unit())), some(&["log"]));
         assert_eq!(
             read(&with("k", Source::Rebind("journal".to_owned()), unit())),
             some(&["journal"])

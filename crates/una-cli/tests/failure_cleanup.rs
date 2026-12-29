@@ -226,8 +226,8 @@ fn check_balance(name: &str, source: &str, code: i32, output: &str, counts: &[&s
     // a push per part more); the balance of objects, retains and releases is unchanged.
     // #3378 moved them once more: a loop's state moves to the next iteration, so 54 values pass
     // on without a retain and a release; the balance is again unchanged.
-    // A lambda's entry then stopped loading the capabilities its body does not read: one
-    // `una_rt_field` fewer in `MAIN_FAILS`, whose `keep` is made in the scope of `@console`.
+    // #3561 then stopped a lambda's entry from loading the capabilities its body does not read:
+    // one `una_rt_field` fewer in `MAIN_FAILS`, whose `keep` is made in the scope of `@console`.
     assert!(
         report == counts,
         "{name}: the counts are not the pinned ones, which the failure paths before #3345 \
