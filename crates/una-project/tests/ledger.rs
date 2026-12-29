@@ -20,7 +20,7 @@ fn each_entry_is_at_the_index_of_its_construct() {
         assert_eq!(entry.id as usize, index, "{}", entry.name);
         assert!(std::ptr::eq(entry.id.entry(), entry), "{}", entry.name);
     }
-    assert_eq!(Construct::ConstVar as usize, LEDGER.len() - 1);
+    assert_eq!(Construct::ReflectWhen as usize, LEDGER.len() - 1);
 }
 
 #[test]
@@ -75,8 +75,10 @@ fn the_ledger_is_ordered_and_well_formed() {
         }
         for release in std::iter::once(&entry.landed).chain(entry.changed) {
             // The release that lands `const` and `var` is the one U7007 names (ADR 0137 rule
-            // 1); until it is cut, its entries are under the changelog's `Unreleased`.
-            let pending = *release == una_syntax::keywords::LET_CHANGED_IN
+            // 1), and edition 0.6 lands in v0.6.0; until a release is cut, its entries are
+            // under the changelog's `Unreleased`.
+            let pending = (*release == una_syntax::keywords::LET_CHANGED_IN
+                || *release == "v0.6.0")
                 && changelog.contains("\n## Unreleased\n");
             assert!(
                 pending || changelog.contains(&format!("\n## {release}\n")),
@@ -132,7 +134,13 @@ fn a_package_sees_the_constructs_of_its_preview_and_those_before() {
         four.contains(&"for ever") && !four.contains(&"sum"),
         "{four:?}"
     );
-    assert_eq!(in_edition(Edition::V0_5).count(), LEDGER.len());
+    let five = in_edition(Edition::V0_5).count();
+    let six: Vec<&str> = in_edition(Edition::V0_6)
+        .skip(five)
+        .map(|e| e.name)
+        .collect();
+    assert_eq!(six, ["when in reflect"]);
+    assert_eq!(in_edition(Edition::V0_6).count(), LEDGER.len());
     // ADR 0120's amendment of 2026-12-10 settled the accumulation order (L, KB), the ledger's
     // last unsettled point, as ADR 0121 rule 15 requires before the edition becomes stable.
     for construct in [Construct::Sum, Construct::Dot, Construct::MatrixKernels] {

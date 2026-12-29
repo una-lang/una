@@ -135,6 +135,12 @@ fn tier_one_phases<E: Send>(
     going: &(dyn Fn() -> Result<(), E> + Sync),
 ) -> Result<TierOne, E> {
     use crate::timings::{Phase, lap, split};
+    if let Some(mismatch) = encoding_mismatch(package) {
+        return Ok(TierOne {
+            diagnostics: vec![mismatch],
+            verification: None,
+        });
+    }
     let since = lap(timings);
     let layout = source_layout(package);
     let generated = on_large_stack(|| {
@@ -242,6 +248,43 @@ pub(crate) fn problem_diagnostic(package: &Package, problem: Problem) -> Diagnos
     }
 }
 
+/// U5003 when `ita.lock` pins the encoding of another edition than the package's (`spec/12 §9`,
+/// ADR 0033, amendment of 2026-12-10, decision 6): `una-smt-2` belongs to edition `0.6` and
+/// `una-smt-1` to the editions before it, so that a lock names the facts its proofs may use.
+/// Tier 1 stops there, with or without an obligation or a cached proof. One reading of the lock
+/// and the manifest, O(n) in their size.
+fn encoding_mismatch(package: &Package) -> Option<Diagnostic> {
+    let id = package
+        .lock
+        .filter(|_| package.format == una_project::Format::Ita)?;
+    let (manifest, _) = crate::package::project(package);
+    let (lock, _) = una_project::ita::parse_ita_lock(package.sources.file(id));
+    let (pinned, encoding) = (&lock.solver.encoding_version, manifest.edition.encoding());
+    if pinned == encoding {
+        return None;
+    }
+    let written = lock.read.solver.as_ref()?.encoding.range.clone();
+    let mut diagnostic = Diagnostic::error(
+        Code::U5003,
+        format!(
+            "ita.lock pins the encoding {pinned}, and a package of edition {} is verified with {encoding}",
+            manifest.edition.name()
+        ),
+        package
+            .sources
+            .location(Span::new(id, written.start, written.end)),
+    );
+    diagnostic.repairs.push(una_diag::Repair {
+        rank: 1,
+        escape: None,
+        description: "run `una ita lock`, which writes the encoding of the package's edition"
+            .to_owned(),
+        edit: None,
+        widens: None,
+    });
+    Some(diagnostic)
+}
+
 /// Prints the diagnostics of a tier 1 that could not run: exit code 3 for an internal error
 /// (`spec/13 §5`), 1 otherwise.
 pub(crate) fn report_unverified(
@@ -332,7 +375,8 @@ pub(crate) fn lock_of(package: &Package) -> (String, una_project::Lock) {
             (file.text().to_owned(), lock)
         }
         None => {
-            let lock = una_project::Lock::default();
+            let (manifest, _) = crate::package::project(package);
+            let lock = una_project::Lock::of(manifest.edition);
             (default_lock_text(&lock), lock)
         }
     }

@@ -500,7 +500,14 @@ fn the_lock_is_checked() {
         "full version",
     );
     let (_, errors) = parse_ita_lock(&LOCK.replace("una-smt-1", "una-smt-0"));
-    assert!(render(&errors)[0].contains("`encoding` must be \"una-smt-1\""));
+    assert!(
+        render(&errors)[0].contains("`encoding` must be \"una-smt-1\" or \"una-smt-2\", not"),
+        "{errors:?}"
+    );
+    // Both encodings read; the edition of the package says which one it pins (`spec/12 §9`).
+    let (lock, errors) = parse_ita_lock(&LOCK.replace("una-smt-1", "una-smt-2"));
+    assert!(errors.is_empty(), "{errors:?}");
+    assert_eq!(lock.solver.encoding_version, Edition::V0_6.encoding());
     let (_, errors) = parse_ita_lock(&LOCK.replace("steps 5000000", "steps 0"));
     assert!(render(&errors)[0].contains("`steps` must be 1 or more"));
 }

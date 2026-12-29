@@ -551,7 +551,12 @@ fn package(name: &str, edition: &str, program: &str) -> PathBuf {
         )
     };
     std::fs::write(dir.join(manifest), text).unwrap();
-    std::fs::copy(root().join(from), dir.join(lock)).unwrap();
+    let mut pinned = std::fs::read_to_string(root().join(from)).unwrap();
+    if edition == "0.6" {
+        // The lock of edition 0.6 pins the encoding of that edition (ADR 0147).
+        pinned = pinned.replace("una-smt-1", "una-smt-2");
+    }
+    std::fs::write(dir.join(lock), pinned).unwrap();
     std::fs::write(dir.join("src/leak.una"), program).unwrap();
     dir
 }

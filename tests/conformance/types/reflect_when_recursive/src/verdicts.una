@@ -1,0 +1,11 @@
+-- test: a `reflect` predicate that calls itself in an arm of its `when` is U2015, as any predicate that calls itself (ADR 0147)
+-- spec: spec/03 §4
+-- expect: error U2015 at src/verdicts.una:8:23
+module verdicts
+
+pub kind Expr = Lit(value: Int) | Add(left: Expr, right: Expr)
+
+pub predicate reflect positive(e: Expr) -> Bool =
+  when e
+    is Lit(value) -> value > 0
+    is Add(left, right) -> positive(left) and positive(right)

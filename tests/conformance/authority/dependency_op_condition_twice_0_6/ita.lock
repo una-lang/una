@@ -2,7 +2,7 @@
 lock 2
 
 solver
-  encoding "una-smt-1"
+  encoding "una-smt-2"
   name "z3"
   version "5.1.0"
   logic "QF_UFLIA"

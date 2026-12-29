@@ -301,7 +301,11 @@ fn the_report_names_the_edition_and_whether_it_is_a_preview() {
             .unwrap();
             std::fs::write(
                 dir.join("ita.lock"),
-                "lock 1\n\nsolver\n  encoding \"una-smt-1\"\n  name \"z3\"\n  version \"5.1.0\"\n  logic \"QF_UFLIA\"\n  steps 5000000\n  seed 0\n",
+                format!(
+                    "lock 1\n\nsolver\n  encoding \"{}\"\n  name \"z3\"\n  version \"5.1.0\"\n  logic \"QF_UFLIA\"\n  steps 5000000\n  seed 0\n",
+                    // The encoding of the edition (`spec/12 §9`).
+                    if edition == "0.6" { "una-smt-2" } else { "una-smt-1" }
+                ),
             )
             .unwrap();
         } else {

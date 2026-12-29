@@ -54,6 +54,9 @@ pub(crate) struct Ctx {
     /// The error kind in which `fail` finds its variant.
     pub(crate) fails: Option<Ty>,
     pub(crate) rl: Rl,
+    /// The arm, as `is Some(value)`, of the innermost `when` of a `reflect` predicate's body
+    /// that holds the expression, which U2015 names (ADR 0147).
+    pub(crate) arm: Option<String>,
     /// Inside the body of an opaque predicate, which is pure and cannot fail (U2015).
     pub(crate) opaque: bool,
     /// Opaque predicates may be called here besides opaque bodies: the predicate of `checked`,
@@ -120,6 +123,7 @@ impl Ctx {
             error: None,
             fails: None,
             rl: Rl::Off,
+            arm: None,
             opaque: false,
             opaque_calls: false,
             handled: false,
@@ -1036,10 +1040,11 @@ impl<'c, 'a, 's> Checker<'c, 'a, 's> {
             }
             Rl::Reflect => {
                 let (construct, hint) = split_hint(construct());
+                let arm = in_arm(self.ctx.arm.as_deref());
                 (
                     Code::U2015,
                     format!(
-                        "{construct} is outside the refinement language, to which `reflect` predicates are limited{hint}"
+                        "{construct}{arm} is outside the refinement language, to which `reflect` predicates are limited{hint}"
                     ),
                 )
             }
@@ -2933,6 +2938,12 @@ impl<'c, 'a, 's> Checker<'c, 'a, 's> {
             })
             .collect()
     }
+}
+
+/// Where a form outside the refinement language stands, for U2015: `` in the arm `is None` ``
+/// inside an arm of a `reflect` predicate's `when` (ADR 0147), and nothing outside one.
+pub(crate) fn in_arm(arm: Option<&str>) -> String {
+    arm.map_or_else(String::new, |arm| format!(" in the arm `{arm}`"))
 }
 
 /// Splits the hint that [`Checker::outside_rl_hint`] appends, which starts at `; `.

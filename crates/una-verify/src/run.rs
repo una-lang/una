@@ -119,7 +119,7 @@ pub enum Problem {
 }
 
 /// The step budget of every query with an `F64` term, a constant of the encoding
-/// `una-smt-1` (ADR 0114 rule 8.3): a float verdict is a function of the query text alone.
+/// in both its versions (ADR 0114 rule 8.3): a float verdict is a function of the query text alone.
 pub(crate) const FLOAT_STEP_BUDGET: u64 = 5_000_000;
 
 /// The full script of an obligation's query: the preamble of `spec/12 §5`, the query, and the
@@ -633,7 +633,7 @@ fn collect_conversions(terms: &[F], query: &crate::smt::Query, depth: usize, out
 }
 
 /// `f` with each parameter `Local` replaced by its argument in `bound`.
-fn substitute(f: &F, bound: &BTreeMap<&str, &F>) -> F {
+pub(crate) fn substitute(f: &F, bound: &BTreeMap<&str, &F>) -> F {
     match f {
         F::Local { name, .. } => bound
             .get(name.as_str())
@@ -660,8 +660,8 @@ pub(crate) const FLOAT_UNDECIDED: &str = "this obligation needs floating-point r
 /// The reason of a refutation that only floating-point facts could make unreachable.
 pub(crate) const FLOAT_REFUTATION: &str = "the refutation holds unless floating-point facts make this path unreachable, which the verifier did not decide";
 
-/// The bound on the weight of a float query, a constant of the encoding `una-smt-1`
-/// (ADR 0114 rule 8.3).
+/// The bound on the weight of a float query, a constant of the encoding in both
+/// versions (ADR 0114 rule 8.3).
 pub(crate) const FLOAT_WEIGHT_BOUND: usize = 4;
 
 /// The weight of a query's float arithmetic, over its distinct terms: `fp.mul`, `fp.div`,

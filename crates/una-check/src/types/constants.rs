@@ -135,6 +135,8 @@ pub(crate) struct ConstantDivisor {
     pub(crate) symbol: &'static str,
     /// Where the operation stands: a clause, the body of a `reflect` predicate, or code.
     pub(crate) rl: Rl,
+    /// The arm of a `reflect` predicate's `when` that holds the operation (ADR 0147).
+    pub(crate) arm: Option<String>,
 }
 
 /// Settles each division by a module constant that `findings` recorded (#2581), once the
@@ -179,7 +181,8 @@ pub(crate) fn settle_divisors(env: &Env<'_>, findings: &mut super::Findings, rep
                 Code::U2015,
                 divisor.span,
                 format!(
-                    "{construct} is outside the refinement language, to which `reflect` predicates are limited"
+                    "{construct}{} is outside the refinement language, to which `reflect` predicates are limited",
+                    super::check::in_arm(divisor.arm.as_deref())
                 ),
             ),
             Rl::Off | Rl::Probe => {

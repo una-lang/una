@@ -388,6 +388,19 @@ impl Edition {
         }
     }
 
+    /// The version of the verifier's encoding that a lock of this edition pins (`spec/12 §9`):
+    /// `una-smt-1` up to edition `0.5`, and `una-smt-2` from edition `0.6`, which has a `when`
+    /// in the body of a `reflect` predicate, with the facts of its calls (ADR 0147 rule 6, on
+    /// the terms of ADR 0033's amendment of 2026-12-10, decision 6).
+    pub fn encoding(self) -> &'static str {
+        match self {
+            Edition::V0_1 | Edition::V0_2 | Edition::V0_3 | Edition::V0_4 | Edition::V0_5 => {
+                "una-smt-1"
+            }
+            Edition::V0_6 => "una-smt-2",
+        }
+    }
+
     /// The keyword of the test declaration in this edition: `test` from edition `0.3`, and
     /// `example` in editions `0.1` and `0.2` (`spec/08 §2`, ADR 0105). Messages and the output
     /// of `una test` name the declaration by it.

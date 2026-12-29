@@ -592,7 +592,7 @@ Predicates are named, pure, total boolean functions usable in RL. There are two 
 
 | Form | Body | Seen by the solver | How a value gets the fact |
 | --- | --- | --- | --- |
-| `predicate reflect` | must be in RL and not recursive | yes, as a definition | proven statically |
+| `predicate reflect` | must be in RL, or in edition `0.6` a `when` over a sum kind, and not recursive | yes, as a definition | proven statically |
 | `predicate opaque` | any pure, non-failing expression | no, only its name | a runtime `checked` (§6.5) or a capability operation's `ensures` (§7.1) |
 
 ```una

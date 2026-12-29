@@ -249,6 +249,7 @@ Further rules:
 - **A single-field variant** binds its field under any name: `is Some(r)`.
 - **Results of `attempt`** are matched with `is Ok(value)` and `is Err(failure)`. See [`attempt`](../errors/attempt.md).
 - **An arm may `fail`,** so a binding takes the value of the arms that do not. See [`fail`](../errors/fail.md).
+- **In a `reflect` predicate.** In edition `0.6`, in development, a `when` over a sum kind may be the body of a [`reflect` predicate](../types/predicate.md), so a contract can speak of the fields of a variant.
 - **Fixed-width values.** In edition `0.2`, arms over a fixed-width integer take its type, and a bound that does not fit it is U2022.
 - **Facts in arms.** Inside an arm the verifier, the part of `una check` that proves what the program must keep, knows the arm's condition, and the payload's fields.
 

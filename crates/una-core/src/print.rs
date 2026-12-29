@@ -98,6 +98,7 @@ fn precedence(term: &Term) -> u8 {
             _ => 9,
         },
         Term::ToF64 { .. } | Term::ToF32 { .. } => 9,
+        Term::Case { .. } => 0,
         _ => 10,
     }
 }
@@ -301,6 +302,47 @@ fn write_term(
         Term::ToF32 { value, .. } => {
             write_term(out, value, 9, replace);
             out.push_str(".to_f32()");
+        }
+        // No source form on one line: a `when` is a block. Only a tool that prints a
+        // predicate's definition meets one, as `case v { Some(x) => x > 0, else => false }`.
+        Term::Case {
+            value,
+            arms,
+            otherwise,
+        } => {
+            out.push_str("case ");
+            write_term(out, value, 9, replace);
+            out.push_str(" {");
+            for (index, arm) in arms.iter().enumerate() {
+                let _ = write!(
+                    out,
+                    "{} {}",
+                    if index == 0 { "" } else { "," },
+                    arm.ctor.name
+                );
+                if arm.binds.iter().any(Option::is_some) {
+                    let binds: Vec<&str> = arm
+                        .binds
+                        .iter()
+                        .map(|bind| match bind {
+                            Some(name) => name.split('%').next().unwrap_or(name),
+                            None => "_",
+                        })
+                        .collect();
+                    let _ = write!(out, "({})", binds.join(", "));
+                }
+                out.push_str(" => ");
+                write_term(out, &arm.body, 0, replace);
+            }
+            if let Some(otherwise) = otherwise {
+                out.push_str(if arms.is_empty() {
+                    " else => "
+                } else {
+                    ", else => "
+                });
+                write_term(out, otherwise, 0, replace);
+            }
+            out.push_str(" }");
         }
         Term::Complex { re, im, .. } => {
             out.push_str("complex(re: ");

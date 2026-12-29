@@ -1,8 +1,8 @@
 ---
 construct: "predicate: reflect and opaque"
-editions: ["0.1", "0.2", "0.3", "0.4", "0.5"]
-spec: ["spec/03 §3", "spec/03 §4", "spec/02 §3", "spec/06 §6", "spec/05 §2", "spec/13 §7"]
-codes: [U2014, U2015, U2016, U7003]
+editions: ["0.1", "0.2", "0.3", "0.4", "0.5", "0.6"]
+spec: ["spec/03 §3", "spec/03 §4", "spec/12 §4", "spec/02 §3", "spec/06 §6", "spec/05 §2", "spec/13 §7"]
+codes: [U1001, U2007, U2014, U2015, U2016, U5001, U7003]
 ---
 
 # `predicate`: `reflect` and `opaque`
@@ -42,7 +42,7 @@ The kinds of predicate:
 
 | Form | Body | Visible to the solver | How a value obtains the fact |
 | --- | --- | --- | --- |
-| `predicate reflect` | In the refinement language, not recursive | Yes, as a definition | Proven statically |
+| `predicate reflect` | In the refinement language, or in edition `0.6` a `when` over a sum kind, not recursive | Yes, as a definition | Proven statically |
 | `predicate opaque` | Any pure, non-failing expression | No, only as a name whose meaning it does not know | `checked` at run time, or a capability operation's `ensures` |
 
 ## Examples
@@ -125,6 +125,105 @@ test "invalid"
 
 The solver knows only the predicate's name; it does not prove or learn the square equation. Each `checked` counts against the module's budget.
 
+## A property of a variant's fields
+
+In edition `0.6`, which is in development, the body of a `reflect` predicate may be a [`when`](../control-flow/when.md) over a sum kind. Each arm says what holds for one variant, and reads the fields of that variant through its bindings, so a contract can state the link between a verdict and what it carries. Here the solver proves that a verdict below the floor always names a shortfall of at least 1:
+
+```una
+-- edition 0.6
+module covenant
+
+pub kind Cents = Int in 0..900000000000000
+
+pub kind Verdict = Meets(headroom: Cents) | BelowFloor(shortfall: Cents)
+
+--- Whether `v` falls short by `at_least` or more.
+pub predicate reflect short_by(v: Verdict, at_least: Int) -> Bool =
+  when v
+    is BelowFloor(shortfall) -> shortfall >= at_least
+    is Meets -> false
+
+--- The verdict on `held` assets against a `net` obligation.
+pub assess(net: Cents, held: Cents) -> Verdict
+  ensures result is BelowFloor implies short_by(result, at_least: 1)
+=
+  if held >= net
+    Meets(headroom: held - net)
+  else
+    BelowFloor(shortfall: net - held)
+```
+
+A stronger claim is refuted: when `held` is 1 below `net`, the shortfall is 1, and the diagnostic gives such values.
+
+```una
+-- fails with U5001
+-- edition 0.6
+module covenant
+
+pub kind Cents = Int in 0..900000000000000
+
+pub kind Verdict = Meets(headroom: Cents) | BelowFloor(shortfall: Cents)
+
+--- Whether `v` falls short by `at_least` or more.
+pub predicate reflect short_by(v: Verdict, at_least: Int) -> Bool =
+  when v
+    is BelowFloor(shortfall) -> shortfall >= at_least
+    is Meets -> false
+
+--- The verdict on `held` assets against a `net` obligation.
+pub assess(net: Cents, held: Cents) -> Verdict
+  ensures result is BelowFloor implies short_by(result, at_least: 2)
+=
+  if held >= net
+    Meets(headroom: held - net)
+  else
+    BelowFloor(shortfall: net - held)
+```
+
+The `when` takes this shape:
+
+- **What it examines** is a parameter, a binding of an enclosing arm, or a path of record fields on one, as `when report.verdict`. Its type is a sum kind that a package declares, `Option` or `Result`.
+- **Its arms** name variants, and `else` may be the last one. As in code, the arms cover every variant, or the predicate is U2007.
+- **The body of an arm** is one line in the refinement language, or another `when` of this shape.
+
+A nested `when` examines what an arm binds:
+
+```una
+-- edition 0.6
+module covenant
+
+pub kind Verdict = Meets | BelowFloor(shortfall: Int)
+
+pub kind Review = Pending | Done(verdict: Verdict)
+
+pub predicate reflect found_short(review: Review) -> Bool =
+  when review
+    is Done(verdict) ->
+      when verdict
+        is BelowFloor(shortfall) -> shortfall > 0
+        is Meets -> false
+    is Pending -> false
+```
+
+A range or literal pattern, a statement such as `const`, and a call of a function that is not a predicate are U2015 in an arm:
+
+```una
+-- fails with U2015
+-- edition 0.6
+module covenant
+
+pub kind Verdict = Meets | BelowFloor(shortfall: Int)
+
+pub predicate reflect short(v: Verdict) -> Bool =
+  when v
+    is BelowFloor(shortfall) ->
+      const doubled = shortfall * 2
+      doubled > 0
+    is Meets -> false
+```
+
+The solver reads a predicate as a definition, for any value of its parameters' types, and does not know there what the type of a field declares, such as a range. A proof that needs that range reads the field in code, with a `when` in the function's body, or states the range in the predicate or the contract. Without that, the contract is U5001 with a counterexample outside the range, and so can be one that reaches a nested `when` through another predicate: call the predicate that holds the `when` in the contract itself.
+
 ## Edge cases
 
 A `reflect` predicate can also be called in code, as an ordinary function:
@@ -190,18 +289,22 @@ Further rules:
 
 ## Diagnostics
 
+- [U1001](../../../../crates/una-explain/explain/U1001.md): a field of a variant read on the sum, as `v.shortfall`; a `when` reads it.
+- [U2007](../../../../crates/una-explain/explain/U2007.md): a `when` that misses a variant, without `else`.
 - [U2014](../../../../crates/una-explain/explain/U2014.md): a refinement or contract outside the refinement language.
 - [U2015](../../../../crates/una-explain/explain/U2015.md): an invalid predicate body: impure, failing, recursive, or outside the refinement language for `reflect`.
 - [U2016](../../../../crates/una-explain/explain/U2016.md): an opaque predicate called outside `checked`.
+- [U5001](../../../../crates/una-explain/explain/U5001.md): a contract that a predicate states and some value breaks.
 - [U7003](../../../../crates/una-explain/explain/U7003.md): more `checked` uses than the escape budget allows.
 
 ## Edition
 
-Predicates are the same in editions `0.1` and `0.2`, and editions `0.3` to `0.5` keep the rules of edition `0.2`.
+Predicates are the same in editions `0.1` and `0.2`, and editions `0.3` to `0.5` keep the rules of edition `0.2`. Edition `0.6`, in development, adds `when` over a sum kind in the body of a `reflect` predicate; in earlier editions it is U2015.
 
 ## Normative source
 
 - `spec/03 §4`: predicates; `spec/03 §3`: the refinement language.
+- `spec/12 §4`: how the solver reads a `reflect` predicate.
 - `spec/02 §3`: the grammar.
 - `spec/06 §6`: `checked`; `spec/05 §2`: a capability operation's `ensures`.
-- Decision record: ADR 0042, for opaque predicates only in `checked`.
+- Decision record: ADR 0042, for opaque predicates only in `checked`; ADR 0147, for `when` in a `reflect` predicate.

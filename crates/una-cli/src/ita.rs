@@ -496,7 +496,8 @@ fn dropped(range: std::ops::Range<usize>, what: String) -> ProjectError {
 /// 23 exceeded, are U7013. `una ita update <name>…` resolves only the named needs again; each
 /// other path need the lock records keeps its entry as recorded.
 ///
-/// The lock's solver section is the existing lock's, or the release's default; then each
+/// The lock's solver section is the existing lock's, or the release's default, with the
+/// encoding of the package's edition; then each
 /// registry's resolution point, then each package, with its version, origin, content digest,
 /// and the ceiling the root grants it; a registry package with its key, log index and needs.
 /// Consent (rule 25), each flag naming what it accepts: a ceiling wider than the one the lock
@@ -600,9 +601,9 @@ fn resolve_and_lock(
     let solver = match &existing {
         Some((id, lock, errors)) => {
             diagnostics.extend(located(sources, *id, errors.clone()));
-            lock.solver.clone()
+            lock.solver.clone().with_encoding(manifest.edition)
         }
-        None => Lock::default(),
+        None => Lock::of(manifest.edition),
     };
     let Some(read) = manifest.ita.as_deref() else {
         return finish_resolved(command, &[], &[], &[], &diagnostics, sources, out);

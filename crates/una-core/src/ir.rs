@@ -461,6 +461,17 @@ pub enum Term {
         /// The arguments, in parameter order.
         args: Vec<Term>,
     },
+    /// `when a` over a value of a sum kind, in edition `0.6`: only the body of a `reflect`
+    /// predicate, or of an arm there, is one (`spec/03 §4`, ADR 0147). The arms with
+    /// `otherwise` match every variant (U2007), each at most once (U2008).
+    Case {
+        /// The value examined: a parameter, an arm's binder, or a path of record fields on one.
+        value: Box<Term>,
+        /// The arms, in source order.
+        arms: Vec<TermArm>,
+        /// The body of the `else` arm.
+        otherwise: Option<Box<Term>>,
+    },
     /// A float literal, `nan()` or `infinity()`, as its bits (`spec/29 §8`).
     F64(u64),
     /// An operation of `F64` of the refinement language, its receiver first (`spec/29 §8`).
@@ -559,6 +570,17 @@ impl BinOp {
             BinOp::Implies => "implies",
         }
     }
+}
+
+/// An arm of [`Term::Case`], as [`Arm`] is of [`Expr::Case`].
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct TermArm {
+    /// The variant.
+    pub ctor: Ctor,
+    /// The binder of each field, in field order, where one is bound.
+    pub binds: Vec<Option<Name>>,
+    /// The body.
+    pub body: Term,
 }
 
 /// A formula with its source: a `requires` or `ensures` clause, or the predicate of a

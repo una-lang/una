@@ -11,7 +11,7 @@ use una_core::{
     Atom, Base, BinOp, BitSetOp, Bound, CapOp, Clause, Ctor, DataVariant, DecimalOp, Decl, Expr,
     FixedOp, FloatOp, Fun, HashMapOp, HashSetOp, IntType, LoopSource, MapOp, Name, OnStop, Path,
     PreludeField, Prim, PriorityOp, Profile, Program, Refinement, Rhs, SeqOp, SetOp, ShapeFun,
-    Source, Term, Type, Use, print_term_with,
+    Source, Term, TermArm, Type, Use, print_term_with,
 };
 use una_diag::ObligationKind;
 use una_syntax::{Interner, KeywordSet, SourceDb, Span, TokenKind, lex_in};
@@ -1706,6 +1706,12 @@ struct Walker<'p, 'i> {
     obligations: Vec<Obligation>,
     /// The definitions of the reflect predicates met so far.
     definitions: BTreeMap<String, Definition>,
+    /// For each reflect predicate met whose own body has a `when`, by the name of its
+    /// definition: its parameters, and the tag of each scrutinee over them, each once, in the
+    /// order of the body (ADR 0147 rule 4).
+    scrutinees: BTreeMap<String, (Vec<String>, Vec<F>)>,
+    /// The tag of the scrutinee of each `when` met in the definition being made.
+    scrutinee_tags: Vec<F>,
     /// How each temporary shows in listed hypotheses.
     temps: BTreeMap<String, String>,
     /// The term each temporary is defined as, where it is one: how it shows.
@@ -1821,6 +1827,8 @@ impl<'p, 'i> Walker<'p, 'i> {
             declaration: String::new(),
             obligations: Vec::new(),
             definitions: float_order_definitions(),
+            scrutinees: BTreeMap::new(),
+            scrutinee_tags: Vec::new(),
             temps: BTreeMap::new(),
             defs: BTreeMap::new(),
             paths: BTreeMap::new(),
@@ -6546,7 +6554,18 @@ impl<'p, 'i> Walker<'p, 'i> {
                 it: None,
                 result: None,
             };
-            let body = self.term(formula, &env)?;
+            // The definitions that this one calls collect their own scrutinees.
+            let outer = std::mem::take(&mut self.scrutinee_tags);
+            let body = self.term(formula, &env);
+            let mut tags = std::mem::replace(&mut self.scrutinee_tags, outer);
+            // Each tag once, at its first place, with one set lookup per scrutinee.
+            let mut met = BTreeSet::new();
+            tags.retain(|tag| met.insert(tag.clone()));
+            let body = body?;
+            if !tags.is_empty() {
+                let names = params.iter().map(|(param, _)| param.clone()).collect();
+                self.scrutinees.insert(name.clone(), (names, tags));
+            }
             self.definitions.insert(
                 name.clone(),
                 Definition {
@@ -6787,6 +6806,61 @@ impl<'p, 'i> Walker<'p, 'i> {
                 }
             }
             Term::Binary { op, left, right } => self.binary(*op, left, right, env)?,
+            Term::Case {
+                value,
+                arms,
+                otherwise,
+            } => self.case_term(value, arms, otherwise.as_deref(), env)?,
+        })
+    }
+
+    /// The `when` of a `reflect` predicate's body (`spec/12 §4`, ADR 0147 rule 3): a chain of
+    /// `ite`, one test `tag = k_V` for each arm but the last, with the arm of the final branch,
+    /// or `else`, untested. In the arm of V, a binding is the accessor of its field applied to
+    /// the scrutinee, as the `case` of code reads it. The arms cover every variant (U2007), so
+    /// the final branch holds exactly the values that no test takes, and the accessors of V
+    /// decide the result only on values of V.
+    ///
+    /// `None` when any part has no encoding: a chain never leaves an arm out. Linear in the
+    /// arms and their bodies, but for the lookup of a binder, which walks the enclosing arms.
+    fn case_term(
+        &mut self,
+        value: &Term,
+        arms: &[TermArm],
+        otherwise: Option<&Term>,
+        env: &Env<'_>,
+    ) -> Option<Tv> {
+        let value = self.term(value, env)?;
+        let tag = self.tag(&value)?;
+        self.scrutinee_tags.push(tag.clone());
+        let mut branches: Vec<(F, F)> = Vec::with_capacity(arms.len());
+        for arm in arms {
+            let mut fields: BTreeMap<&str, Tv> = BTreeMap::new();
+            for (index, bind) in arm.binds.iter().enumerate() {
+                if let Some(name) = bind {
+                    fields.insert(name.as_str(), self.field(&value, arm.ctor.index, index)?);
+                }
+            }
+            let vars = |name: &str| fields.get(name).cloned().or_else(|| (env.vars)(name));
+            let inner = Env {
+                vars: &vars,
+                it: env.it.clone(),
+                result: env.result.clone(),
+            };
+            let body = self.term(&arm.body, &inner)?;
+            let test = F::eq(tag.clone(), F::Int(arm.ctor.index.to_string()));
+            branches.push((test, body.f));
+        }
+        let last = match otherwise {
+            Some(otherwise) => self.term(otherwise, env)?.f,
+            None => branches.pop()?.1,
+        };
+        let f = branches.into_iter().rev().fold(last, |rest, (test, body)| {
+            F::op("ite", vec![test, body, rest])
+        });
+        Some(Tv {
+            f,
+            ty: base_type(Base::Bool),
         })
     }
 
@@ -7894,6 +7968,13 @@ impl<'p, 'i> Walker<'p, 'i> {
         // query's assertions apply, these facts included.
         let signs = product_signs(everywhere.iter().chain(&query.assertions));
         everywhere.extend(signs);
+        // ADR 0147 rule 4: the tag ranges of the scrutinees of the predicates applied, these
+        // facts included. They hold of any value of their terms, so they stand beside every
+        // path. They come after the rounds, so their terms get no fact of their own: a path
+        // through an arm's binding has a run-time meaning only on values of its variant.
+        let assertions = everywhere.iter().chain(&query.assertions);
+        let ranges = scrutinee_ranges(assertions, &self.scrutinees, &seen);
+        everywhere.extend(ranges);
         GroundFacts {
             everywhere,
             inside,
@@ -9587,6 +9668,76 @@ fn product_signs<'a>(assertions: impl IntoIterator<Item = &'a F>) -> Vec<F> {
             _ => None,
         })
         .collect()
+}
+
+/// The tag ranges of ADR 0147 rule 4: for each distinct application `u!p!p(t)` in `assertions`
+/// of a predicate of `scrutinees`, one ground fact `0 <= tag < n` for each scrutinee of p's
+/// body, with p's parameters replaced by the arguments t. The applications go in the order they
+/// first occur when the assertions are read in order, left to right, an application before its
+/// arguments, and the scrutinees of one in the order of its body. A fact is stated once: not
+/// again for another application, nor for a tag of `ranged`, whose range is stated already.
+///
+/// Each fact is true of every value of a run: a tag is the index of one of the n variants, and
+/// an accessor of a variant that the value does not have may stand for any value of its sort.
+/// Without it, the untested last arm of a definition could take a tag no value has. Only
+/// assertions are read: an application inside a definition is over bound variables, which a
+/// ground fact cannot name.
+///
+/// Nothing is walked when no predicate has a scrutinee. Otherwise one walk, O(n) in the size
+/// of the assertions, and for each of the k distinct applications one fact per scrutinee.
+fn scrutinee_ranges<'a>(
+    assertions: impl IntoIterator<Item = &'a F>,
+    scrutinees: &BTreeMap<String, (Vec<String>, Vec<F>)>,
+    ranged: &BTreeSet<F>,
+) -> Vec<F> {
+    let mut out = Vec::new();
+    if scrutinees.is_empty() {
+        return out;
+    }
+    let mut applied: BTreeSet<&F> = BTreeSet::new();
+    let mut stated: BTreeSet<F> = BTreeSet::new();
+    for assertion in assertions {
+        // Iterative, as in `product_signs`: a deep term cannot exhaust the stack.
+        let mut stack = vec![assertion];
+        while let Some(term) = stack.pop() {
+            let (F::App { args, .. } | F::Op { args, .. }) = term else {
+                continue;
+            };
+            stack.extend(args.iter().rev());
+            let F::App { fun, .. } = term else {
+                continue;
+            };
+            let Some((params, tags)) = scrutinees.get(&fun.name) else {
+                continue;
+            };
+            if !applied.insert(term) {
+                continue;
+            }
+            let bound: BTreeMap<&str, &F> = params.iter().map(String::as_str).zip(args).collect();
+            for tag in tags {
+                let tag = crate::run::substitute(tag, &bound);
+                let F::App {
+                    fun:
+                        SmtFun {
+                            role: FunRole::Tag { variants, .. },
+                            ..
+                        },
+                    ..
+                } = &tag
+                else {
+                    continue;
+                };
+                let high = F::Int(variants.to_string());
+                if !ranged.contains(&tag) && stated.insert(tag.clone()) {
+                    out.push(F::and(vec![
+                        F::op("<=", vec![F::Int("0".to_owned()), tag.clone()]),
+                        F::op("<", vec![tag, high]),
+                    ]));
+                }
+            }
+        }
+    }
+    out
 }
 
 /// Arithmetic in QF_UFLIA: multiplication, division and remainder stay linear only with a
@@ -12771,6 +12922,379 @@ mod tests {
             assert_eq!(implications, n);
             let repeated = vec![F::op(">=", vec![products[0].clone(), int("0")]); n];
             assert_eq!(product_signs(&repeated).len(), 1);
+        }
+    }
+
+    /// A kind of the module `m`, and a variant of one by its place.
+    fn of_m(name: &str) -> una_core::Path {
+        una_core::Path {
+            module: "m".to_owned(),
+            name: name.to_owned(),
+        }
+    }
+
+    fn kind_of_m(name: &str) -> Type {
+        base_type(Base::Named {
+            module: "m".to_owned(),
+            name: name.to_owned(),
+            args: Vec::new(),
+        })
+    }
+
+    fn term_arm(kind: &str, variant: &str, index: usize, bind: &[&str], body: Term) -> TermArm {
+        TermArm {
+            ctor: Ctor {
+                kind: of_m(kind),
+                name: variant.to_owned(),
+                index,
+            },
+            binds: bind.iter().map(|name| Some((*name).to_owned())).collect(),
+            body,
+        }
+    }
+
+    fn sum_of_m(name: &str, variants: Vec<(String, Vec<(String, Type)>)>) -> Decl {
+        Decl::Data {
+            name: name.to_owned(),
+            params: Vec::new(),
+            variants: variants
+                .into_iter()
+                .map(|(name, fields)| DataVariant { name, fields })
+                .collect(),
+            record: false,
+        }
+    }
+
+    fn reflect(name: &str, params: Vec<(Name, Type)>, formula: Term, span: Span) -> Decl {
+        Decl::Pred {
+            name: name.to_owned(),
+            reflect: true,
+            params,
+            body: Expr::Atom {
+                atom: Atom::Bool(true),
+                span,
+            },
+            formula: Some(formula),
+            span,
+        }
+    }
+
+    /// The query of the `ensures result > 0` of `f(x: <of>) -> Int = 1` in the module `m`,
+    /// with `decls` and the clauses `requires`.
+    fn query_of(mut decls: Vec<Decl>, of: &str, requires: Vec<Term>) -> Query {
+        let mut sources = SourceDb::new();
+        let file = sources.add("m.una", b"module m\n");
+        let span = Span::new(file, 0, 6);
+        let clause = |term: Term| Clause {
+            term,
+            text: "clause".to_owned(),
+            span: Some(span),
+        };
+        decls.push(Decl::Fun(Box::new(Fun {
+            name: "f".to_owned(),
+            type_params: Vec::new(),
+            constraints: Vec::new(),
+            params: vec![("x".to_owned(), kind_of_m(of))],
+            result: base_type(Base::Int),
+            edits: 0,
+            uses: Vec::new(),
+            uses_of: Vec::new(),
+            locks: Vec::new(),
+            fails: None,
+            error: None,
+            requires: requires.into_iter().map(clause).collect(),
+            ensures: vec![clause(Term::Binary {
+                op: BinOp::Gt,
+                left: Box::new(Term::Result),
+                right: Box::new(Term::Int("0".to_owned())),
+            })],
+            body: Expr::Atom {
+                atom: Atom::Int("1".to_owned()),
+                span,
+            },
+            span,
+            public: true,
+        })));
+        let program = Program {
+            modules: vec![una_core::Module {
+                path: "m".to_owned(),
+                decls,
+                examples: Vec::new(),
+                constants: Vec::new(),
+                ..una_core::Module::default()
+            }],
+            ..Program::default()
+        };
+        let obligations = super::obligations(&program, &sources, SourceLayout::Joined).unwrap();
+        assert_eq!(obligations.len(), 1, "{obligations:?}");
+        obligations[0].query.clone()
+    }
+
+    /// `kind Verdict = Meets | BelowFloor(shortfall: Int)`, `kind Outer = Plain |
+    /// Wrapped(inner: Verdict)`, and `short_by(v: Outer, n: Int)`, a `when` nested on an arm's
+    /// binding.
+    fn nested_when() -> Vec<Decl> {
+        let mut sources = SourceDb::new();
+        let span = Span::new(sources.add("m.una", b"module m\n"), 0, 6);
+        let var = |name: &str| Box::new(Term::Var(name.to_owned()));
+        let int = || base_type(Base::Int);
+        let enough = Term::Binary {
+            op: BinOp::Ge,
+            left: var("shortfall"),
+            right: var("n"),
+        };
+        let inner = Term::Case {
+            value: var("inner"),
+            arms: vec![
+                term_arm("Verdict", "Meets", 0, &[], Term::Bool(false)),
+                term_arm("Verdict", "BelowFloor", 1, &["shortfall"], enough),
+            ],
+            otherwise: None,
+        };
+        let body = Term::Case {
+            value: var("v"),
+            arms: vec![term_arm("Outer", "Wrapped", 1, &["inner"], inner)],
+            otherwise: Some(Box::new(Term::Bool(false))),
+        };
+        vec![
+            sum_of_m(
+                "Verdict",
+                vec![
+                    ("Meets".to_owned(), Vec::new()),
+                    (
+                        "BelowFloor".to_owned(),
+                        vec![("shortfall".to_owned(), int())],
+                    ),
+                ],
+            ),
+            sum_of_m(
+                "Outer",
+                vec![
+                    ("Plain".to_owned(), Vec::new()),
+                    (
+                        "Wrapped".to_owned(),
+                        vec![("inner".to_owned(), kind_of_m("Verdict"))],
+                    ),
+                ],
+            ),
+            reflect(
+                "short_by",
+                vec![
+                    ("v".to_owned(), kind_of_m("Outer")),
+                    ("n".to_owned(), int()),
+                ],
+                body,
+                span,
+            ),
+        ]
+    }
+
+    fn call_of_m(predicate: &str, args: Vec<Term>) -> Term {
+        Term::Call {
+            predicate: of_m(predicate),
+            args,
+        }
+    }
+
+    #[test]
+    fn a_when_in_a_reflect_body_is_a_chain_with_an_untested_last_branch() {
+        // ADR 0147 rule 3: each arm but the last tests its tag, a binding is the accessor of
+        // its variant applied to the scrutinee, and a nested scrutinee is that accessor's term.
+        let x = || Term::Var("x".to_owned());
+        let one = || Term::Int("1".to_owned());
+        let query = query_of(
+            nested_when(),
+            "Outer",
+            vec![call_of_m("short_by", vec![x(), one()])],
+        );
+        let outer = kind_sort("m", "Outer", &[]);
+        let verdict = kind_sort("m", "Verdict", &[]);
+        let inner = format!("(u!f!inner!Wrapped!{outer} |u!v!v|)");
+        let nested = format!(
+            "(ite (= (i!tag!{verdict} {inner}) 0) false (>= (u!f!shortfall!BelowFloor!{verdict} {inner}) |u!v!n|))"
+        );
+        let definition = query.definitions.get("u!p!m.short_by").unwrap();
+        assert_eq!(
+            definition.body.text(),
+            format!("(ite (= (i!tag!{outer} |u!v!v|) 1) {nested} false)")
+        );
+    }
+
+    #[test]
+    fn each_scrutinee_of_an_applied_predicate_has_one_tag_range() {
+        // ADR 0147 rule 4: over the arguments, once however often a predicate is applied to
+        // them, the enclosing scrutinee first. A predicate that only calls one has none.
+        let x = || Term::Var("x".to_owned());
+        let number = |n: &str| Term::Int(n.to_owned());
+        let applied = |n: &str| call_of_m("short_by", vec![x(), number(n)]);
+        let query = query_of(
+            nested_when(),
+            "Outer",
+            vec![applied("1"), applied("1"), applied("2")],
+        );
+        let text = query.text();
+        let outer = kind_sort("m", "Outer", &[]);
+        let verdict = kind_sort("m", "Verdict", &[]);
+        let range = |tag: &str| format!("(assert (and (<= 0 {tag}) (< {tag} 2)))");
+        let first = range(&format!("(i!tag!{outer} |u!v!x|)"));
+        let second = range(&format!(
+            "(i!tag!{verdict} (u!f!inner!Wrapped!{outer} |u!v!x|))"
+        ));
+        assert_eq!(text.matches(&first).count(), 1, "{text}");
+        assert_eq!(text.matches(&second).count(), 1, "{text}");
+        assert!(text.find(&first) < text.find(&second), "{text}");
+    }
+
+    #[test]
+    fn an_arm_with_no_encoding_leaves_the_whole_definition_out() {
+        // A chain never leaves an arm out: a `unit` has no term, so neither has the `when`,
+        // and the clause is no hypothesis.
+        let mut decls = nested_when();
+        let Some(Decl::Pred {
+            formula: Some(Term::Case { otherwise, .. }),
+            ..
+        }) = decls.last_mut()
+        else {
+            panic!("the predicate is the last declaration");
+        };
+        *otherwise = Some(Box::new(Term::Unit));
+        let x = Term::Var("x".to_owned());
+        let query = query_of(
+            decls,
+            "Outer",
+            vec![call_of_m("short_by", vec![x, Term::Int("1".to_owned())])],
+        );
+        assert!(query.definitions.is_empty(), "{query:?}");
+        assert!(!query.text().contains("u!p!"), "{query:?}");
+    }
+
+    /// The steps to write the definition of a predicate whose body has a nested `when` in each
+    /// of `arms` arms, after checking that each of its `arms + 1` scrutinees has one range.
+    fn nested_scrutinees(arms: usize) -> usize {
+        let mut sources = SourceDb::new();
+        let span = Span::new(sources.add("m.una", b"module m\n"), 0, 6);
+        let variants = (0..arms)
+            .map(|i| {
+                let field = ("leaf".to_owned(), kind_of_m("Leaf"));
+                (format!("V{i}"), vec![field])
+            })
+            .collect();
+        let nested = || Term::Case {
+            value: Box::new(Term::Var("leaf".to_owned())),
+            arms: vec![term_arm("Leaf", "Bare", 0, &[], Term::Bool(false))],
+            otherwise: Some(Box::new(Term::Bool(true))),
+        };
+        let body = Term::Case {
+            value: Box::new(Term::Var("v".to_owned())),
+            arms: (0..arms)
+                .map(|i| term_arm("Wide", &format!("V{i}"), i, &["leaf"], nested()))
+                .collect(),
+            otherwise: None,
+        };
+        let leaves = vec![
+            ("Bare".to_owned(), Vec::new()),
+            ("Green".to_owned(), Vec::new()),
+        ];
+        let decls = vec![
+            sum_of_m("Leaf", leaves),
+            sum_of_m("Wide", variants),
+            reflect(
+                "green",
+                vec![("v".to_owned(), kind_of_m("Wide"))],
+                body,
+                span,
+            ),
+        ];
+        let x = Term::Var("x".to_owned());
+        let query = query_of(decls, "Wide", vec![call_of_m("green", vec![x])]);
+        let text = query.text();
+        let (wide, leaf) = (kind_sort("m", "Wide", &[]), kind_sort("m", "Leaf", &[]));
+        let outer = format!("(i!tag!{wide} |u!v!x|)");
+        let range = format!("(assert (and (<= 0 {outer}) (< {outer} {arms})))");
+        assert_eq!(text.matches(&range).count(), 1, "{text}");
+        for i in 0..arms {
+            let tag = format!("(i!tag!{leaf} (u!f!leaf!V{i}!{wide} |u!v!x|))");
+            let range = format!("(assert (and (<= 0 {tag}) (< {tag} 2)))");
+            assert_eq!(text.matches(&range).count(), 1, "{text}");
+        }
+        let definition = query.definitions.get("u!p!m.green").unwrap();
+        crate::smt::reset_steps();
+        assert!(!definition.body.text().is_empty());
+        crate::smt::steps()
+    }
+
+    #[test]
+    fn the_definition_and_its_tag_ranges_grow_linearly() {
+        // The terms of a definition of v arms are linear in v, and the k distinct applications
+        // of a predicate with d scrutinees give k * d facts: counted, not timed.
+        let terms = |arms: usize| {
+            let mut sources = SourceDb::new();
+            let span = Span::new(sources.add("m.una", b"module m\n"), 0, 6);
+            let variants = (0..arms)
+                .map(|i| {
+                    let field = ("size".to_owned(), base_type(Base::Int));
+                    (format!("V{i}"), vec![field])
+                })
+                .collect();
+            let positive = || Term::Binary {
+                op: BinOp::Gt,
+                left: Box::new(Term::Var("size".to_owned())),
+                right: Box::new(Term::Int("0".to_owned())),
+            };
+            let body = Term::Case {
+                value: Box::new(Term::Var("v".to_owned())),
+                arms: (0..arms)
+                    .map(|i| term_arm("Wide", &format!("V{i}"), i, &["size"], positive()))
+                    .collect(),
+                otherwise: None,
+            };
+            let decls = vec![
+                sum_of_m("Wide", variants),
+                reflect(
+                    "sized",
+                    vec![("v".to_owned(), kind_of_m("Wide"))],
+                    body,
+                    span,
+                ),
+            ];
+            let x = Term::Var("x".to_owned());
+            let query = query_of(decls, "Wide", vec![call_of_m("sized", vec![x])]);
+            let definition = query.definitions.get("u!p!m.sized").unwrap();
+            crate::smt::reset_steps();
+            let text = definition.body.text();
+            assert_eq!(text.matches("(ite ").count(), arms - 1);
+            crate::smt::steps()
+        };
+        let (small, large) = (terms(50), terms(100));
+        assert!(large <= 2 * small + 10, "{small} then {large}");
+        let (small, large) = (nested_scrutinees(50), nested_scrutinees(100));
+        assert!(large <= 2 * small + 10, "{small} then {large}");
+
+        let sort = kind_sort("m", "Wide", &[]);
+        let local = F::Local {
+            name: "v".to_owned(),
+            sort: sort.clone(),
+        };
+        let tag = tag_of(&local, "m", "Wide", 3);
+        let scrutinees =
+            BTreeMap::from([("u!p!m.sized".to_owned(), (vec!["v".to_owned()], vec![tag]))]);
+        let applied = |name: &str| F::App {
+            fun: SmtFun {
+                name: "u!p!m.sized".to_owned(),
+                args: vec![sort.clone()],
+                result: "Bool".to_owned(),
+                role: FunRole::Predicate,
+            },
+            args: vec![var(name, &sort)],
+        };
+        for n in [1_000usize, 10_000] {
+            let assertions: Vec<F> = (0..n).map(|i| applied(&format!("x{i}"))).collect();
+            let ranges = scrutinee_ranges(&assertions, &scrutinees, &BTreeSet::new());
+            assert_eq!(ranges.len(), n);
+            let repeated = vec![applied("x"); n];
+            let ranges = scrutinee_ranges(&repeated, &scrutinees, &BTreeSet::new());
+            assert_eq!(ranges.len(), 1);
+            assert!(scrutinee_ranges(&assertions, &BTreeMap::new(), &BTreeSet::new()).is_empty());
         }
     }
 }

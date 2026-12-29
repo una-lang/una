@@ -1,0 +1,29 @@
+-- test: a `when` over a `secret` value in a `reflect` predicate gives a `secret` result: a public one is U4001 at the whole `when`, as at any body of a predicate; a `secret` result does not reach a public one through a call, and a `secret` argument does not enter a public parameter (T-Call, spec/10 §5) (ADR 0147)
+-- spec: spec/07 §3
+-- expect: error U4001 at src/verdicts.una:16:3
+-- expect: error U4001 at src/verdicts.una:27:40
+-- expect: error U4001 at src/verdicts.una:29:59
+module verdicts
+
+pub kind Verdict = Meets(headroom: Int) | BelowFloor(shortfall: Int)
+
+pub predicate reflect short(v: secret Verdict) -> secret Bool =
+  when v
+    is BelowFloor(shortfall) -> shortfall > 0
+    is Meets -> false
+
+pub predicate reflect told(v: secret Verdict) -> Bool =
+  when v
+    is BelowFloor(shortfall) -> shortfall > 0
+    is Meets -> false
+
+pub predicate reflect open_short(v: Verdict) -> Bool =
+  when v
+    is BelowFloor(shortfall) -> shortfall > 0
+    is Meets -> false
+
+pub kept(v: secret Verdict) -> secret Bool = short(v)
+
+pub shown(v: secret Verdict) -> Bool = short(v)
+
+pub passed(v: secret Verdict) -> secret Bool = open_short(v)

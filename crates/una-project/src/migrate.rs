@@ -91,6 +91,8 @@ pub fn migrate(
         }
         None => Lock::default(),
     };
+    // The pin moves with the package, under the encoding of the edition that ita.una will name.
+    let solver = solver.with_encoding(manifest.edition.max(Edition::V0_4));
     let written = manifest
         .name
         .as_ref()

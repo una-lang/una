@@ -1,0 +1,13 @@
+-- test: a path of the scrutinee of a `when` in a `reflect` predicate goes through record fields only: `v.inner` where `v` is of a sum kind is U1001 (ADR 0147 rules 1 and 7)
+-- spec: spec/03 §4
+-- expect: error U1001 at src/verdicts.una:11:10
+module verdicts
+
+pub kind Verdict = Meets(headroom: Int) | BelowFloor(shortfall: Int)
+
+pub kind Outcome = Skipped | Examined(inner: Verdict)
+
+pub predicate reflect short(o: Outcome) -> Bool =
+  when o.inner
+    is BelowFloor(shortfall) -> shortfall > 0
+    is Meets -> false
