@@ -4743,3 +4743,546 @@ edition = "0.5"
 kind = "reformat"
 ref = "-"
 issue = 3369
+
+# ADR 0121, amendment of 2026-12-29, item 1. #3367: the Core export lists every library function, so
+# the three of `to_finite` on dense values are in that of each program of editions 0.5 and 0.6.
+
+[[change]]
+case = "*"
+edition = "0.5"
+kind = "added-library-function"
+ref = "spec/29 §17 rule 9"
+issue = 3367
+functions = ["prelude.dense_array_to_finite", "prelude.dense_matrix_to_finite", "prelude.dense_tensor_to_finite"]
+
+[[change]]
+case = "*"
+edition = "0.6"
+kind = "added-library-function"
+ref = "spec/29 §17 rule 9"
+issue = 3367
+functions = ["prelude.dense_array_to_finite", "prelude.dense_matrix_to_finite", "prelude.dense_tensor_to_finite"]
+
+# ADR 0121, amendment of 2026-12-29, item 2. #3051: the encoding of edition 0.6 is `una-smt-2` (ADR 0147
+# rule 6), so the lock of each case of that edition names it.
+
+[[change]]
+case = "authority/dependency_op_condition_twice_0_6"
+edition = "0.6"
+kind = "lock-encoding"
+ref = "spec/12 §9"
+issue = 3051
+
+[[change]]
+case = "authority/lock_function_twice_0_6"
+edition = "0.6"
+kind = "lock-encoding"
+ref = "spec/12 §9"
+issue = 3051
+
+[[change]]
+case = "authority/lock_header_operation_twice_0_6"
+edition = "0.6"
+kind = "lock-encoding"
+ref = "spec/12 §9"
+issue = 3051
+
+[[change]]
+case = "authority/lock_header_plain_twice_0_6"
+edition = "0.6"
+kind = "lock-encoding"
+ref = "spec/12 §9"
+issue = 3051
+
+[[change]]
+case = "authority/lock_operation_twice_0_6"
+edition = "0.6"
+kind = "lock-encoding"
+ref = "spec/12 §9"
+issue = 3051
+
+[[change]]
+case = "authority/op_condition_joined_refuted_0_6"
+edition = "0.6"
+kind = "lock-encoding"
+ref = "spec/12 §9"
+issue = 3051
+
+[[change]]
+case = "authority/op_condition_once_0_6"
+edition = "0.6"
+kind = "lock-encoding"
+ref = "spec/12 §9"
+issue = 3051
+
+[[change]]
+case = "authority/op_condition_twice_0_6"
+edition = "0.6"
+kind = "lock-encoding"
+ref = "spec/12 §9"
+issue = 3051
+
+[[change]]
+case = "authority/op_condition_twice_labels_0_6"
+edition = "0.6"
+kind = "lock-encoding"
+ref = "spec/12 §9"
+issue = 3051
+
+[[change]]
+case = "runtime/tensor_axis_sum_budget_0_6"
+edition = "0.6"
+kind = "lock-encoding"
+ref = "spec/12 §9"
+issue = 3051
+
+[[change]]
+case = "security/boundary_nested_calls_0_6"
+edition = "0.6"
+kind = "lock-encoding"
+ref = "spec/12 §9"
+issue = 3051
+
+[[change]]
+case = "security/boundary_nested_calls_accepted_0_6"
+edition = "0.6"
+kind = "lock-encoding"
+ref = "spec/12 §9"
+issue = 3051
+
+[[change]]
+case = "security/boundary_nested_effects_0_6"
+edition = "0.6"
+kind = "lock-encoding"
+ref = "spec/12 §9"
+issue = 3051
+
+[[change]]
+case = "security/boundary_nested_effects_accepted_0_6"
+edition = "0.6"
+kind = "lock-encoding"
+ref = "spec/12 §9"
+issue = 3051
+
+[[change]]
+case = "security/boundary_nested_given_value_accepted_0_6"
+edition = "0.6"
+kind = "lock-encoding"
+ref = "spec/12 §9"
+issue = 3051
+
+[[change]]
+case = "security/boundary_nested_held_effects_0_6"
+edition = "0.6"
+kind = "lock-encoding"
+ref = "spec/12 §9"
+issue = 3051
+
+[[change]]
+case = "security/boundary_nested_held_effects_accepted_0_6"
+edition = "0.6"
+kind = "lock-encoding"
+ref = "spec/12 §9"
+issue = 3051
+
+[[change]]
+case = "security/boundary_nested_held_releases_0_6"
+edition = "0.6"
+kind = "lock-encoding"
+ref = "spec/12 §9"
+issue = 3051
+
+[[change]]
+case = "security/boundary_nested_held_releases_accepted_0_6"
+edition = "0.6"
+kind = "lock-encoding"
+ref = "spec/12 §9"
+issue = 3051
+
+[[change]]
+case = "security/boundary_nested_predicates_0_6"
+edition = "0.6"
+kind = "lock-encoding"
+ref = "spec/12 §9"
+issue = 3051
+
+[[change]]
+case = "security/boundary_nested_predicates_accepted_0_6"
+edition = "0.6"
+kind = "lock-encoding"
+ref = "spec/12 §9"
+issue = 3051
+
+[[change]]
+case = "security/boundary_nested_releases_0_6"
+edition = "0.6"
+kind = "lock-encoding"
+ref = "spec/12 §9"
+issue = 3051
+
+[[change]]
+case = "security/boundary_nested_releases_accepted_0_6"
+edition = "0.6"
+kind = "lock-encoding"
+ref = "spec/12 §9"
+issue = 3051
+
+[[change]]
+case = "security/boundary_nested_task_effects_0_6"
+edition = "0.6"
+kind = "lock-encoding"
+ref = "spec/12 §9"
+issue = 3051
+
+[[change]]
+case = "security/boundary_nested_task_effects_accepted_0_6"
+edition = "0.6"
+kind = "lock-encoding"
+ref = "spec/12 §9"
+issue = 3051
+
+[[change]]
+case = "security/boundary_nested_tasks_0_6"
+edition = "0.6"
+kind = "lock-encoding"
+ref = "spec/12 §9"
+issue = 3051
+
+[[change]]
+case = "security/boundary_nested_tasks_accepted_0_6"
+edition = "0.6"
+kind = "lock-encoding"
+ref = "spec/12 §9"
+issue = 3051
+
+[[change]]
+case = "security/invariant_label_deep_accepted_0_6"
+edition = "0.6"
+kind = "lock-encoding"
+ref = "spec/12 §9"
+issue = 3051
+
+[[change]]
+case = "security/policy_from_exchange_0_6"
+edition = "0.6"
+kind = "lock-encoding"
+ref = "spec/12 §9"
+issue = 3051
+
+[[change]]
+case = "security/policy_via_next_0_6"
+edition = "0.6"
+kind = "lock-encoding"
+ref = "spec/12 §9"
+issue = 3051
+
+[[change]]
+case = "security/skip_in_assigned_value_0_6"
+edition = "0.6"
+kind = "lock-encoding"
+ref = "spec/12 §9"
+issue = 3051
+
+[[change]]
+case = "security/skip_in_assigned_value_accepted_0_6"
+edition = "0.6"
+kind = "lock-encoding"
+ref = "spec/12 §9"
+issue = 3051
+
+[[change]]
+case = "security/task_depth_block_0_6"
+edition = "0.6"
+kind = "lock-encoding"
+ref = "spec/12 §9"
+issue = 3051
+
+[[change]]
+case = "security/task_depth_lambda_after_0_6"
+edition = "0.6"
+kind = "lock-encoding"
+ref = "spec/12 §9"
+issue = 3051
+
+[[change]]
+case = "security/via_copies_its_parameter_0_6"
+edition = "0.6"
+kind = "lock-encoding"
+ref = "spec/12 §9"
+issue = 3051
+
+[[change]]
+case = "security/via_copies_its_parameter_numbers_0_6"
+edition = "0.6"
+kind = "lock-encoding"
+ref = "spec/12 §9"
+issue = 3051
+
+[[change]]
+case = "security/via_to_fn_alone_0_6"
+edition = "0.6"
+kind = "lock-encoding"
+ref = "spec/12 §9"
+issue = 3051
+
+[[change]]
+case = "security/via_to_fn_with_conventions_0_6"
+edition = "0.6"
+kind = "lock-encoding"
+ref = "spec/12 §9"
+issue = 3051
+
+[[change]]
+case = "security/via_top_argument_refinement"
+edition = "0.6"
+kind = "lock-encoding"
+ref = "spec/12 §9"
+issue = 3051
+
+[[change]]
+case = "security/via_top_label_argument"
+edition = "0.6"
+kind = "lock-encoding"
+ref = "spec/12 §9"
+issue = 3051
+
+[[change]]
+case = "security/via_top_label_argument_runs"
+edition = "0.6"
+kind = "lock-encoding"
+ref = "spec/12 §9"
+issue = 3051
+
+[[change]]
+case = "security/via_top_label_no_lowering"
+edition = "0.6"
+kind = "lock-encoding"
+ref = "spec/12 §9"
+issue = 3051
+
+[[change]]
+case = "security/via_top_label_param"
+edition = "0.6"
+kind = "lock-encoding"
+ref = "spec/12 §9"
+issue = 3051
+
+[[change]]
+case = "security/via_top_label_result"
+edition = "0.6"
+kind = "lock-encoding"
+ref = "spec/12 §9"
+issue = 3051
+
+[[change]]
+case = "security/via_top_other_refined_kind"
+edition = "0.6"
+kind = "lock-encoding"
+ref = "spec/12 §9"
+issue = 3051
+
+[[change]]
+case = "security/via_with_conventions_0_6"
+edition = "0.6"
+kind = "lock-encoding"
+ref = "spec/12 §9"
+issue = 3051
+
+[[change]]
+case = "security/via_with_conventions_numbers_0_6"
+edition = "0.6"
+kind = "lock-encoding"
+ref = "spec/12 §9"
+issue = 3051
+
+[[change]]
+case = "security/when_type_parameter_choice_0_6"
+edition = "0.6"
+kind = "lock-encoding"
+ref = "spec/12 §9"
+issue = 3051
+
+[[change]]
+case = "security/when_type_parameter_computed_0_6"
+edition = "0.6"
+kind = "lock-encoding"
+ref = "spec/12 §9"
+issue = 3051
+
+[[change]]
+case = "security/when_type_parameter_computed_secret_0_6"
+edition = "0.6"
+kind = "lock-encoding"
+ref = "spec/12 §9"
+issue = 3051
+
+[[change]]
+case = "types/dense_type_as_a_value_0_6"
+edition = "0.6"
+kind = "lock-encoding"
+ref = "spec/12 §9"
+issue = 3051
+
+[[change]]
+case = "types/fails_type_parameter_0_6"
+edition = "0.6"
+kind = "lock-encoding"
+ref = "spec/12 §9"
+issue = 3051
+
+[[change]]
+case = "types/fails_type_parameter_proof_0_6"
+edition = "0.6"
+kind = "lock-encoding"
+ref = "spec/12 §9"
+issue = 3051
+
+[[change]]
+case = "types/fails_type_parameter_secret_0_6"
+edition = "0.6"
+kind = "lock-encoding"
+ref = "spec/12 §9"
+issue = 3051
+
+[[change]]
+case = "types/memory_take_same_call"
+edition = "0.6"
+kind = "lock-encoding"
+ref = "spec/12 §9"
+issue = 3051
+
+[[change]]
+case = "types/memory_take_same_call_ok"
+edition = "0.6"
+kind = "lock-encoding"
+ref = "spec/12 §9"
+issue = 3051
+
+[[change]]
+case = "types/memory_take_twice"
+edition = "0.6"
+kind = "lock-encoding"
+ref = "spec/12 §9"
+issue = 3051
+
+[[change]]
+case = "types/units_clause_argument_0_6"
+edition = "0.6"
+kind = "lock-encoding"
+ref = "spec/12 §9"
+issue = 3051
+
+[[change]]
+case = "types/units_clause_argument_accepted_0_6"
+edition = "0.6"
+kind = "lock-encoding"
+ref = "spec/12 §9"
+issue = 3051
+
+[[change]]
+case = "types/units_clause_item_0_6"
+edition = "0.6"
+kind = "lock-encoding"
+ref = "spec/12 §9"
+issue = 3051
+
+[[change]]
+case = "types/uses_type_parameter_0_6"
+edition = "0.6"
+kind = "lock-encoding"
+ref = "spec/12 §9"
+issue = 3051
+
+[[change]]
+case = "verification/do_line_paths_0_6"
+edition = "0.6"
+kind = "lock-encoding"
+ref = "spec/12 §9"
+issue = 3051
+
+[[change]]
+case = "verification/error_after_a_deadline_0_6"
+edition = "0.6"
+kind = "lock-encoding"
+ref = "spec/12 §9"
+issue = 3051
+
+[[change]]
+case = "verification/field_refinement_paths_refuted_0_6"
+edition = "0.6"
+kind = "lock-encoding"
+ref = "spec/12 §9"
+issue = 3051
+
+[[change]]
+case = "verification/generic_call_function_proven_0_6"
+edition = "0.6"
+kind = "lock-encoding"
+ref = "spec/12 §9"
+issue = 3051
+
+[[change]]
+case = "verification/generic_call_function_refuted_0_6"
+edition = "0.6"
+kind = "lock-encoding"
+ref = "spec/12 §9"
+issue = 3051
+
+[[change]]
+case = "verification/invariant_argument_deep_proven_0_6"
+edition = "0.6"
+kind = "lock-encoding"
+ref = "spec/12 §9"
+issue = 3051
+
+[[change]]
+case = "verification/invariant_argument_deep_refuted_0_6"
+edition = "0.6"
+kind = "lock-encoding"
+ref = "spec/12 §9"
+issue = 3051
+
+[[change]]
+case = "verification/main_requires_proven_0_6"
+edition = "0.6"
+kind = "lock-encoding"
+ref = "spec/12 §9"
+issue = 3051
+
+[[change]]
+case = "verification/main_requires_refuted_0_6"
+edition = "0.6"
+kind = "lock-encoding"
+ref = "spec/12 §9"
+issue = 3051
+
+[[change]]
+case = "verification/parse_error_field_proven_0_6"
+edition = "0.6"
+kind = "lock-encoding"
+ref = "spec/12 §9"
+issue = 3051
+
+[[change]]
+case = "verification/proven_function_set_into_a_field_0_6"
+edition = "0.6"
+kind = "lock-encoding"
+ref = "spec/12 §9"
+issue = 3051
+
+[[change]]
+case = "verification/unproven_function_set_into_a_field_0_6"
+edition = "0.6"
+kind = "lock-encoding"
+ref = "spec/12 §9"
+issue = 3051
+
+# ADR 0121, amendment of 2026-12-29, item 3: `una-smt-2` in a lock of edition 0.5. v0.6.0 has no such
+# encoding (U7009), and the candidate gives it to edition 0.6 alone (U5003).
+
+[[change]]
+case = "project/ita_lock_encoding_0_5"
+edition = "0.5"
+kind = "lock-encoding"
+ref = "spec/12 §9"
+issue = 3051
