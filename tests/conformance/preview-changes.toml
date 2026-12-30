@@ -4541,7 +4541,7 @@ kind = "addition"
 ref = "spec/29 §17 rule 9"
 issue = 3367
 quotes = [
-  "Not yet implemented, and refused until their steps land: `to_finite` (the kinds `Finite64` and `Finite32` themselves are in the prelude, §18 rule 9); the element types `F32`, `Complex[F64]` and `Complex[F32]` of the dense values, measured or not; and `simd required`.",
+  "Not yet implemented, and refused until its step lands: `to_finite` (the kinds `Finite64` and `Finite32` themselves are in the prelude, §18 rule 9).",
 ]
 
 [[change]]
@@ -4551,7 +4551,7 @@ kind = "addition"
 ref = "spec/29 §17 rule 9"
 issue = 3367
 quotes = [
-  "Not yet implemented, and refused until their steps land: `to_finite` (the kinds `Finite64` and `Finite32` themselves are in the prelude, §18 rule 9); the element types `F32`, `Complex[F64]` and `Complex[F32]` of the dense values, measured or not; and `simd required`.",
+  "Not yet implemented, and refused until its step lands: `to_finite` (the kinds `Finite64` and `Finite32` themselves are in the prelude, §18 rule 9).",
 ]
 
 [[change]]
@@ -4561,7 +4561,7 @@ kind = "addition"
 ref = "spec/29 §17 rule 9"
 issue = 3367
 quotes = [
-  "Not yet implemented, and refused until their steps land: `to_finite` (the kinds `Finite64` and `Finite32` themselves are in the prelude, §18 rule 9); the element types `F32`, `Complex[F64]` and `Complex[F32]` of the dense values, measured or not; and `simd required`.",
+  "Not yet implemented, and refused until its step lands: `to_finite` (the kinds `Finite64` and `Finite32` themselves are in the prelude, §18 rule 9).",
 ]
 
 [[change]]
@@ -4571,7 +4571,7 @@ kind = "addition"
 ref = "spec/29 §17 rule 9"
 issue = 3367
 quotes = [
-  "Not yet implemented, and refused until their steps land: `to_finite` (the kinds `Finite64` and `Finite32` themselves are in the prelude, §18 rule 9); the element types `F32`, `Complex[F64]` and `Complex[F32]` of the dense values, measured or not; and `simd required`.",
+  "Not yet implemented, and refused until its step lands: `to_finite` (the kinds `Finite64` and `Finite32` themselves are in the prelude, §18 rule 9).",
 ]
 
 [[change]]
@@ -4581,7 +4581,7 @@ kind = "addition"
 ref = "spec/29 §17 rule 9"
 issue = 3367
 quotes = [
-  "Not yet implemented, and refused until their steps land: `to_finite` (the kinds `Finite64` and `Finite32` themselves are in the prelude, §18 rule 9); the element types `F32`, `Complex[F64]` and `Complex[F32]` of the dense values, measured or not; and `simd required`.",
+  "Not yet implemented, and refused until its step lands: `to_finite` (the kinds `Finite64` and `Finite32` themselves are in the prelude, §18 rule 9).",
 ]
 
 # #3367: `v0.5.7` accepts a package function `to_finite` that can take a dense value of `F64`
@@ -4619,7 +4619,7 @@ kind = "addition"
 ref = "spec/29 §17 rule 9"
 issue = 3367
 quotes = [
-  "Not yet implemented, and refused until their steps land: `to_finite` (the kinds `Finite64` and `Finite32` themselves are in the prelude, §18 rule 9); the element types `F32`, `Complex[F64]` and `Complex[F32]` of the dense values, measured or not; and `simd required`.",
+  "Not yet implemented, and refused until its step lands: `to_finite` (the kinds `Finite64` and `Finite32` themselves are in the prelude, §18 rule 9).",
 ]
 
 # New cases of #3568 (ADR 0114 rule 4.1, ADR 0120 rule 4): `v0.6.0` accepts a predicate or a policy
@@ -4649,3 +4649,97 @@ edition = "0.5"
 kind = "stricter"
 ref = "-"
 issue = 3568
+
+# #3051: v0.6.0 accepts `una-smt-1` in a lock of edition 0.6, and the candidate refuses it (U5003).
+
+[[change]]
+case = "project/ita_lock_encoding_0_6"
+edition = "0.6"
+kind = "stricter"
+ref = "-"
+issue = 3051
+
+# #3051: `when` over a sum kind in the body of a `reflect` predicate, edition 0.6 (ADR 0147 rule 1). v0.6.0
+# refuses each `when` (U2015) and the lock's encoding (U7009).
+
+[[change]]
+case = "names/reflect_when_sum_path"
+edition = "0.6"
+kind = "addition"
+ref = "spec/03 §4 rule 1"
+issue = 3051
+
+[[change]]
+case = "runtime/reflect_when_run"
+edition = "0.6"
+kind = "addition"
+ref = "spec/03 §4 rule 1"
+issue = 3051
+
+[[change]]
+case = "security/reflect_when_label"
+edition = "0.6"
+kind = "addition"
+ref = "spec/03 §4 rule 1"
+issue = 3051
+
+[[change]]
+case = "types/reflect_when_arm_outside_rl"
+edition = "0.6"
+kind = "addition"
+ref = "spec/03 §4 rule 1"
+issue = 3051
+
+[[change]]
+case = "types/reflect_when_missing_variant"
+edition = "0.6"
+kind = "addition"
+ref = "spec/03 §4 rule 1"
+issue = 3051
+
+[[change]]
+case = "types/reflect_when_recursive"
+edition = "0.6"
+kind = "addition"
+ref = "spec/03 §4 rule 1"
+issue = 3051
+
+[[change]]
+case = "types/reflect_when_scrutinee"
+edition = "0.6"
+kind = "addition"
+ref = "spec/03 §4 rule 1"
+issue = 3051
+
+[[change]]
+case = "verification/reflect_when_proven"
+edition = "0.6"
+kind = "addition"
+ref = "spec/03 §4 rule 1"
+issue = 3051
+
+[[change]]
+case = "verification/reflect_when_refuted"
+edition = "0.6"
+kind = "addition"
+ref = "spec/03 §4 rule 1"
+issue = 3051
+
+# #2903: the second of two needs of one package on one major line is U7008 at its line too.
+
+[[change]]
+case = "project/ita_path_dep_one_line_twice_error"
+edition = "0.5"
+kind = "stricter"
+ref = "-"
+issue = 2903
+
+# #3369: the case gains two functions, conversions of a float to a decimal, which have no obligation.
+# Its expectations do not change, and both releases accept it.
+
+[[change]]
+case = "verification/systems_decimal_proven"
+edition = "0.5"
+kind = "reformat"
+ref = "-"
+issue = 3369

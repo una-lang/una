@@ -93,7 +93,7 @@ predicate opaque valid_phone(t: Text) -> Bool = t.len == 11 and is_digits(t)
 
 **`when` in a `reflect` body** (edition `0.6`, ADR 0147). The body of a `predicate reflect` MAY be a `when` of this shape, so that a predicate states the link between a variant and its fields:
 
-1. **The scrutinee** is of a sum kind that a package declares, of `Option` or of `Result`. It is a parameter, a binding of an arm of an enclosing `when` of this shape, or a path of record fields on one of them. A field of a variant is never a step of the path: `e.f` on a sum stays U1001.
+1. **The scrutinee.** (ADR 0147 rule 1.) It is of a sum kind that a package declares, of `Option` or of `Result`. The scrutinee is a parameter, a binding of an arm of an enclosing `when` of this shape, or a path of record fields on one of them. A field of a variant is never a step of the path: `e.f` on a sum stays U1001.
 2. **The arms** are variant patterns, `is V(...)`, at least one, and an optional last `else`. They match every variant or end with `else` (U2007).
 3. **The body of an arm** is one line in RL, in which the bindings of the enclosing arms stand beside the parameters, or a nested `when` of this shape.
 
