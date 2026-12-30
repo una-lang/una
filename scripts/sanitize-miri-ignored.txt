@@ -54,6 +54,8 @@ ffi::tests::i1_i3_a_fork_past_its_budget_stops_with_u6003_and_held_never_passes_
 ffi::tests::i1_starts_past_budget_scenario
 ffi::tests::i2_a_count_at_its_limit_ends_the_process_and_never_returns
 ffi::tests::i2_count_limit_during_an_import_scenario
+ffi::tests::i2_count_limit_in_a_push_scenario
+ffi::tests::i2_count_limit_in_a_set_scenario
 ffi::tests::i2_count_limit_in_a_task_scenario
 ffi::tests::i2_count_limit_in_main_scenario
 ffi::tests::i2_count_limit_in_two_tasks_at_once_scenario
