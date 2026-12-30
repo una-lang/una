@@ -1,0 +1,3 @@
+- **The Core export of a package of edition `0.5` or `0.6` lists three more library functions** (#3367, ADR 0120 rule 36, `spec/29 §17 rule 9`, `spec/13 §8`; a change of the edition `0.5` and `0.6` previews, for the heading "Edition `0.N` preview: changes that may need edits" of ADR 0121 rule 6 in each; kind: added library function). `library` in `una core --json` holds every function of the prelude, called or not, so it gains `dense_array_to_finite`, `dense_matrix_to_finite` and `dense_tensor_to_finite`, the functions of `x.to_finite()` on dense values. Nothing else of the export of a program that does not call them changes, and no program needs an edit.
+editions: 0.5, 0.6
+kind: report or Core export

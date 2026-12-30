@@ -628,3 +628,42 @@ What does not change: the terms of a preview edition; the second opt-in of rule 
    - "Except at a parameter position of a function type, at any depth, and except for the place that an `edit` argument names, a later `0.3.x` release MAY also accept, in a package of edition `0.3`, a value whose type carries a refinement in a covariant type argument (`spec/03 §6`) where the type that receives the value, which is an expected type or the type of a join (`spec/03 §7`), carries none there."
    - "A later `0.3.x` release MAY also accept, in a clause of a package of edition `0.3`, the result of unary `-` and of `convert()` on a magnitude of a fixed-width type where an `Int` of the result's unit is declared (`spec/18 §2`)."
 3. **Item 4 of the amendment of 2026-12-22** gains: "Edition `0.3` admits a conformance fix only where no result changes: both releases accept the program, every obligation keeps its kind and its status, every run and every test gives the same result, and only the report or the Core export differs. Items 1 to 3 hold for it."
+
+## Amendment (2026-12-29, Accepted): an added library function and the encoding of a lock justify a preview change (rule 12)
+
+- Status: Accepted by the Owner on 2026-12-30 (decision 231).
+- Issues: #3367 and #3051.
+
+**Why.** The Core export lists the signature of every library function, whether the program calls it or not, so a function that a release adds makes every export of its edition differ. ADR 0147 rule 6 gives edition `0.6` an encoding of its own, so the lock of a case of that edition changes, and each release refuses the lock of the other. Rule 12 names no justification for either.
+
+**The change.** The gate enforces every condition below, except where the item says "Review".
+
+1. **Rule 12, "Justify": an added library function.** For a preview edition other than `0.3`, the list gains (i) an added library function: a function that the candidate adds to `library` in the Core export. One entry names the edition and each function. All of these hold for each program that it covers:
+   - (a) The functions that the candidate's `library` has and the previous release's has not are exactly those that the entry names. The key is the function's `module.name`; the signature is not part of it, so an old function with another signature is no added function, and (c) finds it.
+   - (b) Nothing else in the candidate's Core export of the program mentions one of them. A mention is a JSON string, a key or a value at any depth of the document outside the signatures of the named functions, that is equal to the function's name or to its `module.name`. So every reference counts, since Core writes one as an object whose `name` is that string; so do a declaration, a parameter or a variable of that name, and a text literal equal to it. A longer text that only contains the name is no mention. The export holds no comments.
+   - (c) With the signatures of the named functions taken out of the candidate's `library`, and nothing else, the two exports are equal byte for byte, order included, after the normalization that G6 of ADR 0144 allows every output.
+   - (d) Every other output that the gate compares is equal, or has an entry of its own.
+   - (e) Each function has the same signature and the same place in the list in every program of the edition that the entry covers.
+   - (f) The edition that defines each function is not later than the entry's. The gate reads it from the candidate, never from the entry:
+     - The cited rule names the function, or the method that the function implements.
+     - In the candidate's edition ledger, a construct of the cited rule's section names the function or that method, among its names or in one of its clashes. That construct is of an accepted record. No construct of an edition later than the entry's names either, and none is of that section.
+     - The cited rule names no edition later than the entry's, and neither does any other sentence of its section that names the function or its method.
+   - (g) The entry names the rule of the candidate's specification that defines the functions, and its changelog line under rule 6 cites the issue, names the edition's preview and that rule, and says `kind:` added library function.
+
+   A function that the candidate removes, renames or changes is never covered. Review checks two things, which the gate cannot decide:
+   - **Later edition.** No named function is of a later edition that neither the ledger nor the section marks as later. The reviewer must check this for each function, since nothing else in the gate does.
+   - **Signature and place.** The signature and the place of each function, which the gate prints once for each edition, are those that the cited rule gives. The previous release has nothing to compare them with.
+2. **Rule 12, "Justify": the encoding of a lock.** For a preview edition from `0.6` on, the list gains (j) the encoding of a lock. The entry names one case that the previous release's tag has. All of these hold:
+   - (a) The case's files differ from the tag's in one value alone: the name of the encoding in its `ita.lock`. Its expectations are the same.
+   - (b) The candidate's code gives the case's edition the new encoding. The entry names a rule of the candidate's specification that has the new encoding's name and names an accepted record, and that has not that name at the tag.
+   - (c) The gate runs the previous release on the tag's files and the candidate on its own, and every output that it compares is equal: diagnostics, the status of each obligation, runs, tests, the report and the Core export. Only the report's `lock.hash`, and functions that a valid entry of item 1 covers, may differ.
+   - (d) Each release refuses the other's lock at the encoding: the previous release with U7009, and the candidate with U5003, or with the same errors as the previous release has on that lock when these come before any proof.
+   - (e) Its changelog line under rule 6 cites the issue, names the edition's preview and that rule, and says `kind:` lock encoding.
+
+   Review: the words of the cited rule give the edition that encoding.
+3. **Rule 12, "Justify": a lock with the encoding of another edition.** For a preview edition other than `0.3`, the list gains (k): a new conformance case whose lock names an encoding that the candidate's code gives to another edition and not to the case's. The previous release's tag has no file under its path. The previous release refuses the lock with U7009 at the encoding, and the candidate refuses it with U5003 at the same place. With those two errors taken out, every output that the gate compares is the same in both, functions that a valid entry of item 1 covers aside. One change is allowed, since U7009 is an error of tier 0 and U5003 is not: `una core` may go from exit code 1 with `complete` false to exit code 0 with `complete` true. The entry names a rule as in item 2 (b), and its changelog line is that of item 2 (e), for the case's edition. Review: as in item 2.
+4. **Rule 6, the changelog.** The `kind:` clause of its line gains "added library function" and "lock encoding". The `kind:` field of a fragment keeps the list of ADR 0144 G9: it says `report or Core export` for the first and `stricter` for the second. So each of them counts as a change under G9. Review: the field, as for every fragment.
+
+**What does not change.** The justifications that rule 12 already has, and their checks; rule 13, so edition `0.3` admits none of these; rule 16 and item 4 of the amendment of 2026-12-10 for stable editions, which admit none of these either; the list of volatile fields; ADR 0144 G6 and what it compares. A program that one of these items covers is a difference, so a release that needs one does not have the zero differences that G6 asks for in the quiet period.
+
+**Cost.** Stage 1 stays O(c + b) and stage 2 O(p). Item 1 reads each Core export once, linear in its size, with a hash set of the names, and the ledger and one file of the specification once for each entry. Item 2 runs no program that the gate does not run already.

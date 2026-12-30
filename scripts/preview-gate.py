@@ -81,6 +81,16 @@ The kinds of justification of a preview edition (ADR 0121 rule 12):
             errors change place: `ref` is the candidate's spec rule that gives the new place,
             `moves` lists each pair whose place differs and `added` each error in no pair
             (moved_error.py)
+  added-library-function
+            (ADR 0121, amendment of 2026-12-29, item 1) one entry for an edition, with `case` "*": `functions` names
+            the library functions that the candidate adds, which the Core export of every program lists; its ledger
+            and the rule `ref` show that they are of that edition or an earlier one, and no program mentions one;
+            with those signatures out, each export is the previous release's byte for byte (library.py)
+  lock-encoding
+            (the same amendment, items 2 and 3) the name of the encoding in the case's `ita.lock` is all that
+            changes, and each release gives the same results on its own lock; or a new case whose lock names
+            the encoding of another edition, which both releases refuse there: `ref` is the candidate's spec
+            rule that gives the encoding, which the rule 6 line names (encoding.py)
 An entry of kind `fix` or `conformance-fix` may also name an internal error of the previous
 release alone on a new case, `previous-internal-error`, with `obligations` and `written`: the
 case is then a difference that the entry justifies, not INCOMPLETE (previous_error.py).
@@ -89,7 +99,8 @@ While it is a preview, edition 0.3 keeps its own terms (rule 13): only `stricter
 needs a rule 6 entry of the window (strict, D of Owner decision 83): one line that cites the
 issue, names the edition's preview (the edition in backquotes and the word "preview") and says
 `kind:` with the kind's word: `soundness` or `security` for fix, `stricter`, `U7007`,
-`unsettled`, `reformat`, `conformance fix`, `addition`, `moved error` or `looser`. The `kind:` clause is the text after `kind:` up to
+`unsettled`, `reformat`, `conformance fix`, `addition`, `moved error`, `looser`, `added library function` or
+`lock encoding`. The `kind:` clause is the text after `kind:` up to
 `)`, the line's end or the next `kind:`, and an item of it, between commas or semicolons, must
 begin with the word as a whole token, in backquotes or not, so "kind: soundness fix, not a
 conformance fix" says no conformance fix, and "looser-ish" is not looser.
@@ -172,8 +183,10 @@ os.environ["GIT_NO_REPLACE_OBJECTS"] = "1"  # every git of the gate reads the ob
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "preview-gate"))
 import addition  # noqa: E402
 import differential  # noqa: E402
+import encoding  # noqa: E402
 import fixture  # noqa: E402
 import internal_error  # noqa: E402
+import library  # noqa: E402
 import looser  # noqa: E402
 import moved_error  # noqa: E402
 import parts  # noqa: E402
@@ -191,9 +204,14 @@ LEDGER = "crates/una-project/src/ledger.rs"
 MANIFEST = "crates/una-project/src/manifest.rs"
 SCHEMA = "una.preview-changes/1"
 # The kinds of a preview edition; those of a stable one are `stable.KINDS`.
-KINDS = ("u7007", "unsettled", "fix", "stricter", "reformat", "conformance-fix", "addition", "moved-error", "looser")
+KINDS = ("u7007", "unsettled", "fix", "stricter", "reformat", "conformance-fix", "addition", "moved-error", "looser",
+         library.KIND, encoding.KIND)
 # The kinds of ADR 0121's amendments of 2026-12-23 and of 2026-12-26, each checked by a module of its own.
 CHECKS = {"addition": addition, "moved-error": moved_error, "looser": looser}
+# Those of its amendment of 2026-12-29: the first covers an edition, and the second a case at both of its versions.
+WINDOW = {library.KIND: library, encoding.KIND: encoding}
+# The kinds whose rule 6 line also names the spec rule of `ref`.
+NAMES_RULE = ("conformance-fix", "looser", *WINDOW)
 Context = collections.namedtuple("Context", "entry edition path base cand base_rev old new")
 EDITIONS = ("0.3", "0.4", "0.5")  # ADR 0144: the editions of G6, previews or not
 # ADR 0121 rule 13; a `conformance-fix` there keeps `no_result_changes` too.
@@ -208,11 +226,13 @@ ERROR = re.compile(r"error (U[0-9]{4}) at \S+")
 # The word that the `kind:` clause of a rule 6 line names, per kind (D of Owner decision 83).
 KIND_WORDS = {"fix": r"(?:soundness|security)", "stricter": "stricter", "u7007": "U7007",
               "unsettled": "unsettled", "reformat": "reformat", "conformance-fix": "conformance fix",
-              "addition": "addition", "moved-error": "moved error", "looser": "looser"}
+              "addition": "addition", "moved-error": "moved error", "looser": "looser",
+              library.KIND: "added library function", encoding.KIND: "lock encoding"}
 
 KIND_TEXT = {"fix": "soundness or security", "stricter": "stricter", "u7007": "U7007",
              "unsettled": "unsettled", "reformat": "reformat", "conformance-fix": "conformance fix",
-              "addition": "addition", "moved-error": "moved error", "looser": "looser"}
+              "addition": "addition", "moved-error": "moved error", "looser": "looser",
+              library.KIND: "added library function", encoding.KIND: "lock encoding"}
 # The spec rule that a conformance fix restores (ADR 0121, amendment of 2026-12-22).
 SPEC_RULE = re.compile(r"spec/([0-9]{2}) §([0-9]+)(?: rule ([0-9]+))?")
 # A `kind:` clause: the text after `kind:` up to `)`, the line's end or the next `kind:`.
@@ -281,15 +301,15 @@ def extra_fields(entry):
     """The fields that an entry has beyond the five, each of its shape: those of a kind of CHECKS,
     those of a kind of a stable edition, and those of an internal error of the previous release alone."""
     kind = entry.get("kind")
-    known = CHECKS[kind].FIELDS if kind in CHECKS else stable.FIELDS if kind in stable.KINDS else {}
+    known = {**CHECKS, **WINDOW}[kind].FIELDS if kind in CHECKS or kind in WINDOW else stable.FIELDS if kind in stable.KINDS else {}
     return previous_error.fields(entry) | {
         k for k, shape in known.items() if isinstance(entry.get(k), shape) and not isinstance(entry.get(k), bool)
             and (shape is not list or all(isinstance(x, str) for x in entry[k]))}
 
 
 def terms(e, edition, changelog, previews):
-    """Why an entry of a kind of CHECKS does not keep what every kind keeps, or None. Both kinds are
-    for a preview edition alone (ADR 0121, amendment of 2026-12-23, items 1, 1 (h) and 2)."""
+    """Why an entry of a kind of CHECKS or of WINDOW does not keep what every kind keeps, or None. These kinds are
+    for a preview edition alone (ADR 0121, amendment of 2026-12-23, items 1, 1 (h) and 2, and its later ones)."""
     if edition not in previews:
         return f"edition {edition} is not a preview at both revisions: a stable edition has no {KIND_WORDS[e['kind']]}"
     allowed = NARROW_EDITIONS.get(edition, KINDS)
@@ -305,13 +325,13 @@ def rule6_lines(e, edition, changelog):
     return [line for line in changelog
             if re.search(rf"#{e['issue']}(?![0-9])", line) and f"`{edition}`" in line
             and "preview" in line and says_kind(line, KIND_WORDS[kind])
-            and (kind not in ("conformance-fix", "looser") or names_rule(line, e["ref"]))]
+            and (kind not in NAMES_RULE or names_rule(line, e["ref"]))]
 
 
 def rule6(e, edition, changelog):
     """Why no rule 6 line of the window holds for the entry, or None."""
     if not rule6_lines(e, edition, changelog):
-        named = e["ref"] if e["kind"] in ("conformance-fix", "looser") else ""
+        named = e["ref"] if e["kind"] in NAMES_RULE else ""
         return (f"no rule 6 entry of the window cites #{e['issue']}, names the edition `{edition}` "
                 f"preview and says `kind:` {KIND_TEXT[e['kind']]}"
                 + (f" and the spec rule {named}" if named else ""))
@@ -833,14 +853,17 @@ def justifications(tree, where):
         raise Unreadable(f"{where}: {CHANGES}: `change` is not an array of tables")
     out = []
     for i, entry in enumerate(entries):
-        # A `solver` entry, and no other, is for every case and every stable edition.
+        # A `solver` entry, and no other, is for every case and every stable edition, and an entry of
+        # `library.py`, and no other, for every case of its edition.
         every = isinstance(entry, dict) and (entry.get("case"), entry.get("edition")) == (stable.EVERY,) * 2
+        added = isinstance(entry, dict) and entry.get("kind") == library.KIND
         if (not isinstance(entry, dict)
                 or set(entry) - extra_fields(entry) != {"case", "edition", "kind", "ref", "issue"}
                 or not all(isinstance(entry[k], str) for k in ("case", "edition", "kind", "ref"))
                 or not isinstance(entry["issue"], int) or isinstance(entry["issue"], bool)
                 or entry["issue"] <= 0 or entry["kind"] not in KINDS + stable.KINDS
-                or every != (entry["kind"] == "solver") or not (every or EDITION.fullmatch(entry["edition"]))):
+                or every != (entry["kind"] == "solver") or (entry["case"] == stable.EVERY) != (every or added)
+                or (added and "functions" not in extra_fields(entry)) or not (every or EDITION.fullmatch(entry["edition"]))):
             raise Unreadable(f"{where}: {CHANGES}: change {i + 1} is not "
                              "{case, edition, kind (" + ", ".join(dict.fromkeys(KINDS + stable.KINDS)) + "), ref, issue > 0}")
         out.append(tuple(sorted((k, tuple(v) if isinstance(v, list) else v) for k, v in entry.items())))
@@ -944,6 +967,18 @@ def compare(repo, base_rev, cand_rev, binaries=None, jobs=2, volatile=None, hunt
     differences, slice_programs, contents = {}, [], {}
     stopped = set()  # the cases of `previous` that are INCOMPLETE, so their entries name no difference
     previous = {(e["case"], e["edition"]): e for e in map(dict, entries) if previous_error.FIELD in e}
+    # The entries of `library.py`: only one that holds by itself takes anything out of an export.
+    grown, functions, taken = collections.defaultdict(list), {}, {}
+    for e in sorted((dict(entry) for entry in entries if dict(entry)["kind"] == library.KIND), key=str):
+        grown[e["edition"]].append(e)
+    for edition, some in sorted(grown.items()):
+        problem = ("two entries: one covers the edition" if len(some) > 1 else terms(some[0], edition, changelog, previews)
+                   or spec_rule(cand, some[0]["ref"]) or library.problem_of(sys.modules[__name__], cand, some[0], edition))
+        if problem:
+            failures.append(f"{library.KIND} (edition {edition}, #{some[0]['issue']}): {problem}")
+        else:
+            functions[edition] = some[0]["functions"]
+    versions = {(CONFORMANCE + "/" + e["case"], e["edition"]): {} for e in map(dict, entries) if e["kind"] == encoding.KIND}
     if binaries is not None:
         started = time.monotonic()
         compared = scope & served_editions(binaries[0])
@@ -953,7 +988,7 @@ def compare(repo, base_rev, cand_rev, binaries=None, jobs=2, volatile=None, hunt
             slice_programs, contents, lacks = hunt(base, cand, compared, log, differential.Program)
             found, unsure, sizes = differential.run_differential(
                 base, cand, compared, cases, manifest_edition, binaries[0], binaries[1], jobs, log,
-                extra=(slice_programs, contents), previous=previous,
+                extra=(slice_programs, contents), previous=previous, functions=functions, versions=versions, taken=taken,
                 **({"volatile": volatile} if volatile else {}))
         except (differential.VolatileError, manifest_reader.Unread) as error:
             raise Unreadable(str(error)) from None
@@ -966,6 +1001,10 @@ def compare(repo, base_rev, cand_rev, binaries=None, jobs=2, volatile=None, hunt
         incomplete = [f"{p.path} ({p.revision}, edition {p.edition}): {d}" for p, d in unsure]
         stopped = {(entry_path(p), p.edition) for p, _ in unsure if p.previous is not None}
         per_edition = collections.Counter(p.edition for p, _ in found)
+        # A program that an entry of `library.py` covers is a difference too.
+        for e, some in taken.items():
+            per_edition[e] += sum(n for (alone, _), n in some.items() if alone)
+        halted = {(p.path, p.edition) for p, _ in unsure}
         log.append("stage 2, differential: differences per edition: "
                    + ", ".join(f"{e}: {per_edition.get(e, 0)} of {n}" for e, n in sorted(sizes.items()))
                    + f"; incomplete {len(incomplete)}; {time.monotonic() - started:.1f} s")
@@ -985,6 +1024,10 @@ def compare(repo, base_rev, cand_rev, binaries=None, jobs=2, volatile=None, hunt
             if solver is not None:
                 failures.append("two `solver` entries: one covers the window (ADR 0144 rule 19)")
             solver = e
+        elif e["kind"] == library.KIND:
+            continue  # below, with what it took out
+        elif e["kind"] == encoding.KIND and key[0] in new and key not in used:
+            used[key] = e  # judged at both versions of the case, which may each differ or not
         elif key not in changes and key not in differences and key not in stopped:
             failures.append(f"{e['case']} (edition {e['edition']}): a justification added since "
                             f"{base_rev} names no change of this case")
@@ -1021,6 +1064,39 @@ def compare(repo, base_rev, cand_rev, binaries=None, jobs=2, volatile=None, hunt
         blobs = dict(program.files)
         return blobs, lambda name: (contents[blobs[name]] if blobs[name] in contents
                                     else tree.read(f"{program.path}/{name}"))
+    for key, e in sorted(used.items()):
+        if e["kind"] != encoding.KIND:
+            continue
+        # Each version of the case is refused by the other release: the two are judged together, here alone.
+        path, edition = key
+        where = (f"{CONFORMANCE}/{path}", edition)
+        change = changes.pop(key, None)
+        differences.pop(key, None)
+        run = None if binaries is None or where in halted else versions[where]
+        problem, notes, form = terms(e, edition, changelog, previews), [], ()
+        if problem is None:
+            problem, notes, form = encoding.judge(sys.modules[__name__], Context(e, edition, path, base, cand, base_rev, old, new),
+                                                  change, run, functions.get(edition, ()))
+        if binaries is not None and where in halted and change is None:
+            continue  # INCOMPLETE, and named there
+        if form:  # its form is judged with the others; stage 2 counted the program
+            taken.setdefault(edition, collections.Counter())[(False, form)] += 0
+        head = f"{path} (edition {edition}, {change[0] if change else 'new'})"
+        if problem:
+            failures.append(f"{head}: {e['kind']} {e['ref']!r} (#{e['issue']}): {problem}")
+        else:
+            notes += mixed(edition, [(dict(c.files), lambda name, t=t, c=c: t.read(file_path(c, name)))
+                                     for t, c in ((base, change and change[1]), (cand, new.get(path))) if c is not None])
+            log += [f"  {head}: {note}" for note in notes]
+            log.append(f"  justified: {head}: {e['kind']} {e['ref']!r} (#{e['issue']})")
+    for edition in sorted(functions):
+        e = grown[edition][0]
+        problem, notes = library.judge(e, edition, taken.get(edition, collections.Counter()))
+        if problem:
+            failures.append(f"{library.KIND} (edition {edition}, #{e['issue']}): {problem}")
+        log += [f"  {note}" for note in notes]
+        if not problem:
+            log.append(f"  justified: {library.KIND} (edition {edition}): {e['ref']!r} (#{e['issue']})")
     if solver is not None:
         problem = judge.solver(solver, used, changes, differences, contents, log)
         if problem:
@@ -1309,7 +1385,7 @@ def run(argv):
     if binaries is None:
         print(f"preview gate: stage 1 PASS; stage 2 did not run, so this is not a PASS of the gate ({elapsed})")
         return 0
-    print(f"preview gate: PASS ({servers.SUMMARY}{previous_error.summary(log)}; {elapsed})")
+    print(f"preview gate: PASS ({servers.SUMMARY}{previous_error.summary(log)}{library.summary(log)}; {elapsed})")
     return 0
 
 
@@ -2414,6 +2490,8 @@ GROUPS = {
     "addition": (2, on_fixture(addition.self_test)),
     "moved error": (4, on_fixture(moved_error.self_test)),
     "looser": (2, on_fixture(looser.self_test)),
+    "library": (3, on_fixture(library.self_test)),
+    "encoding": (3, on_fixture(encoding.self_test)),
     "grants": (1, on_fixture(grants_test)),
     "internal error": (1, on_fixture(internal_error.self_test)),
     "previous error": (3, on_fixture(previous_error.self_test)),

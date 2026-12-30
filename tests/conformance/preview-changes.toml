@@ -8,7 +8,8 @@
 # (such as "a change of the edition `0.4` preview") and says `kind:` with the kind's word
 # (`soundness` or `security` for fix, `stricter`, `U7007`, `unsettled`, `reformat`,
 # `conformance fix` for conformance-fix, whose line also names its spec rule, `addition`,
-# `moved error` for moved-error, or `looser`, whose line also names its spec rule). A conformance fix that makes a refused case accepted also says
+# `moved error` for moved-error, or `looser`, `added library function` or `lock encoding`, whose line
+# also names its spec rule). A conformance fix that makes a refused case accepted also says
 # `looser` in that `kind:` clause, and it may not make a case gain a grant, a ceiling or a trusted module (#3478):
 #
 #   [[change]]
@@ -18,7 +19,9 @@
 #                                    # conformance-fix (ADR 0121 amendment of 2026-12-22),
 #                                    # addition (amendment of 2026-12-23),
 #                                    # moved-error (amendment of 2026-12-23),
-#                                    # looser (amendment of 2026-12-26)
+#                                    # looser (amendment of 2026-12-26),
+#                                    # added-library-function or lock-encoding
+#                                    # (amendment of 2026-12-29)
 #                                    # (edition 0.3: stricter, fix, reformat, moved-error,
 #                                    # addition or looser with `permits`, or
 #                                    # conformance-fix where no result changes)
@@ -27,8 +30,11 @@
 #                                    # addition: the candidate's rule that defines the construct
 #                                    # moved-error: the candidate's rule that gives the place
 #                                    # looser: the candidate's rule that makes it valid
+#                                    # added-library-function: the rule that defines the functions
+#                                    # lock-encoding: the rule that gives the encoding
 #   issue = 1234                     # the issue that the changelog entry cites
 #   quotes = ["..."]                 # addition: the tag's sentences that say "not yet", whole
+#   functions = ["prelude.f"]        # added-library-function, with case = "*": those it adds
 #   permits = "..."                  # addition or looser in edition 0.3: the sentence of spec/13 §7
 #   moves = ["U5001 src/m.una 3:5 -> 3:9"]  # moved-error: each pair whose place differs
 #   added = ["U5001 src/m.una 9:1"]  # moved-error: each error of the candidate in no pair
@@ -4535,7 +4541,7 @@ kind = "addition"
 ref = "spec/29 §17 rule 9"
 issue = 3367
 quotes = [
-  "Not yet implemented, and refused until their steps land: `to_finite` (the kinds `Finite64` and `Finite32` themselves are in the prelude, §18 rule 9); the element types `F32`, `Complex[F64]` and `Complex[F32]` of the dense values, measured or not; and `simd required`.",
+  "Not yet implemented, and refused until its step lands: `to_finite` (the kinds `Finite64` and `Finite32` themselves are in the prelude, §18 rule 9).",
 ]
 
 [[change]]
@@ -4545,7 +4551,7 @@ kind = "addition"
 ref = "spec/29 §17 rule 9"
 issue = 3367
 quotes = [
-  "Not yet implemented, and refused until their steps land: `to_finite` (the kinds `Finite64` and `Finite32` themselves are in the prelude, §18 rule 9); the element types `F32`, `Complex[F64]` and `Complex[F32]` of the dense values, measured or not; and `simd required`.",
+  "Not yet implemented, and refused until its step lands: `to_finite` (the kinds `Finite64` and `Finite32` themselves are in the prelude, §18 rule 9).",
 ]
 
 [[change]]
@@ -4555,7 +4561,7 @@ kind = "addition"
 ref = "spec/29 §17 rule 9"
 issue = 3367
 quotes = [
-  "Not yet implemented, and refused until their steps land: `to_finite` (the kinds `Finite64` and `Finite32` themselves are in the prelude, §18 rule 9); the element types `F32`, `Complex[F64]` and `Complex[F32]` of the dense values, measured or not; and `simd required`.",
+  "Not yet implemented, and refused until its step lands: `to_finite` (the kinds `Finite64` and `Finite32` themselves are in the prelude, §18 rule 9).",
 ]
 
 [[change]]
@@ -4565,7 +4571,7 @@ kind = "addition"
 ref = "spec/29 §17 rule 9"
 issue = 3367
 quotes = [
-  "Not yet implemented, and refused until their steps land: `to_finite` (the kinds `Finite64` and `Finite32` themselves are in the prelude, §18 rule 9); the element types `F32`, `Complex[F64]` and `Complex[F32]` of the dense values, measured or not; and `simd required`.",
+  "Not yet implemented, and refused until its step lands: `to_finite` (the kinds `Finite64` and `Finite32` themselves are in the prelude, §18 rule 9).",
 ]
 
 [[change]]
@@ -4575,7 +4581,7 @@ kind = "addition"
 ref = "spec/29 §17 rule 9"
 issue = 3367
 quotes = [
-  "Not yet implemented, and refused until their steps land: `to_finite` (the kinds `Finite64` and `Finite32` themselves are in the prelude, §18 rule 9); the element types `F32`, `Complex[F64]` and `Complex[F32]` of the dense values, measured or not; and `simd required`.",
+  "Not yet implemented, and refused until its step lands: `to_finite` (the kinds `Finite64` and `Finite32` themselves are in the prelude, §18 rule 9).",
 ]
 
 # #3367: `v0.5.7` accepts a package function `to_finite` that can take a dense value of `F64`
@@ -4613,7 +4619,7 @@ kind = "addition"
 ref = "spec/29 §17 rule 9"
 issue = 3367
 quotes = [
-  "Not yet implemented, and refused until their steps land: `to_finite` (the kinds `Finite64` and `Finite32` themselves are in the prelude, §18 rule 9); the element types `F32`, `Complex[F64]` and `Complex[F32]` of the dense values, measured or not; and `simd required`.",
+  "Not yet implemented, and refused until its step lands: `to_finite` (the kinds `Finite64` and `Finite32` themselves are in the prelude, §18 rule 9).",
 ]
 
 # New cases of #3568 (ADR 0114 rule 4.1, ADR 0120 rule 4): `v0.6.0` accepts a predicate or a policy
@@ -4643,3 +4649,640 @@ edition = "0.5"
 kind = "stricter"
 ref = "-"
 issue = 3568
+
+# #3051: v0.6.0 accepts `una-smt-1` in a lock of edition 0.6, and the candidate refuses it (U5003).
+
+[[change]]
+case = "project/ita_lock_encoding_0_6"
+edition = "0.6"
+kind = "stricter"
+ref = "-"
+issue = 3051
+
+# #3051: `when` over a sum kind in the body of a `reflect` predicate, edition 0.6 (ADR 0147 rule 1). v0.6.0
+# refuses each `when` (U2015) and the lock's encoding (U7009).
+
+[[change]]
+case = "names/reflect_when_sum_path"
+edition = "0.6"
+kind = "addition"
+ref = "spec/03 §4 rule 1"
+issue = 3051
+
+[[change]]
+case = "runtime/reflect_when_run"
+edition = "0.6"
+kind = "addition"
+ref = "spec/03 §4 rule 1"
+issue = 3051
+
+[[change]]
+case = "security/reflect_when_label"
+edition = "0.6"
+kind = "addition"
+ref = "spec/03 §4 rule 1"
+issue = 3051
+
+[[change]]
+case = "types/reflect_when_arm_outside_rl"
+edition = "0.6"
+kind = "addition"
+ref = "spec/03 §4 rule 1"
+issue = 3051
+
+[[change]]
+case = "types/reflect_when_missing_variant"
+edition = "0.6"
+kind = "addition"
+ref = "spec/03 §4 rule 1"
+issue = 3051
+
+[[change]]
+case = "types/reflect_when_recursive"
+edition = "0.6"
+kind = "addition"
+ref = "spec/03 §4 rule 1"
+issue = 3051
+
+[[change]]
+case = "types/reflect_when_scrutinee"
+edition = "0.6"
+kind = "addition"
+ref = "spec/03 §4 rule 1"
+issue = 3051
+
+[[change]]
+case = "verification/reflect_when_proven"
+edition = "0.6"
+kind = "addition"
+ref = "spec/03 §4 rule 1"
+issue = 3051
+
+[[change]]
+case = "verification/reflect_when_refuted"
+edition = "0.6"
+kind = "addition"
+ref = "spec/03 §4 rule 1"
+issue = 3051
+
+# #2903: the second of two needs of one package on one major line is U7008 at its line too.
+
+[[change]]
+case = "project/ita_path_dep_one_line_twice_error"
+edition = "0.5"
+kind = "stricter"
+ref = "-"
+issue = 2903
+
+# #3369: the case gains two functions, conversions of a float to a decimal, which have no obligation.
+# Its expectations do not change, and both releases accept it.
+
+[[change]]
+case = "verification/systems_decimal_proven"
+edition = "0.5"
+kind = "reformat"
+ref = "-"
+issue = 3369
+
+# ADR 0121, amendment of 2026-12-29, item 1. #3367: the Core export lists every library function, so
+# the three of `to_finite` on dense values are in that of each program of editions 0.5 and 0.6.
+
+[[change]]
+case = "*"
+edition = "0.5"
+kind = "added-library-function"
+ref = "spec/29 §17 rule 9"
+issue = 3367
+functions = ["prelude.dense_array_to_finite", "prelude.dense_matrix_to_finite", "prelude.dense_tensor_to_finite"]
+
+[[change]]
+case = "*"
+edition = "0.6"
+kind = "added-library-function"
+ref = "spec/29 §17 rule 9"
+issue = 3367
+functions = ["prelude.dense_array_to_finite", "prelude.dense_matrix_to_finite", "prelude.dense_tensor_to_finite"]
+
+# ADR 0121, amendment of 2026-12-29, item 2. #3051: the encoding of edition 0.6 is `una-smt-2` (ADR 0147
+# rule 6), so the lock of each case of that edition names it.
+
+[[change]]
+case = "authority/dependency_op_condition_twice_0_6"
+edition = "0.6"
+kind = "lock-encoding"
+ref = "spec/12 §9"
+issue = 3051
+
+[[change]]
+case = "authority/lock_function_twice_0_6"
+edition = "0.6"
+kind = "lock-encoding"
+ref = "spec/12 §9"
+issue = 3051
+
+[[change]]
+case = "authority/lock_header_operation_twice_0_6"
+edition = "0.6"
+kind = "lock-encoding"
+ref = "spec/12 §9"
+issue = 3051
+
+[[change]]
+case = "authority/lock_header_plain_twice_0_6"
+edition = "0.6"
+kind = "lock-encoding"
+ref = "spec/12 §9"
+issue = 3051
+
+[[change]]
+case = "authority/lock_operation_twice_0_6"
+edition = "0.6"
+kind = "lock-encoding"
+ref = "spec/12 §9"
+issue = 3051
+
+[[change]]
+case = "authority/op_condition_joined_refuted_0_6"
+edition = "0.6"
+kind = "lock-encoding"
+ref = "spec/12 §9"
+issue = 3051
+
+[[change]]
+case = "authority/op_condition_once_0_6"
+edition = "0.6"
+kind = "lock-encoding"
+ref = "spec/12 §9"
+issue = 3051
+
+[[change]]
+case = "authority/op_condition_twice_0_6"
+edition = "0.6"
+kind = "lock-encoding"
+ref = "spec/12 §9"
+issue = 3051
+
+[[change]]
+case = "authority/op_condition_twice_labels_0_6"
+edition = "0.6"
+kind = "lock-encoding"
+ref = "spec/12 §9"
+issue = 3051
+
+[[change]]
+case = "runtime/tensor_axis_sum_budget_0_6"
+edition = "0.6"
+kind = "lock-encoding"
+ref = "spec/12 §9"
+issue = 3051
+
+[[change]]
+case = "security/boundary_nested_calls_0_6"
+edition = "0.6"
+kind = "lock-encoding"
+ref = "spec/12 §9"
+issue = 3051
+
+[[change]]
+case = "security/boundary_nested_calls_accepted_0_6"
+edition = "0.6"
+kind = "lock-encoding"
+ref = "spec/12 §9"
+issue = 3051
+
+[[change]]
+case = "security/boundary_nested_effects_0_6"
+edition = "0.6"
+kind = "lock-encoding"
+ref = "spec/12 §9"
+issue = 3051
+
+[[change]]
+case = "security/boundary_nested_effects_accepted_0_6"
+edition = "0.6"
+kind = "lock-encoding"
+ref = "spec/12 §9"
+issue = 3051
+
+[[change]]
+case = "security/boundary_nested_given_value_accepted_0_6"
+edition = "0.6"
+kind = "lock-encoding"
+ref = "spec/12 §9"
+issue = 3051
+
+[[change]]
+case = "security/boundary_nested_held_effects_0_6"
+edition = "0.6"
+kind = "lock-encoding"
+ref = "spec/12 §9"
+issue = 3051
+
+[[change]]
+case = "security/boundary_nested_held_effects_accepted_0_6"
+edition = "0.6"
+kind = "lock-encoding"
+ref = "spec/12 §9"
+issue = 3051
+
+[[change]]
+case = "security/boundary_nested_held_releases_0_6"
+edition = "0.6"
+kind = "lock-encoding"
+ref = "spec/12 §9"
+issue = 3051
+
+[[change]]
+case = "security/boundary_nested_held_releases_accepted_0_6"
+edition = "0.6"
+kind = "lock-encoding"
+ref = "spec/12 §9"
+issue = 3051
+
+[[change]]
+case = "security/boundary_nested_predicates_0_6"
+edition = "0.6"
+kind = "lock-encoding"
+ref = "spec/12 §9"
+issue = 3051
+
+[[change]]
+case = "security/boundary_nested_predicates_accepted_0_6"
+edition = "0.6"
+kind = "lock-encoding"
+ref = "spec/12 §9"
+issue = 3051
+
+[[change]]
+case = "security/boundary_nested_releases_0_6"
+edition = "0.6"
+kind = "lock-encoding"
+ref = "spec/12 §9"
+issue = 3051
+
+[[change]]
+case = "security/boundary_nested_releases_accepted_0_6"
+edition = "0.6"
+kind = "lock-encoding"
+ref = "spec/12 §9"
+issue = 3051
+
+[[change]]
+case = "security/boundary_nested_task_effects_0_6"
+edition = "0.6"
+kind = "lock-encoding"
+ref = "spec/12 §9"
+issue = 3051
+
+[[change]]
+case = "security/boundary_nested_task_effects_accepted_0_6"
+edition = "0.6"
+kind = "lock-encoding"
+ref = "spec/12 §9"
+issue = 3051
+
+[[change]]
+case = "security/boundary_nested_tasks_0_6"
+edition = "0.6"
+kind = "lock-encoding"
+ref = "spec/12 §9"
+issue = 3051
+
+[[change]]
+case = "security/boundary_nested_tasks_accepted_0_6"
+edition = "0.6"
+kind = "lock-encoding"
+ref = "spec/12 §9"
+issue = 3051
+
+[[change]]
+case = "security/invariant_label_deep_accepted_0_6"
+edition = "0.6"
+kind = "lock-encoding"
+ref = "spec/12 §9"
+issue = 3051
+
+[[change]]
+case = "security/policy_from_exchange_0_6"
+edition = "0.6"
+kind = "lock-encoding"
+ref = "spec/12 §9"
+issue = 3051
+
+[[change]]
+case = "security/policy_via_next_0_6"
+edition = "0.6"
+kind = "lock-encoding"
+ref = "spec/12 §9"
+issue = 3051
+
+[[change]]
+case = "security/skip_in_assigned_value_0_6"
+edition = "0.6"
+kind = "lock-encoding"
+ref = "spec/12 §9"
+issue = 3051
+
+[[change]]
+case = "security/skip_in_assigned_value_accepted_0_6"
+edition = "0.6"
+kind = "lock-encoding"
+ref = "spec/12 §9"
+issue = 3051
+
+[[change]]
+case = "security/task_depth_block_0_6"
+edition = "0.6"
+kind = "lock-encoding"
+ref = "spec/12 §9"
+issue = 3051
+
+[[change]]
+case = "security/task_depth_lambda_after_0_6"
+edition = "0.6"
+kind = "lock-encoding"
+ref = "spec/12 §9"
+issue = 3051
+
+[[change]]
+case = "security/via_copies_its_parameter_0_6"
+edition = "0.6"
+kind = "lock-encoding"
+ref = "spec/12 §9"
+issue = 3051
+
+[[change]]
+case = "security/via_copies_its_parameter_numbers_0_6"
+edition = "0.6"
+kind = "lock-encoding"
+ref = "spec/12 §9"
+issue = 3051
+
+[[change]]
+case = "security/via_to_fn_alone_0_6"
+edition = "0.6"
+kind = "lock-encoding"
+ref = "spec/12 §9"
+issue = 3051
+
+[[change]]
+case = "security/via_to_fn_with_conventions_0_6"
+edition = "0.6"
+kind = "lock-encoding"
+ref = "spec/12 §9"
+issue = 3051
+
+[[change]]
+case = "security/via_top_argument_refinement"
+edition = "0.6"
+kind = "lock-encoding"
+ref = "spec/12 §9"
+issue = 3051
+
+[[change]]
+case = "security/via_top_label_argument"
+edition = "0.6"
+kind = "lock-encoding"
+ref = "spec/12 §9"
+issue = 3051
+
+[[change]]
+case = "security/via_top_label_argument_runs"
+edition = "0.6"
+kind = "lock-encoding"
+ref = "spec/12 §9"
+issue = 3051
+
+[[change]]
+case = "security/via_top_label_no_lowering"
+edition = "0.6"
+kind = "lock-encoding"
+ref = "spec/12 §9"
+issue = 3051
+
+[[change]]
+case = "security/via_top_label_param"
+edition = "0.6"
+kind = "lock-encoding"
+ref = "spec/12 §9"
+issue = 3051
+
+[[change]]
+case = "security/via_top_label_result"
+edition = "0.6"
+kind = "lock-encoding"
+ref = "spec/12 §9"
+issue = 3051
+
+[[change]]
+case = "security/via_top_other_refined_kind"
+edition = "0.6"
+kind = "lock-encoding"
+ref = "spec/12 §9"
+issue = 3051
+
+[[change]]
+case = "security/via_with_conventions_0_6"
+edition = "0.6"
+kind = "lock-encoding"
+ref = "spec/12 §9"
+issue = 3051
+
+[[change]]
+case = "security/via_with_conventions_numbers_0_6"
+edition = "0.6"
+kind = "lock-encoding"
+ref = "spec/12 §9"
+issue = 3051
+
+[[change]]
+case = "security/when_type_parameter_choice_0_6"
+edition = "0.6"
+kind = "lock-encoding"
+ref = "spec/12 §9"
+issue = 3051
+
+[[change]]
+case = "security/when_type_parameter_computed_0_6"
+edition = "0.6"
+kind = "lock-encoding"
+ref = "spec/12 §9"
+issue = 3051
+
+[[change]]
+case = "security/when_type_parameter_computed_secret_0_6"
+edition = "0.6"
+kind = "lock-encoding"
+ref = "spec/12 §9"
+issue = 3051
+
+[[change]]
+case = "types/dense_type_as_a_value_0_6"
+edition = "0.6"
+kind = "lock-encoding"
+ref = "spec/12 §9"
+issue = 3051
+
+[[change]]
+case = "types/fails_type_parameter_0_6"
+edition = "0.6"
+kind = "lock-encoding"
+ref = "spec/12 §9"
+issue = 3051
+
+[[change]]
+case = "types/fails_type_parameter_proof_0_6"
+edition = "0.6"
+kind = "lock-encoding"
+ref = "spec/12 §9"
+issue = 3051
+
+[[change]]
+case = "types/fails_type_parameter_secret_0_6"
+edition = "0.6"
+kind = "lock-encoding"
+ref = "spec/12 §9"
+issue = 3051
+
+[[change]]
+case = "types/memory_take_same_call"
+edition = "0.6"
+kind = "lock-encoding"
+ref = "spec/12 §9"
+issue = 3051
+
+[[change]]
+case = "types/memory_take_same_call_ok"
+edition = "0.6"
+kind = "lock-encoding"
+ref = "spec/12 §9"
+issue = 3051
+
+[[change]]
+case = "types/memory_take_twice"
+edition = "0.6"
+kind = "lock-encoding"
+ref = "spec/12 §9"
+issue = 3051
+
+[[change]]
+case = "types/units_clause_argument_0_6"
+edition = "0.6"
+kind = "lock-encoding"
+ref = "spec/12 §9"
+issue = 3051
+
+[[change]]
+case = "types/units_clause_argument_accepted_0_6"
+edition = "0.6"
+kind = "lock-encoding"
+ref = "spec/12 §9"
+issue = 3051
+
+[[change]]
+case = "types/units_clause_item_0_6"
+edition = "0.6"
+kind = "lock-encoding"
+ref = "spec/12 §9"
+issue = 3051
+
+[[change]]
+case = "types/uses_type_parameter_0_6"
+edition = "0.6"
+kind = "lock-encoding"
+ref = "spec/12 §9"
+issue = 3051
+
+[[change]]
+case = "verification/do_line_paths_0_6"
+edition = "0.6"
+kind = "lock-encoding"
+ref = "spec/12 §9"
+issue = 3051
+
+[[change]]
+case = "verification/error_after_a_deadline_0_6"
+edition = "0.6"
+kind = "lock-encoding"
+ref = "spec/12 §9"
+issue = 3051
+
+[[change]]
+case = "verification/field_refinement_paths_refuted_0_6"
+edition = "0.6"
+kind = "lock-encoding"
+ref = "spec/12 §9"
+issue = 3051
+
+[[change]]
+case = "verification/generic_call_function_proven_0_6"
+edition = "0.6"
+kind = "lock-encoding"
+ref = "spec/12 §9"
+issue = 3051
+
+[[change]]
+case = "verification/generic_call_function_refuted_0_6"
+edition = "0.6"
+kind = "lock-encoding"
+ref = "spec/12 §9"
+issue = 3051
+
+[[change]]
+case = "verification/invariant_argument_deep_proven_0_6"
+edition = "0.6"
+kind = "lock-encoding"
+ref = "spec/12 §9"
+issue = 3051
+
+[[change]]
+case = "verification/invariant_argument_deep_refuted_0_6"
+edition = "0.6"
+kind = "lock-encoding"
+ref = "spec/12 §9"
+issue = 3051
+
+[[change]]
+case = "verification/main_requires_proven_0_6"
+edition = "0.6"
+kind = "lock-encoding"
+ref = "spec/12 §9"
+issue = 3051
+
+[[change]]
+case = "verification/main_requires_refuted_0_6"
+edition = "0.6"
+kind = "lock-encoding"
+ref = "spec/12 §9"
+issue = 3051
+
+[[change]]
+case = "verification/parse_error_field_proven_0_6"
+edition = "0.6"
+kind = "lock-encoding"
+ref = "spec/12 §9"
+issue = 3051
+
+[[change]]
+case = "verification/proven_function_set_into_a_field_0_6"
+edition = "0.6"
+kind = "lock-encoding"
+ref = "spec/12 §9"
+issue = 3051
+
+[[change]]
+case = "verification/unproven_function_set_into_a_field_0_6"
+edition = "0.6"
+kind = "lock-encoding"
+ref = "spec/12 §9"
+issue = 3051
+
+# ADR 0121, amendment of 2026-12-29, item 3: `una-smt-2` in a lock of edition 0.5. v0.6.0 has no such
+# encoding (U7009), and the candidate gives it to edition 0.6 alone (U5003).
+
+[[change]]
+case = "project/ita_lock_encoding_0_5"
+edition = "0.5"
+kind = "lock-encoding"
+ref = "spec/12 §9"
+issue = 3051
