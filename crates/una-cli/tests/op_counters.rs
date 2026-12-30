@@ -2366,6 +2366,217 @@ fn state_and_edit_results_move_at_the_tail_3378() {
     );
 }
 
+/// Two lists change places `SIZE` times, then the next iteration fails, with the state that the
+/// last one moved to it.
+const FAILURE_AFTER_A_MOVE: &str = "module main
+
+pub kind Limit = | Over
+
+turned(n: Int, limit: Int) -> Int
+  fails Limit
+=
+  var a = [1]
+  var b = [2, 2]
+  for i in 0..<n
+    if i == limit
+      fail Over
+    const before = a
+    a = b
+    b = before
+  a.len
+
+pub main() -> Unit
+  uses @console: Console[print]
+=
+  const got = turned(SIZE + 1, limit: SIZE)
+    if error use 0
+  @console.print(\"{got} over\")
+";
+
+/// Two lists change places `SIZE` times; `stop` ends the last iteration with the new state.
+const STOP_AFTER_A_MOVE: &str = "module main
+
+turned(n: Int, last: Int) -> Int
+=
+  var a = [1]
+  var b = [2, 2]
+  for i in 0..<n
+    const before = a
+    a = b
+    b = before
+    stop when i == last
+  a.len * 10 + b.len
+
+pub main() -> Unit
+  uses @console: Console[print]
+=
+  const got = turned(SIZE + 5, last: SIZE - 1)
+  @console.print(\"{got} stop\")
+";
+
+/// Two lists change places in the `SIZE` iterations of a `for until`.
+const UNTIL_MOVES: &str = "module main
+
+turned(n: Int) -> Int
+  requires n >= 0
+=
+  var left: Nat = n
+  var a = [1]
+  var b = [2, 2]
+  for until left == 0 decreases left
+    const before = a
+    a = b
+    b = before
+    left = left - 1
+  a.len * 10 + b.len
+
+pub main() -> Unit
+  uses @console: Console[print]
+=
+  const got = turned(SIZE)
+  @console.print(\"{got} until\")
+";
+
+/// Two lists change places in the `SIZE` iterations of a `for ever`, whose `on stop` appends to
+/// one of them in place.
+const ON_STOP_MOVES: &str = "module main
+
+turned(n: Int) -> Int
+  diverges
+=
+  var left = n
+  var a = [1]
+  var b = [2, 2]
+  for ever
+    stop when left == 0
+    const before = a
+    a = b
+    b = before
+    left = left - 1
+  on stop
+    a = a.append(item: 7)
+  a.len * 10 + b.len
+
+pub main() -> Unit
+  uses @console: Console[print]
+  diverges
+=
+  const got = turned(SIZE)
+  @console.print(\"{got} ever\")
+";
+
+/// As [`ON_STOP_MOVES`], but the loop fails after `SIZE` iterations: `on stop` has the state from
+/// before the loop.
+const ON_STOP_AFTER_A_FAILURE: &str = "module main
+
+pub kind Limit = | Over
+
+turned(n: Int) -> Int
+  uses @console: Console[print]
+  fails Limit
+  diverges
+=
+  var left = n
+  var a = [1]
+  var b = [2, 2]
+  for ever
+    if left == 0
+      fail Over
+    const before = a
+    a = b
+    b = before
+    left = left - 1
+  on stop
+    a = a.append(item: 7)
+    @console.print(\"{a.len} {b.len}\")
+  a.len
+
+pub main() -> Unit
+  uses @console: Console[print]
+  diverges
+=
+  const got = turned(SIZE)
+    if error use 0
+  @console.print(\"{got} over\")
+";
+
+/// ADR 0107 rule 6 (#3378): the state moves on every way out of a loop's body. Each kernel makes
+/// two lists, `a` and `b`, which change places at every iteration, and counts down or compares
+/// small integers, which no count touches. The expected counts, from the rules:
+///
+/// - An iteration calls neither `una_rt_retain` nor `una_rt_release`. `const before = a`, `a = b`
+///   and `b = before` are last uses, which move, so the body owns two words at its tail, and
+///   the two list items of the state take over both references. A tail that retained its items
+///   and released the body's words would add two of each. So the retains, the releases and the
+///   objects of a run do not change with its size.
+/// - The initial lists move into the loop, at their last use: no retain outside it either. A
+///   `for ever` with `on stop` also keeps a copy of its initial state for a failure, and retains
+///   each of the two lists once for it, before the loop: 2 calls of `una_rt_retain` in all.
+/// - A failure releases the two lists that the failing iteration owns, and a `stop`, a `for
+///   until` and a `for ever` hand them to what follows the loop, which releases them.
+/// - No list is copied. The `on stop` that appends holds the only reference: after a `stop` the
+///   saved copy is released before it runs, and after a failure the loop's state is.
+///
+/// The sizes are odd, so that the lists end in each other's place and the lengths printed tell
+/// `a`, which starts with one item, from `b`, which starts with two. Each run exits with 0, so
+/// the debug runtime found no value released too often, used after its release or still
+/// referenced at the end.
+#[test]
+fn the_state_moves_on_every_way_out_of_a_loop_3378() {
+    // Each kernel, its source, its output and its calls of `una_rt_retain`.
+    let cases = [
+        ("tail_failure", FAILURE_AFTER_A_MOVE, "0 over\n", 0),
+        ("tail_stop", STOP_AFTER_A_MOVE, "21 stop\n", 0),
+        ("tail_until", UNTIL_MOVES, "21 until\n", 0),
+        ("tail_on_stop", ON_STOP_MOVES, "31 ever\n", 2),
+        (
+            "tail_on_stop_failure",
+            ON_STOP_AFTER_A_FAILURE,
+            "2 2\n0 over\n",
+            2,
+        ),
+    ];
+    for (name, source, expected, retained) in cases {
+        let kernel = Kernel {
+            name,
+            source: Source::Shape(source),
+            sizes: [0, 0],
+            output: ["", ""],
+            counts: [&[], &[]],
+        };
+        let mut counts = Vec::new();
+        for size in [11_usize, 101, 1_001] {
+            let (output, report) = run(&kernel, size);
+            assert_eq!(output, expected, "{name} at {size}");
+            if !cfg!(debug_assertions) {
+                assert!(
+                    report.is_empty(),
+                    "a release runtime reported counts: {report:?}"
+                );
+                continue;
+            }
+            assert_eq!(
+                called(&report, "una_rt_retain"),
+                retained,
+                "{name} at {size}: {report:?}"
+            );
+            assert_eq!(
+                count(&report, "lists, maps and texts copied"),
+                0,
+                "{name} at {size}: {report:?}"
+            );
+            counts.push((
+                size,
+                ["objects allocated", "retains", "releases"].map(|what| count(&report, what)),
+            ));
+        }
+        assert!(
+            counts.windows(2).all(|pair| pair[0].1 == pair[1].1),
+            "{name}: (size, [objects, retains, releases]) moves with the size: {counts:?}"
+        );
+    }
+}
+
 /// ADR 0107 rule 6 (#1497, R6c): `set` on a list that only the loop holds, at its last use, so
 /// the runtime updates it in place. Before R6c, `una_rt_set_owned` made the tuple of the new
 /// list and `unit` at every call, which the loop then took apart: 1,006 objects at 1,000 calls
