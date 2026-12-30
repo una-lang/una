@@ -1,0 +1,44 @@
+-- test: the other set of `union`, `intersection`, `difference` and `is_subset` gives its labels when its type comes from a generic function or a lambda, U4001 at a result without them
+-- spec: spec/28 §4
+-- expect: error U4001 at src/m.una:20:55
+-- expect: error U4001 at src/m.una:22:59
+-- expect: error U4001 at src/m.una:24:55
+-- expect: error U4001 at src/m.una:26:56
+-- expect: error U4001 at src/m.una:28:51
+-- expect: error U4001 at src/m.una:32:19
+-- expect: error U4001 at src/m.una:34:72
+-- expect: error U4001 at src/m.una:36:76
+-- expect: error U4001 at src/m.una:40:21
+-- expect: error U4001 at src/m.una:42:73
+-- expect: error U4001 at src/m.una:44:64
+module m
+
+import std.collections (HashMap, HashSet, PriorityQueue, Queue, Set, Stack)
+
+same[T](x: T) -> T = x
+
+joined(a: Set[Int], b: Set[secret Int]) -> Set[Int] = a.union(other: same(b))
+
+joined_top(a: Set[Int], b: secret Set[Int]) -> Set[Int] = a.union(other: same(b))
+
+common(a: Set[Int], b: Set[secret Int]) -> Set[Int] = a.intersection(other: same(b))
+
+removed(a: Set[Int], b: secret Set[Int]) -> Set[Int] = a.difference(other: same(b))
+
+inside(a: Set[Int], b: Set[secret Int]) -> Bool = a.is_subset(of: same(b))
+
+in_a_lambda(a: Set[Int],
+  b: Set[secret Int]
+) -> List[Bool] = [b].map(each: fn(x) -> a.is_subset(of: x))
+
+hash_joined(a: HashSet[Int], b: HashSet[secret Int]) -> HashSet[Int] = a.union(other: same(b))
+
+hash_joined_top(a: HashSet[Int], b: secret HashSet[Int]) -> HashSet[Int] = a.union(other: same(b))
+
+hash_common(a: HashSet[Int],
+  b: HashSet[secret Int]
+) -> HashSet[Int] = a.intersection(other: same(b))
+
+hash_without(a: HashSet[Int], b: secret HashSet[Int]) -> HashSet[Int] = a.difference(other: same(b))
+
+hash_within(a: HashSet[Int], b: HashSet[secret Int]) -> Bool = a.is_subset(of: same(b))

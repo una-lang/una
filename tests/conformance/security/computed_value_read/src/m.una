@@ -1,0 +1,38 @@
+-- test: an item compared, a value sent, a condition in a lambda and the value of a generic function that a type parameter's values decide give their labels when their type comes from a generic function, U4001 at a result without them
+-- spec: spec/07 §7
+-- expect: error U4001 at src/m.una:22:47
+-- expect: error U4001 at src/m.una:24:34
+-- expect: error U4001 at src/m.una:26:40
+-- expect: error U4001 at src/m.una:28:48
+-- expect: error U4001 at src/m.una:32:31
+-- expect: error U4001 at src/m.una:34:32
+-- expect: error U4001 at src/m.una:38:18
+module m
+
+same[T](x: T) -> T = x
+
+decides[T: Eq](x: T, y: T) -> Bool = same(x == y)
+
+twice[T: Eq](x: T, y: T) -> Bool = same(decides(x, y: y))
+
+counted[T: Eq](x: T, y: T,
+  n: Int
+) -> Int = if n <= 0 then 0 else same(if x == y then 1 else 0) + counted(x, y: y, n: n - 1)
+
+holds(xs: List[Int], k: secret Int) -> Bool = xs.contains(item: same(k))
+
+decided(k: secret Int) -> Bool = decides(k, y: 1)
+
+decided_twice(k: secret Int) -> Bool = twice(k, y: 1)
+
+decided_in_a_recursion(k: secret Int) -> Int = counted(k, y: 1, n: 3)
+
+undecided(k: Int) -> Bool = twice(k, y: 1)
+
+text(k: secret Int) -> Text = "{same(k)}"
+
+texts(k: secret Int) -> Text = "{[same(k)]}"
+
+condition(xs: List[Int],
+  k: secret Int
+) -> List[Int] = xs.map(each: fn(x) -> if same(k) > 0 then x else 0)

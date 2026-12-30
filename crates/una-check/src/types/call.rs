@@ -16,6 +16,8 @@ use super::env::{Entity, FieldDef, FnAst, FnDef, FnKind, ParamDef};
 use super::expr::count;
 use super::granting::Granting;
 use super::label::Label;
+use super::pc::Why;
+use super::reader::LabelReader;
 use super::records::Res;
 use super::shared::Flagged as _;
 use super::ty::{Declared, FnTy, FnUse, KindId, KindLabels, Refinement, Shared, Ty};
@@ -23,6 +25,17 @@ use super::unify::{Origin, Vars};
 
 /// A checked argument: where it is, its type, the type of its parameter, and the parameter.
 pub(crate) type Checked<'a> = (Span, Ty, Ty, &'a str);
+
+/// What a flow of function types is of ([`Checker::fn_flow_as`]).
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum FnFlow {
+    /// A value, which owes the refinements that its type lacks.
+    Value,
+    /// The written type of a lambda parameter, whose lambda owes them.
+    Param,
+    /// A join each value of which owes its own.
+    Branches,
+}
 
 impl<'a> Checker<'_, 'a, '_> {
     /// `e.f`: `.len` of `Text`, `List`, `Map` and the collections that have it, a field of `e`'s record, or a call `f(e)` of a
@@ -34,7 +47,7 @@ impl<'a> Checker<'_, 'a, '_> {
         let resolved = self.resolve_unlabeled(&target_ty);
         // `.len` and fields take the target's top label.
         let labeled = self.labeled(&target_ty);
-        let top = labeled.top_label();
+        let top = labeled.top_label(self.vars.reader());
         if field == "len" && matches!(resolved, Ty::Text | Ty::List(_)) {
             self.resolved(span, Res::Len);
             return Ty::Int.with_label(&top);
@@ -46,7 +59,7 @@ impl<'a> Checker<'_, 'a, '_> {
         {
             self.resolved(span, Res::Len);
             let kinds = self.env.kind_labels.clone();
-            return Ty::Int.with_label(&top.join(&key.every_label(&kinds)));
+            return Ty::Int.with_label(&top.join(&key.every_label(&kinds, self.vars.reader())));
         }
         // `a.len`, `m.rows` and `m.columns` of a dense value (`spec/29 §17`).
         if let Some(ty) = self.dense_field(&target_ty, field, span) {
@@ -73,7 +86,9 @@ impl<'a> Checker<'_, 'a, '_> {
                 .iter()
                 .enumerate()
                 .filter(|(index, _)| coll.is_shape(*index))
-                .fold(top, |label, (_, arg)| label.join(&arg.every_label(&kinds)));
+                .fold(top, |label, (_, arg)| {
+                    label.join(&arg.every_label(&kinds, self.vars.reader()))
+                });
             return Ty::Int.with_label(&label);
         }
         // `z.re` and `z.im` of a measured complex value have its unit (ADR 0120 rule 64).
@@ -284,14 +299,12 @@ impl<'a> Checker<'_, 'a, '_> {
         let method = self.name(name);
         let resolved = self.resolve_unlabeled(&target_ty);
         // The receiver's labels are read only for a field of that name (#3101).
-        let has_field = self
-            .record_field(self.shape_labeled(&target_ty).unlabeled(), method)
-            .is_some();
+        let has_field = self.record_field(resolved.unlabeled(), method).is_some();
         if let Some(field_ty) = has_field
             .then(|| self.labeled(&target_ty))
             .and_then(|labeled| {
                 self.record_field(labeled.unlabeled(), method)
-                    .map(|ty| ty.with_label(&labeled.top_label()))
+                    .map(|ty| ty.with_label(&labeled.top_label(self.vars.reader())))
             })
             && matches!(self.resolve_unlabeled(&field_ty), Ty::Fn(_))
         {
@@ -774,7 +787,11 @@ impl<'a> Checker<'_, 'a, '_> {
             let inputs = flows
                 .iter()
                 .fold(value_label.clone(), |label, (_, found, _)| {
-                    label.join(&self.labeled(found).every_label(&self.env.kind_labels))
+                    label.join(
+                        &self
+                            .labeled(found)
+                            .every_label(&self.env.kind_labels, self.vars.reader()),
+                    )
                 });
             if !inputs.is_public() {
                 let slot = self
@@ -889,16 +906,46 @@ impl<'a> Checker<'_, 'a, '_> {
     /// its error kind (U3009); function parameters are compared the other way round. One flow
     /// has at most one such diagnostic.
     pub(crate) fn fn_flow(&mut self, span: Span, expected: &Ty, found: &Ty) {
-        self.fn_flow_as(span, expected, found, false);
+        self.fn_flow_as(span, expected, found, FnFlow::Value);
     }
 
     /// [`Checker::fn_flow`] for the written type of a lambda parameter, `expected`, which the
     /// values of `found`, from the expected function type, flow into.
     pub(crate) fn fn_flow_param(&mut self, span: Span, expected: &Ty, found: &Ty) {
-        self.fn_flow_as(span, expected, found, true);
+        self.fn_flow_as(span, expected, found, FnFlow::Param);
     }
 
-    fn fn_flow_as(&mut self, span: Span, expected: &Ty, found: &Ty, param: bool) {
+    /// [`Checker::fn_flow`] for `body`, the body of a lambda whose result is `expected`. It
+    /// returns as a function's does, so in editions `0.1` and `0.2` each of its values owes what
+    /// its own function types lack (`spec/12 §3`, ADR 0037 rule 2). From edition `0.3` on, each
+    /// branch of an `if`, in parentheses or not, has a flow of its own when `expected` is given,
+    /// so the whole owes nothing (ADR 0103, amendment of 2026-12-20, item 1).
+    pub(crate) fn fn_flow_body(&mut self, body: &Expr, expected: &Ty, found: &Ty) {
+        let mut values = Vec::new();
+        if self.edition() < una_project::Edition::V0_3 {
+            self.returned_values(body, found, &mut values);
+        } else if super::stmt::branches(body).is_some() && self.is_given(expected) {
+            self.fn_flow_as(body.span, expected, found, FnFlow::Branches);
+            return;
+        }
+        if values.len() < 2 {
+            self.fn_flow(body.span, expected, found);
+            return;
+        }
+        self.fn_flow_as(body.span, expected, found, FnFlow::Branches);
+        if self.pass != super::authority::Pass::Check {
+            return;
+        }
+        let expected = self.resolve_unlabeled(expected);
+        for (span, ty) in values {
+            let own = self.resolve_unlabeled(&ty);
+            if refinement_flow(&expected, &own, &self.env.kind_labels) {
+                self.obligation(ObligationKind::Refinement, span, None);
+            }
+        }
+    }
+
+    fn fn_flow_as(&mut self, span: Span, expected: &Ty, found: &Ty, flow: FnFlow) {
         if self.pass != super::authority::Pass::Check {
             return;
         }
@@ -909,13 +956,22 @@ impl<'a> Checker<'_, 'a, '_> {
         // ADR 0037 rule 2: a refinement of a function type that the flow does not carry over
         // is a pending `refinement` obligation at the value. A lambda's written parameter types
         // are the lambda's own flow, recorded by [`Checker::lambda`].
-        // A join whose expected type is given flows branch by branch, each at its own span
-        // (ADR 0103, amendment of 2026-12-20, item 1): none of these is the whole join's.
-        if !param
+        // A join whose expected type is given flows branch by branch, each at its own span (ADR
+        // 0103, amendment of 2026-12-20, item 1): none of these is the whole join's. So do a
+        // call's value and its `use` defaults, which [`Checker::default_flows`] records.
+        if flow == FnFlow::Value
             && !self.branch_joins.contains(&span)
+            && !self.default_joins.contains(&span)
             && refinement_flow(&expected, &found, &self.env.kind_labels)
         {
-            self.obligation(ObligationKind::Refinement, span, None);
+            match self.default_lacks.get(&span) {
+                // Pending at the statement, and asked of tier 1 at each value that owes it.
+                Some(values) => {
+                    let values = values.iter().map(|value| (span, *value));
+                    self.findings.default_values.extend(values);
+                }
+                None => self.obligation(ObligationKind::Refinement, span, None),
+            }
         }
         let direct = matches!(expected, Ty::Fn(_));
         let Some((problem, given)) = fn_problem(&expected, &found, false) else {
@@ -925,7 +981,7 @@ impl<'a> Checker<'_, 'a, '_> {
             FnProblem::Uses(need) => (Code::U3003, format!("uses `{}`", self.show_need(need))),
             FnProblem::Fails(kind) => (Code::U3009, format!("can fail with `{}`", self.show(kind))),
         };
-        let message = if param {
+        let message = if flow == FnFlow::Param {
             format!(
                 "the expected function type gives this lambda parameter a function that {what}, which its written type does not allow"
             )
@@ -1060,7 +1116,7 @@ impl<'a> Checker<'_, 'a, '_> {
             // entered at the cap, `⊤` here, which `file_state` caps.
             let entry = self.entry();
             let pc = if self.labels() {
-                self.ctx.pc.clone()
+                self.ctx.pc.now(Why::Entry).clone()
             } else {
                 Label::top(&self.env.categories)
             };
@@ -1356,7 +1412,7 @@ impl<'a> Checker<'_, 'a, '_> {
         let result = if prelude_labeled(self.env.prelude, &def)
             || collections_labeled(self.env.collections, &def)
         {
-            self.prelude_result(&callee, def.name, checked, result)
+            self.prelude_result(&callee, &def, &subst, checked, result)
         } else {
             self.argument_flows(&callee, checked);
             self.generic_result(id, &def, &subst, result)
@@ -1453,10 +1509,12 @@ impl<'a> Checker<'_, 'a, '_> {
     fn prelude_result(
         &mut self,
         callee: &str,
-        name: &str,
+        def: &FnDef<'_>,
+        subst: &[Ty],
         checked: Vec<Checked<'a>>,
         result: Ty,
     ) -> Ty {
+        let name = def.name;
         let structural = structural_inputs(name);
         let mut label = Label::public();
         let mut functions = Vec::new();
@@ -1468,7 +1526,7 @@ impl<'a> Checker<'_, 'a, '_> {
                         label = label.join(&if *deep {
                             self.deep(&found)
                         } else {
-                            found.top_label()
+                            found.top_label(self.vars.reader())
                         });
                     }
                     // A predicate's result decides which elements are kept; its flow into the
@@ -1476,13 +1534,16 @@ impl<'a> Checker<'_, 'a, '_> {
                     if let Ty::Fn(function) = self.labeled(&expected).unlabeled()
                         && param == "keep"
                     {
-                        label = label.join(&function.result.top_label());
+                        label = label.join(&function.result.top_label(self.vars.reader()));
                     }
                 }
                 None => label = label.join(&self.deep(&found)),
             }
             if matches!(self.resolve_unlabeled(&expected), Ty::Fn(_)) {
                 functions.push((span, found, expected, param));
+            } else {
+                label =
+                    label.join(&self.type_argument_flows(callee, def, subst, span, &found, param));
             }
         }
         self.argument_flows(callee, functions);
@@ -1702,6 +1763,118 @@ impl<'a> Checker<'_, 'a, '_> {
         }
     }
 
+    /// U4001 for the argument `found` at `span` of a function whose result carries its
+    /// arguments' labels ([`Checker::prelude_result`]): each part of it that a type parameter
+    /// of `def` receives flows into the type argument in `subst`, whose labels are the ones the
+    /// result has there. The rest of the argument may have any label. A type argument joins the
+    /// labels of the parts it receives (`spec/07 §7` rule 1), so the flow compares what a join
+    /// keeps, the arguments of a kind's invariant parameters (ADR 0046 rule 2).
+    ///
+    /// Returns the labels of the parts that lie between the argument's top and its type
+    /// parameters, as the entries in the `List[Entry[K, V]]` of `to_hash_map`: no type
+    /// argument holds them, so they label the result's top. O(S) for an argument of type
+    /// size S.
+    fn type_argument_flows(
+        &mut self,
+        callee: &str,
+        def: &FnDef<'_>,
+        subst: &[Ty],
+        span: Span,
+        found: &Ty,
+        param: &str,
+    ) -> Label {
+        let mut between = Label::public();
+        let declared = def.params.iter().find(|p| p.name == param);
+        let Some(declared) = declared.filter(|_| !subst.is_empty()) else {
+            return between;
+        };
+        let mut parts = Vec::new();
+        self.received(&declared.ty.base, found, true, &mut parts, &mut between);
+        for (index, part) in parts {
+            let Some(argument) = subst.get(index) else {
+                continue;
+            };
+            let into = match (&declared.ty.base, def.type_params.get(index)) {
+                (Ty::Param(_), _) | (_, None) => format!("parameter `{param}` of {callee}"),
+                (_, Some(name)) => format!("`{name}` in parameter `{param}` of {callee}"),
+            };
+            self.flow(span, &part, argument, &into);
+        }
+        between
+    }
+
+    /// The parts of `found`, an argument of the parameter type `declared`, that the type
+    /// parameters in `declared` receive, each with its parameter, their variables unresolved;
+    /// `between` takes the labels of the positions below the top that are not in such a part.
+    /// Every parameter type of the library that holds a type parameter is made of the forms
+    /// matched here, or is a function type, which flows as a whole; a form that is not gives
+    /// `between` every label of the argument.
+    fn received(
+        &self,
+        declared: &Ty,
+        found: &Ty,
+        top: bool,
+        parts: &mut Vec<(usize, Ty)>,
+        between: &mut Label,
+    ) {
+        let declared = declared.unlabeled();
+        if let Ty::Param(index) = declared {
+            parts.push((*index, found.clone()));
+            return;
+        }
+        if !top {
+            *between = between.join(&self.top_of(found));
+        }
+        match (declared, &self.vars.peel(found)) {
+            (Ty::List(x), Ty::List(y)) | (Ty::Dense(_, x), Ty::Dense(_, y)) => {
+                self.received(x, y, false, parts, between);
+            }
+            (Ty::Map(xk, xv), Ty::Map(yk, yv)) => {
+                self.received(xk, yk, false, parts, between);
+                self.received(xv, yv, false, parts, between);
+            }
+            (Ty::Kind(_, xs), Ty::Kind(_, ys)) => {
+                for (x, y) in xs.iter().zip(ys.iter()) {
+                    self.received(x, y, false, parts, between);
+                }
+            }
+            (Ty::Coll(_, xs), Ty::Coll(_, ys)) => {
+                for (x, y) in xs.iter().zip(ys.iter()) {
+                    self.received(x, y, false, parts, between);
+                }
+            }
+            (_, Ty::Never | Ty::Error(_)) => {}
+            _ if holds_param(declared) => {
+                let every = self
+                    .labeled(found)
+                    .every_label(&self.env.kind_labels, self.vars.reader());
+                *between = between.join(&every);
+            }
+            // A type without a type parameter below the top: its label is in `between`.
+            _ => {}
+        }
+    }
+
+    /// U4001 for the item or the value at `span`, of type `found`, that the built-in method
+    /// `callee` of a collection stores at a position of type `stored`, the join of the
+    /// position's type and `found`: it flows into that type, as an argument into a type
+    /// argument ([`Checker::type_argument_flows`]).
+    pub(crate) fn stored_flow(
+        &mut self,
+        callee: &str,
+        param: &str,
+        span: Span,
+        found: &Ty,
+        stored: &Ty,
+    ) {
+        self.flow(
+            span,
+            found,
+            stored,
+            &format!("parameter `{param}` of {callee}"),
+        );
+    }
+
     /// U4001 for the arguments of a call, once the whole call is typed so that type variables
     /// have their final labels.
     pub(crate) fn argument_flows(&mut self, callee: &str, checked: Vec<Checked<'a>>) {
@@ -1796,7 +1969,7 @@ impl<'a> Checker<'_, 'a, '_> {
             );
         }
         // T-Declassify: `pc ⊑ ℓ(to)` (`spec/07 §5` rule 2).
-        let to = def.result.base.top_label();
+        let to = def.result.base.top_label(LabelReader::Written);
         self.declassify_under_pc(span, callee, &to);
         self.via_on_host_bindings(def, callee, span);
         if let Some(fails) = &def.fails {
@@ -1831,11 +2004,8 @@ impl<'a> Checker<'_, 'a, '_> {
                     ),
                 );
             }
-            let decided = if plain {
-                self.ctx.pc.clone()
-            } else {
-                self.ctx.pc.join(&to)
-            };
+            let pc = self.ctx.pc.now(Why::Failure);
+            let decided = if plain { pc.clone() } else { pc.join(&to) };
             if decided.is_public() {
                 self.call_fails.insert(span, fails.clone());
             } else {
@@ -2101,7 +2271,7 @@ impl<'a> Checker<'_, 'a, '_> {
                 self.env.file_cap = cap.clone();
                 let entry = self.entry();
                 let site = if self.labels() {
-                    written.join(&self.ctx.pc)
+                    written.join(self.ctx.pc.now(Why::Entry))
                 } else {
                     cap
                 };
@@ -3081,7 +3251,7 @@ impl<'a> Checker<'_, 'a, '_> {
         let Some(expected) = expected else {
             return;
         };
-        let Ty::Kind(id, args) = self.shape_labeled(expected).unlabeled().clone() else {
+        let Ty::Kind(id, args) = self.resolve_unlabeled(expected).unlabeled().clone() else {
             return;
         };
         if id != kind {
@@ -3110,8 +3280,9 @@ impl<'a> Checker<'_, 'a, '_> {
     /// literal: with the symbolic labels that a returned value keeps
     /// ([`Checker::returned_hint`]).
     fn argument_hint(&self, ty: &Ty, bare: Ty, returned: bool) -> Ty {
-        if self.hints_symbols(returned) {
-            bare.with_label(&self.own_symbols(&ty.top_label()))
+        // An argument that is still a variable is no hint: `construct` drops it.
+        if self.hints_symbols(returned) && !matches!(ty.unlabeled(), Ty::Var(_)) {
+            bare.with_label(&self.own_symbols(&ty.top_label(self.vars.reader())))
         } else {
             bare
         }

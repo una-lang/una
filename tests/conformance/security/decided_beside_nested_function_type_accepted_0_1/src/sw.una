@@ -1,0 +1,30 @@
+-- test: in edition 0.1, a call of a generic function with an argument that a type parameter's values decide, given a function value whose parameter is itself a function type without an effect: accepted
+-- spec: spec/10 §5
+-- expect: ok
+module sw
+
+pub capability Log
+  op write(n: Int) -> Unit
+
+note(n: Int) -> Unit
+  uses @log: Log[write]
+=
+  @log.write(n)
+
+silent(n: Int) -> Unit = unit
+
+quiet(f: fn(Int) -> Unit) -> Int = 1
+
+takes(f: fn(Int) -> Unit uses @log: Log[write]) -> Int
+  uses @log: Log[write]
+=
+  1
+
+pure_takes(f: fn(Int) -> Unit uses @log: Log[write]) -> Int = 1
+
+h[U, W](k: fn(U) -> Int, v: U, flag: W) -> Int = 1
+
+pub g[T](a: T, b: T) -> Int
+  uses @log: Log[write]
+=
+  h(quiet, v: silent, flag: a == b)

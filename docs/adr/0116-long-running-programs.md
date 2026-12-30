@@ -1770,3 +1770,36 @@ The labels are the declared ones: a policy's `from` counts as it is declared, al
 **What changes for programs.** It makes `L_res` stricter, which the terms of the preview leave to an amendment (amendment of 2026-10-19). It is a soundness fix, with an entry of ADR 0121 rule 6. In a program with such a policy, the outcome of a deadline, a race or a tick outside the body of a `via`, and that of a `limiter`, a grant with limits or a reading of `Clock` in a `via` too, is refused where it goes to a place below what the `via` can hold, also when the request does not depend on that data. Outside the body of a `via`, an operation, or a call with effects, under a deadline or in a branch of a `first of` is refused too when it accepts less than that label, U4003 at the operation or U4002 at the call (`spec/27 §5` rule 8 and `§6` rule 8): every request there, when the label is above `internal`. When the code that the `via` reaches calls a function value, or gives a prelude function such as `map` a function that is not a lambda written there, what the `via` can hold counts as the top label (`spec/27 §11` rule 4), so all this holds with `public` data only too; the edit is to call the function itself, or to give `map` a lambda that calls it. The other edits: declare the `from` at the label that the calls give; let the policy release what the request needs, and make the request in the function that calls it; or make the request first, and give the policy its answer.
 
 **Cost.** Passes over the call graph, in the order of what P9 already takes, with a logarithm for its ordered maps.
+
+## Amendment (2026-12-29): how long a request has been left running, and the constructs of a `via`
+
+- Status: Accepted (2026-12-29) by the Owner (decisions 228 and 231). The accepted text above is unchanged; where the two differ, this amendment governs.
+- Applies to every edition that has the timing sites of this ADR (from `0.4`).
+- Adds to P9, "The label", and to steps 3 and 4 of section D. Extends the amendments of 2026-12-01 (#1804) and of 2026-12-26 (#3528).
+
+**The problem.** `L_res` labels whether a request was left running and when it started. What a later site meets also depends on how long ago that was, which is the time of the code that ran between them. So step 3 of section D, which says that the moment of a fork does not matter, does not hold for a construct that leaves a request behind. And in code that a `via` reaches, the types can say less than the data, so P2's `κ` can too.
+
+**The amendment.**
+
+1. **Sources.** A source is a `tasks` statement or a `first of` that can reach an operation of `Http`, and, in code that a `via` reaches and that can hold data above `internal`, each operation of `Http`.
+2. **The time since.** `L_res` also joins the label of the timing of the code that can run after a source and before a later timing site or tick of the same run:
+   - the order is that of the statements in the text;
+   - a loop, the parts of a task construct, the parts of one statement and the functions of a cycle of calls have no order here and count whole;
+   - a call counts what the function runs before its last site, after its first source, and between the two;
+   - `init`, the ticks of `step` and `on_stop` run in turn, as do the requests of a `serve` section and its `on_stop`;
+   - code whose body the checker does not see, and the call of a function value whose code is not known, count as `⊤`.
+
+   Counting whole gives the join of the labels of all that the code reaches, so it is never too low. There, a type parameter's label counts as what the calls give.
+3. **In a `via`,** the code of item 2 counts at all that the `via` can hold (`spec/27 §11` rule 4).
+4. **Readers that count this already.** A request on a limited grant (P11) and a reading of `Clock` keep their own rules.
+5. **The constructs of a `via`, for the rule of its timing sites.** Item 1 of the amendment of 2026-12-01 gives each timing site that the rule of a `via` function reads the label `conc(n) ⊔ ctx(e)` of P4. For that rule alone, `κ` of each construct in code that `via` functions reach is first joined with all that those `via` functions can hold (`spec/27 §11` rule 4), and `ctx` and `conc` follow from it. Every other reader of `κ`, `ctx` and `conc` keeps them as P2 to P4 give them. P5 does not hold of the raised `κ`: it follows what the `via` can hold, not what the parts read.
+
+In section D, step 3 holds for deadlines, turns and ticks, and not for what a source leaves running, which items 1 to 3 cover. Step 4 reads `L_res` with this amendment.
+
+**No fixpoint.** The outcome of a site can be a value of the code that item 2 counts, so `L_res` can raise the label it is computed from. Every step is a join, so one more round finds the same `L_res`. The checker holds each round to that and stops with an internal error (U8001) if it is not so.
+
+**What changes for programs.** `L_res` becomes stricter, which the terms of the preview leave to an amendment (amendment of 2026-10-19). It is a soundness fix, with an entry of ADR 0121 rule 6. The edits: do the work on such data before the request or after the last site, or keep the outcome at the label of the data. In a loop everything comes between, so there the program gives up the race, the deadline or the work on such data.
+
+**Alternatives considered.** The join over every function from which a source can be reached, without the order (refuses programs that do such work before the source); ending the abandoned work at the cancellation (changes what a cancellation does).
+
+**Cost.** O(1) for each expression checked; then O(V + E + N) joins over the call graph and the `N` steps recorded. For item 5, `ctx` and `conc` once more, O(V + E + F) joins.

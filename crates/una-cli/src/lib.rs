@@ -153,7 +153,7 @@ fn check_timed(
     })?;
     let mut verification = None;
     if tier == Tier::One && diagnostics.is_empty() {
-        let found = verification::tier_one_served(&package, &program, solving, timings)?;
+        let found = verification::tier_one_served(&package, &program, &pending, solving, timings)?;
         diagnostics.extend(found.diagnostics);
         verification = found.verification;
     }

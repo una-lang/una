@@ -1,0 +1,8 @@
+-- test: the other policy is called before the deadline, which then measures only the policy's own work: accepted
+-- spec: spec/07 §5
+-- expect: ok
+module app
+
+import release (waits)
+
+pub ask(n: Int) -> Int = waits(n)

@@ -1,0 +1,8 @@
+-- test: a lambda parameter without an annotation whose element type is known only after the body read it, with a label above `public`: reject
+-- spec: spec/07 §7
+-- expect: error U4001 at src/m.una:8:47
+module m
+
+seeded[T](start: T, f: fn(T) -> Int, next: fn(Int) -> T) -> Int = f(next(0)) + f(start)
+
+read(k: secret Int) -> Int = seeded([], f: fn(xs) -> xs.len, next: fn(n) -> [n + k])

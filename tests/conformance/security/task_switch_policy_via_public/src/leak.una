@@ -1,13 +1,13 @@
--- test: a policy call in a started task whose argument is `public` (#2214): its `via` passes a number of check points that only `public` data decide, so it is no site of spec/27 §8 rule 5 and the program is accepted, though each task holds a `secret` key; the prints follow the `public` index, whatever the key
+-- test: a policy call in a started task whose argument is `public` (#2214): its `via` passes a number of check points that only `public` data decide, so it is no site of spec/27 §8 rule 5 and the program is accepted, though each task holds a `secret` key; the prints come in the order of the `start`s, whatever the key: the call of a policy is one step for the other tasks (spec/27 §8 rule 2)
 -- spec: spec/27 §8
 -- grant: console
 -- expect: run-output "0"
--- expect: run-output "2"
--- expect: run-output "4"
--- expect: run-output "6"
 -- expect: run-output "1"
+-- expect: run-output "2"
 -- expect: run-output "3"
+-- expect: run-output "4"
 -- expect: run-output "5"
+-- expect: run-output "6"
 -- expect: run-output "7"
 module leak
 

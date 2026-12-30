@@ -1,0 +1,21 @@
+-- test: the value that joins branches whose labels come from the type arguments of a generic function has the labels of each branch: reject
+-- spec: spec/07 §7
+-- expect: error U4001 at src/m.una:14:3
+-- expect: error U4001 at src/m.una:21:3
+module m
+
+same[T](x: T) -> T = x
+
+decides[T: Eq](x: T, y: T) -> Bool = same(x == y)
+
+of_an_if(c: Bool, k: secret Int) -> Bool
+=
+  const found = if c then decides(k, y: 1) else false
+  found
+
+of_a_when(o: Option[Int], k: secret Int) -> Bool
+=
+  const found = when o
+    is Some(n) -> decides(n, y: 2)
+    is None -> decides(k, y: 2)
+  found

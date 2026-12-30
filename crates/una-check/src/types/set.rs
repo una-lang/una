@@ -56,7 +56,7 @@ impl Checker<'_, '_, '_> {
         }
         // Only a receiver of this type has its labels read (#3101).
         if !matches!(
-            self.shape_labeled(target_ty).unlabeled(),
+            self.resolve_unlabeled(target_ty).unlabeled(),
             Ty::Coll(Coll::Set, _)
         ) {
             return None;
@@ -70,6 +70,10 @@ impl Checker<'_, '_, '_> {
             .find(|(name, ..)| *name == method)
             .map(|(_, op, update, params)| (*op, *update, *params))?;
         let item = set_args.first().cloned().unwrap_or_else(Ty::error);
+        // Read with the receiver's type, before the arguments can solve a variable in it.
+        let shape_top = labeled
+            .top_label(self.vars.reader())
+            .join(&item.every_label(&self.env.kind_labels, self.vars.reader()));
         // `s.has(item: x)` is in the refinement language, as `s.len` is (ADR 0119 V5); every
         // other method of a set is outside it.
         if op != SetOp::Has {
@@ -157,7 +161,7 @@ impl Checker<'_, '_, '_> {
         let kinds = self.env.kind_labels.clone();
         // The items are the shape: every label of the item position is below the top label
         // (ADR 0119 IF2).
-        let top = labeled.top_label().join(&item.every_label(&kinds));
+        let top = shape_top;
         // The labels of the arguments that are items: `has`, `add`, `remove`, `with`,
         // `without` and `between` (IF2).
         let item_label = match op {
@@ -173,7 +177,9 @@ impl Checker<'_, '_, '_> {
             match other.unlabeled() {
                 Ty::Coll(Coll::Set, args) => {
                     let other_item = args.first().cloned().unwrap_or_else(Ty::error);
-                    let other_top = other.top_label().join(&other_item.every_label(&kinds));
+                    let other_top = other
+                        .top_label(self.vars.reader())
+                        .join(&other_item.every_label(&kinds, self.vars.reader()));
                     Some((other_item, other_top))
                 }
                 _ => None,
@@ -189,7 +195,9 @@ impl Checker<'_, '_, '_> {
             SetOp::Has => Ty::Bool.with_label(&top.join(&item_label)),
             // The binding's labels for an update; a value form raises them by the item's
             // below.
-            SetOp::With | SetOp::Without => set_of(item.clone()).with_label(&labeled.top_label()),
+            SetOp::With | SetOp::Without => {
+                set_of(item.clone()).with_label(&labeled.top_label(self.vars.reader()))
+            }
             SetOp::First | SetOp::Last => self
                 .prelude_kind_of("Option", vec![item.clone()])
                 .with_label(&top),
@@ -206,11 +214,10 @@ impl Checker<'_, '_, '_> {
                     }
                     None => item.clone(),
                 };
-                set_of(joined).with_label(&labeled.top_label().join(&other_top))
+                set_of(joined).with_label(&labeled.top_label(self.vars.reader()).join(&other_top))
             }
-            SetOp::Intersection | SetOp::Difference => {
-                set_of(item.clone()).with_label(&labeled.top_label().join(&other_top))
-            }
+            SetOp::Intersection | SetOp::Difference => set_of(item.clone())
+                .with_label(&labeled.top_label(self.vars.reader()).join(&other_top)),
             SetOp::IsSubset => Ty::Bool.with_label(&top.join(&other_top)),
         };
         if !update {
@@ -229,12 +236,12 @@ impl Checker<'_, '_, '_> {
             // above the set's top label is U4001 at the item (IF2, as `spec/21 §3` rule 4).
             let place = self.labeled(place_ty);
             let place_top = match place.unlabeled() {
-                Ty::Coll(Coll::Set, place_args) => {
-                    place_args.iter().fold(place.top_label(), |label, arg| {
-                        label.join(&arg.compared_label(&kinds))
-                    })
-                }
-                _ => place.top_label(),
+                Ty::Coll(Coll::Set, place_args) => place_args
+                    .iter()
+                    .fold(place.top_label(self.vars.reader()), |label, arg| {
+                        label.join(&arg.compared_label(&kinds, self.vars.reader()))
+                    }),
+                _ => place.top_label(self.vars.reader()),
             };
             // Label premises only where labels are checked: not in a `via` body (`spec/07 §6`
             // rule 6, #384).
@@ -253,8 +260,8 @@ impl Checker<'_, '_, '_> {
                     &place_top,
                 );
             }
-            let span = found.first().map_or(span, |(item_span, _)| *item_span);
-            self.rebind(target, place_ty, &result, span);
+            let at = found.first().map_or(span, |(item_span, _)| *item_span);
+            self.rebind_by_call(target, place_ty, &result, at, span);
         }
         Some(Ty::Unit)
     }

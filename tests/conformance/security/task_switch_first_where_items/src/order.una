@@ -1,0 +1,20 @@
+-- test: `first_where` over a list literal whose items are `secret` stops where its predicate first holds, and what it reads there is an item, so the labels of the items decide how many it visits: U4002 at the call (spec/27 §8 rule 5, #1684); the twin `security/task_switch_first_where_items_public` is accepted
+-- spec: spec/27 §8
+-- expect: error U4002 at src/order.una:10:15
+module order
+
+worker(k: Int, key: secret Int) -> Unit
+  uses @console: Console[print]
+=
+  for i in 0..<300
+    const f = [key, 2, 3].first_where(keep: fn(y: secret Int) -> true)
+    unit
+  @console.print("{k}")
+
+pub main() -> Unit
+  uses @console: Console[print]
+=
+  const key: secret Int = 90
+  tasks
+    for k in 0..<8
+      start worker(k, key: key)

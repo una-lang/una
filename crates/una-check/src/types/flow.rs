@@ -9,8 +9,9 @@ use super::Report;
 use super::authority::Pass;
 use super::check::Checker;
 use super::label::{Accepts, Label};
+use super::pc::{Pc, PcMark, PcRule, Why};
+use super::reader::LabelReader;
 use super::ty::{Flagged, FnUse, KindLabels, Refinement, ShowLabeled, Ty};
-use super::unify::ReadMode;
 
 /// `from ⊑ to`, where a symbolic label is below `to` only if `to` contains it or is `⊤`
 /// (`spec/07 §7` rule 8, ADR 0038 D3.2).
@@ -38,8 +39,9 @@ fn violation(
     covariant: bool,
     top: &Label,
     kinds: &KindLabels,
+    by: LabelReader<'_>,
 ) -> Option<(Label, Label, bool)> {
-    flow_violation(found, expected, covariant, top, kinds)
+    flow_violation(found, expected, covariant, top, kinds, by)
         .map(|found| (found.from, found.to, found.covariant))
 }
 
@@ -65,8 +67,9 @@ pub(crate) fn flow_violation(
     covariant: bool,
     top: &Label,
     kinds: &KindLabels,
+    by: LabelReader<'_>,
 ) -> Option<Violation> {
-    walk(found, expected, covariant, false, top, kinds)
+    walk(found, expected, covariant, false, top, kinds, by)
 }
 
 /// The walk of [`flow_violation`]; `invariant` says whether it is inside the reversed pass of
@@ -85,6 +88,7 @@ fn walk(
     invariant: bool,
     top: &Label,
     kinds: &KindLabels,
+    by: LabelReader<'_>,
 ) -> Option<Violation> {
     una_core::label_counters::flow_step();
     // A `Unit` value has one inhabitant, so it carries no information.
@@ -92,9 +96,9 @@ fn walk(
         return None;
     }
     let (from, to) = if covariant {
-        (found.top_label(), expected.top_label())
+        (found.top_label(by), expected.top_label(by))
     } else {
-        (expected.top_label(), found.top_label())
+        (expected.top_label(by), found.top_label(by))
     };
     if !below(&from, &to, top) {
         return Some(Violation {
@@ -104,7 +108,7 @@ fn walk(
             invariant,
         });
     }
-    let go = |x: &Ty, y: &Ty, covariant: bool| walk(x, y, covariant, invariant, top, kinds);
+    let go = |x: &Ty, y: &Ty, covariant: bool| walk(x, y, covariant, invariant, top, kinds, by);
     match (found.unlabeled(), expected.unlabeled()) {
         (Ty::List(x), Ty::List(y)) | (Ty::Dense(_, x), Ty::Dense(_, y)) => go(x, y, covariant),
         (Ty::Map(xk, xv), Ty::Map(yk, yv)) => {
@@ -123,7 +127,7 @@ fn walk(
                     // The pass before this one compared it both ways.
                     None
                 } else {
-                    go(x, y, covariant).or_else(|| walk(x, y, !covariant, true, top, kinds))
+                    go(x, y, covariant).or_else(|| walk(x, y, !covariant, true, top, kinds, by))
                 }
             })
         }
@@ -212,7 +216,7 @@ impl Checker<'_, '_, '_> {
     /// occurrence is the reported timing channel, and they keep their events (`spec/27 §5`
     /// rule 7).
     fn raised_pc(&self) -> bool {
-        let mut pc = self.ctx.pc.clone();
+        let mut pc = self.ctx.pc.now(Why::Mark).clone();
         if let Some(floor) = &self.ctx.floor {
             pc = pc.join(floor);
         }
@@ -244,8 +248,11 @@ impl Checker<'_, '_, '_> {
         if self.raised_pc() || !raise.is_public() {
             self.findings.quiet.insert(span);
             self.findings.hushed.insert(span);
-        } else if self.raised() {
-            self.findings.quiet.insert(span);
+        } else {
+            if self.raised() {
+                self.findings.quiet.insert(span);
+            }
+            self.keep_mark(PcMark::Site(span));
         }
     }
 
@@ -265,8 +272,11 @@ impl Checker<'_, '_, '_> {
         }
         if self.raised_pc() || !raise.is_public() {
             self.findings.quiet_calls.insert(span, callee);
-        } else if self.raised() {
-            self.findings.timing_calls.insert(span, callee);
+        } else {
+            if self.raised() {
+                self.findings.timing_calls.insert(span, callee);
+            }
+            self.keep_mark(PcMark::Call(span, callee));
         }
     }
 
@@ -279,8 +289,11 @@ impl Checker<'_, '_, '_> {
         }
         if self.raised_pc() {
             self.findings.quiet_ops.insert(span);
-        } else if self.raised() {
-            self.findings.timing_ops.insert(span);
+        } else {
+            if self.raised() {
+                self.findings.timing_ops.insert(span);
+            }
+            self.keep_mark(PcMark::Op(span));
         }
     }
 
@@ -297,38 +310,24 @@ impl Checker<'_, '_, '_> {
     /// [`Checker::labeled`], reading only the variables that decide it, not those below the top
     /// (#3101). O(S) for the resolution.
     pub(crate) fn top_of(&self, ty: &Ty) -> Label {
-        let label = self.shape_labeled(ty).top_label();
-        self.vars.note_top(ty);
-        label
+        self.vars.top_label(ty)
     }
 
     /// `ty` with its solved variables replaced, labels included, for a type that keeps the
     /// variables still unsolved, as a hint or an expected type that flows are checked against
     /// later: a solved watched variable replaced by its value is read, since the result keeps
     /// that value, and an unsolved one stays a variable, which is not read (#3101,
-    /// [`ReadMode::Bind`]).
+    /// [`super::unify::Vars::resolve_keeping`]).
     pub(crate) fn labeled_keeping(&self, ty: &Ty) -> Ty {
-        let saved = self.vars.set_mode(ReadMode::Bind);
-        let kept = self.labeled(ty);
-        self.vars.set_mode(saved);
-        kept
-    }
-
-    /// `ty` with its solved variables replaced, labels included, for its shape only: no label
-    /// of it is read, so a watched variable met is not recorded (#3101). A caller that computes
-    /// a label from a part of it calls [`Checker::labeled`] for that part instead.
-    pub(crate) fn shape_labeled(&self, ty: &Ty) -> Ty {
-        let saved = self.vars.set_mode(ReadMode::Off);
-        let shape = self.vars.resolve_labeled(ty);
-        self.vars.set_mode(saved);
-        shape
+        self.vars.resolve_keeping(ty)
     }
 
     /// The deep label of `ty`, its solved variables replaced: the join of every label at a
     /// position that holds data, the labels its kinds' fields declare included (`spec/07 §7`
     /// rule 3).
     pub(crate) fn deep(&self, ty: &Ty) -> Label {
-        self.labeled(ty).deep_label(&self.env.kind_labels)
+        self.labeled(ty)
+            .deep_label(&self.env.kind_labels, self.vars.reader())
     }
 
     /// The first answer checked in this declaration, in source order, that the binding labels
@@ -579,7 +578,7 @@ impl Checker<'_, '_, '_> {
     pub(crate) fn settle_flows(&mut self) {
         // The declaration is typed: from here on no resolution is a read of what the code
         // assumed, and the variables have their final labels (#3101).
-        self.vars.set_mode(ReadMode::Off);
+        self.vars.end_reads();
         if self.unsettled_flows.is_empty()
             && self.unsettled_reads.is_empty()
             && !self.vars.has_reads()
@@ -659,9 +658,14 @@ impl Checker<'_, '_, '_> {
                 .assumed
                 .replace_vars(&|var| self.vars.resolve_unlabeled(&Ty::Var(var)));
             let final_ty = self.labeled(&read.ty);
-            let Some((from, to, _)) =
-                violation(&final_ty, &assumed, true, &top, &self.env.kind_labels)
-            else {
+            let Some((from, to, _)) = violation(
+                &final_ty,
+                &assumed,
+                true,
+                &top,
+                &self.env.kind_labels,
+                self.vars.reader(),
+            ) else {
                 continue;
             };
             refused.insert(place);
@@ -700,9 +704,14 @@ impl Checker<'_, '_, '_> {
                 None => self.vars.resolve_unlabeled(&Ty::Var(var)),
                 Some(value) => self.labeled(value),
             };
-            let Some((from, to, _)) =
-                violation(&final_ty, &read_ty, true, &top, &self.env.kind_labels)
-            else {
+            let Some((from, to, _)) = violation(
+                &final_ty,
+                &read_ty,
+                true,
+                &top,
+                &self.env.kind_labels,
+                self.vars.reader(),
+            ) else {
                 continue;
             };
             // Every parameter that shares the variable receives the risen labels, and the
@@ -902,21 +911,34 @@ impl Checker<'_, '_, '_> {
         // (`summary::raise_at`), is not checked again: settling `?v` here reads `v`, recorded
         // as for any other label the code computes (#3101, review 1, High).
         let checked_again = found.flags().var || expected.flags().var;
-        let saved = checked_again.then(|| self.vars.set_mode(ReadMode::Off));
-        let (found_ty, expected_ty) = (self.labeled(found), self.labeled(expected));
-        if let Some(saved) = saved {
-            self.vars.set_mode(saved);
-        }
+        let (found_ty, expected_ty) = if checked_again {
+            (
+                self.vars.resolve_again(found),
+                self.vars.resolve_again(expected),
+            )
+        } else {
+            (self.labeled(found), self.labeled(expected))
+        };
+        let by = if checked_again {
+            LabelReader::Again(&self.vars)
+        } else {
+            self.vars.reader()
+        };
         let top = self.top();
-        let Some((from, to, covariant)) =
-            violation(&found_ty, &expected_ty, true, &top, &self.env.kind_labels)
-        else {
+        let Some((from, to, covariant)) = violation(
+            &found_ty,
+            &expected_ty,
+            true,
+            &top,
+            &self.env.kind_labels,
+            by,
+        ) else {
             // A variable of the declaration in either type may still be raised by what comes
             // later, as the call that applies a generic call's function result at once or the
             // call it is an argument of: a solved variable keeps the join of every type it
             // meets (`spec/07 §7` rule 1). The flow is then checked again with the final labels
             // (#2793).
-            if found.flags().var || expected.flags().var {
+            if checked_again {
                 self.unsettled_flows.push(UnsettledFlow {
                     span,
                     found: found.clone(),
@@ -986,7 +1008,7 @@ impl Checker<'_, '_, '_> {
         if matches!(expected.unlabeled(), Ty::Unit) {
             return;
         }
-        let allowed = expected.top_label();
+        let allowed = expected.top_label(self.vars.reader());
         if below(label, &allowed, &self.top()) {
             return;
         }
@@ -1003,19 +1025,17 @@ impl Checker<'_, '_, '_> {
 
     /// The program counter inside the branches of a construct whose condition at `span` has
     /// label `label`, and the value raise; returns the saved program counter.
-    pub(crate) fn raise_pc(&mut self, label: &Label, span: Span) -> (Label, Option<Span>) {
-        let saved = (self.ctx.pc.clone(), self.ctx.pc_from);
+    pub(crate) fn raise_pc(&mut self, label: &Label, span: Span) -> Pc {
+        let saved = self.ctx.pc.clone();
         if !label.is_public() {
-            self.ctx.pc = self.ctx.pc.join(label);
-            self.ctx.pc_from = Some(span);
+            self.ctx.pc = saved.raised(label, Some(span));
         }
         saved
     }
 
     /// Restores the program counter that [`Checker::raise_pc`] saved.
-    pub(crate) fn restore_pc(&mut self, saved: (Label, Option<Span>)) {
-        self.ctx.pc = saved.0;
-        self.ctx.pc_from = saved.1;
+    pub(crate) fn restore_pc(&mut self, saved: Pc) {
+        self.ctx.pc = saved;
     }
 
     /// U4002: `what` fails, which is allowed only under a `public` program counter
@@ -1025,47 +1045,10 @@ impl Checker<'_, '_, '_> {
         if !self.labels() {
             return;
         }
-        let mut label = self.ctx.pc.clone();
-        let mut from = self.ctx.pc_from;
-        if let Some((value, value_span)) = extra
-            && !value.is_public()
-        {
-            label = label.join(value);
-            from = from.or(Some(value_span));
-        }
-        if label.is_public() {
-            return;
-        }
-        let mut diagnostic = self.report.make(
-            Code::U4002,
-            span,
-            format!(
-                "{what} depends on `{label}` data, so its failure would reveal it; return a labeled value instead of failing"
-            ),
-        );
-        if let Some(from) = from
-            && from != span
-        {
-            diagnostic
-                .related
-                .push(self.report.related(from, "the labeled condition"));
-        }
-        // ADR 0098: a policy call whose `via` would fail publicly but for a `Keys` handler
-        // named elsewhere says where, so the reason is not hidden.
-        if let Some((_, call)) = extra
-            && let Some((at, note)) = self.via_notes.get(&call)
-        {
-            diagnostic
-                .related
-                .push(self.report.related(*at, note.clone()));
-        }
-        self.name_answer(
-            &mut diagnostic,
-            Carrier::Condition,
-            &label,
-            &Label::public(),
-        );
-        self.report.push(diagnostic);
+        let public = Label::public();
+        let (value, call) = extra.map_or((&public, None), |(value, at)| (value, Some(at)));
+        let what = what.into();
+        self.pc_rule(span, PcRule::Fail { what, call }, value, call);
     }
 
     /// The code checked, for the highest program counter it can be entered under (S-14,
@@ -1113,22 +1096,18 @@ impl Checker<'_, '_, '_> {
         if !self.labels() {
             return;
         }
-        let pc = self.ctx.pc.join(value);
-        let a = article(&pc.to_string());
-        let action = if installed { "installed" } else { "called" };
-        if fails && !pc.is_public() {
-            self.under_pc(
-                span,
-                format!(
-                    "{callee} can fail, and it is {action} under {a} `{pc}` condition, which would be revealed"
-                ),
-                Some((&pc, &Label::public())),
-            );
-            return;
+        if fails {
+            let callee = callee.into();
+            if !self.pc_rule(span, PcRule::Fails { callee, installed }, value, None) {
+                return;
+            }
         }
         if uses.is_empty() {
             return;
         }
+        let pc = self.ctx.pc.now(Why::Effect).join(value);
+        let a = article(&pc.to_string());
+        let action = if installed { "installed" } else { "called" };
         let floor = self.ctx.floor.clone();
         let effect_pc = floor.as_ref().map_or_else(|| pc.clone(), |f| pc.join(f));
         // ADR 0117 IF2: inside `e within d`, the timing floor raises it too.
@@ -1200,7 +1179,7 @@ impl Checker<'_, '_, '_> {
     /// labeled answer the condition carries (ADR 0094 rule 7).
     fn under_pc(&mut self, span: Span, message: String, flow: Option<(&Label, &Label)>) {
         let mut diagnostic = self.report.make(Code::U4002, span, message);
-        if let Some(from) = self.ctx.pc_from {
+        if let Some(from) = self.ctx.pc.from() {
             diagnostic
                 .related
                 .push(self.report.related(from, "the labeled condition"));
@@ -1210,28 +1189,16 @@ impl Checker<'_, '_, '_> {
         }
         self.report.push(diagnostic);
     }
+
     /// U4002: a policy that lowers data to `to`, called under a program counter above it
     /// (`spec/07 §5` rule 2, T-Declassify).
     pub(crate) fn declassify_under_pc(&mut self, span: Span, callee: &str, to: &Label) {
-        if !self.labels() || self.ctx.pc.flows_to(to) {
+        if !self.labels() {
             return;
         }
-        let pc = self.ctx.pc.clone();
-        let a = article(&pc.to_string());
-        let mut diagnostic = self.report.make(
-            Code::U4002,
-            span,
-            format!(
-                "{callee} lowers data to `{to}`, and it is called under {a} `{pc}` condition, which its result would reveal"
-            ),
-        );
-        if let Some(from) = self.ctx.pc_from {
-            diagnostic
-                .related
-                .push(self.report.related(from, "the labeled condition"));
-        }
-        self.name_answer(&mut diagnostic, Carrier::Condition, &pc, to);
-        self.report.push(diagnostic);
+        let (callee, to) = (callee.into(), to.clone());
+        let rule = PcRule::Release { callee, to };
+        self.pc_rule(span, rule, &Label::public(), None);
     }
 
     /// U4005: the `via` function `id` of a policy is used at `span` other than through its
@@ -1276,8 +1243,9 @@ impl Checker<'_, '_, '_> {
             return;
         }
         // ADR 0038 D3.3: no capability operation under a symbolic program counter.
-        if symbolic(&self.ctx.pc) {
-            let pc = self.ctx.pc.clone();
+        let own = self.ctx.pc.now(Why::Effect).clone();
+        if symbolic(&own) {
+            let pc = own;
             let a = article(&pc.to_string());
             self.under_pc(
                 span,
@@ -1290,16 +1258,14 @@ impl Checker<'_, '_, '_> {
         }
         let Some(accepts) = accepts else {
             // It accepts any label, but no operation runs under a symbolic depth floor either.
-            let (pc, top) = (self.ctx.pc.clone(), self.top());
-            self.depth_effect(span, &pc, &top);
+            let top = self.top();
+            self.depth_effect(span, &own, &top);
             return;
         };
         // ADR 0038 D4: in a handler operation body, the effect floor raises the program
         // counter to the operation's `accepts`.
         let floor = self.ctx.floor.clone();
-        let floored = floor
-            .as_ref()
-            .map_or_else(|| self.ctx.pc.clone(), |f| self.ctx.pc.join(f));
+        let floored = floor.as_ref().map_or_else(|| own.clone(), |f| own.join(f));
         // ADR 0117 IF2: inside `e within d`, the timing floor raises it too.
         let timing = self.ctx.timing.clone();
         let pc = timing
@@ -1339,7 +1305,7 @@ impl Checker<'_, '_, '_> {
         }
         if !pc.flows_to(accepts) {
             let message = match floor {
-                Some(floor) if self.ctx.pc.flows_to(accepts) => format!(
+                Some(floor) if own.flows_to(accepts) => format!(
                     "{what} accepts `{accepts}` data, and it runs in an operation body whose callers may pass `{floor}` data, which it would reveal"
                 ),
                 _ => format!(
@@ -1348,18 +1314,19 @@ impl Checker<'_, '_, '_> {
                 ),
             };
             let mut diagnostic = self.report.make(Code::U4003, span, message);
-            if let Some(from) = self.ctx.pc_from {
+            if let Some(from) = self.ctx.pc.from() {
                 diagnostic
                     .related
                     .push(self.report.related(from, "the labeled condition"));
             }
-            let at = self.ctx.pc.clone();
-            self.name_answer(&mut diagnostic, Carrier::Condition, &at, accepts);
+            self.name_answer(&mut diagnostic, Carrier::Condition, &own, accepts);
             self.report.push(diagnostic);
             return;
         }
         for (arg_span, ty) in args {
-            let label = self.labeled(ty).sent_label(true, &self.env.kind_labels);
+            let label =
+                self.labeled(ty)
+                    .sent_label(true, &self.env.kind_labels, self.vars.reader());
             if !below(&label, accepts, &self.top()) {
                 let residue = self.residue_clause_for(&label, accepts);
                 let mut diagnostic = self.report.make(
@@ -1410,7 +1377,7 @@ impl Checker<'_, '_, '_> {
 
 /// The indefinite article before a label written in a message: `an internal`, `a secret`
 /// (R-034).
-fn article(label: &str) -> &'static str {
+pub(crate) fn article(label: &str) -> &'static str {
     match label.chars().next() {
         Some('a' | 'e' | 'i' | 'o' | 'u' | 'A' | 'E' | 'I' | 'O' | 'U') => "an",
         _ => "a",

@@ -1,0 +1,50 @@
+-- test: the work between the race and the deadline is in the `via` of a policy that holds a `public` constant: accepted
+-- spec: spec/26 §7
+-- expect: ok
+module app
+
+import release (spent)
+import std.host (Console)
+import std.time (millisecond)
+
+count(n: Int) -> Int
+=
+  var t = 0
+  for i in 0..<n
+    t = if t > 1000 then 0 else t + 1
+  t
+
+spin(n: Int) -> Int
+=
+  var t: Int = 0
+  for i in 0..<n
+    t = if t > 1000 then 0 else t + 1
+  t
+
+fetch(n: Int) -> internal Int
+  uses @http: Http[get]
+=
+  const r = attempt @http.get("https://api.example.com/{n}", headers: [], key_name: None)
+  if r.is_ok() then 1 else 0
+
+raced() -> Int
+  uses @http: Http[get]
+=
+  const x = first of
+    count(1000)
+    fetch(1)
+  0
+
+in_time() -> internal Bool
+=
+  const r = attempt count(3000) within 15 * millisecond
+  r.is_ok()
+
+pub main() -> Unit
+  uses @console: Console[print]
+  uses @http: Http[get]
+=
+  const a = raced()
+  const p = spent(5)
+  const ok: internal Bool = in_time()
+  @console.print("done")

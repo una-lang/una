@@ -1,0 +1,50 @@
+-- test: a method that updates a collection in place gives the collection a new value, and the refinement of its kind is refuted at the call when a guard leaves room for one item too many
+-- spec: spec/17 §5
+-- expect: error U5001 at src/edit_refined.una:14:5
+-- expect: error U5001 at src/edit_refined.una:24:5
+-- expect: error U5001 at src/edit_refined.una:35:5
+-- expect: error U5001 at src/edit_refined.una:47:5
+module edit_refined
+
+pub kind Shelf = Map[Int, Int] where it.len <= 9
+
+pub to_shelf(edit p: Shelf, x: Int) -> Bool
+=
+  if p.len < 10
+    edit p.set(key: x, value: x)
+    true
+  else
+    false
+
+pub kind Rest = Map[Int, Int] where it.len >= 1
+
+pub to_rest(edit p: Rest, x: Int) -> Bool
+=
+  if p.len > 0
+    edit p.remove(key: x)
+    true
+  else
+    false
+
+pub kind Desk
+  shelf: Shelf
+
+pub in_field(edit d: Desk, x: Int) -> Bool
+=
+  if d.shelf.len < 10
+    edit d.shelf.set(key: x, value: x)
+    true
+  else
+    false
+
+pub kind Pos = Int where it > 0
+
+pub kind Few = Map[Int, Pos] where it.len <= 9
+
+pub both(edit p: Few, x: Pos) -> Bool
+=
+  if p.len < 10
+    edit p.set(key: 1, value: x)
+    true
+  else
+    false

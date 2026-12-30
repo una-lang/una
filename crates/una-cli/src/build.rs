@@ -83,6 +83,7 @@ pub(crate) fn build_command(
         let found = tier_one_timed(
             &package,
             &analysis.program,
+            &analysis.pending,
             &options.solving,
             options.timings,
         );
@@ -347,6 +348,12 @@ pub(crate) fn build_command(
             && let Some(object) = meta.as_object_mut()
         {
             object.insert("task_chain".to_owned(), json!(analysis.program.task_chain));
+        }
+        // `E`, below which the executable refuses a `--max-depth`, as `una run` does.
+        if analysis.program.run_chain > 0
+            && let Some(object) = meta.as_object_mut()
+        {
+            object.insert("run_chain".to_owned(), json!(analysis.program.run_chain));
         }
         // The declared budget, which `--max-memory` may lower, never raise (ADR 0109 rule 4).
         if let (Some(max_memory), Some(object)) = (manifest.max_memory, meta.as_object_mut()) {

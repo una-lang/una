@@ -1,7 +1,7 @@
 //! The report's `task switch` entries (`spec/13 §6`, `spec/27 §8` rule 5, #1708) over every
 //! refused `task_switch_*` conformance case: its `internal` twin, `secret` relabeled
 //! `internal`, is accepted and lists a `task switch` at `internal` exactly where the case is
-//! U4002, and its `public` twin, the labels removed, lists none (a package with a `serve`
+//! U4002, but for the argument of a policy call, which makes no entry (rule 2), and its `public` twin, the labels removed, lists none (a package with a `serve`
 //! section has none: its requests are `internal`). No native build. Every package
 //! lies below a sealed directory (#1560).
 
@@ -127,7 +127,14 @@ fn the_internal_twin_of_each_refused_case_lists_its_sites_and_the_public_one_non
         cases += 1;
         let internal = base.join(format!("{name}_internal"));
         twin(&case, &internal, "internal ");
-        assert_eq!(listed(&internal, &name), sites, "{name}: internal twin");
+        // What a `via` does with its argument is one step for the other tasks: refused above
+        // `internal` for its depth, not listed at `internal`.
+        let expected = if name == "task_switch_policy_via" {
+            Sites::new()
+        } else {
+            sites
+        };
+        assert_eq!(listed(&internal, &name), expected, "{name}: internal twin");
         // A request is `internal` whatever the code says (`spec/31 §1`), so a package with a
         // `serve` section has no `public` twin.
         let manifest = std::fs::read_to_string(case.join("ita.una")).unwrap();

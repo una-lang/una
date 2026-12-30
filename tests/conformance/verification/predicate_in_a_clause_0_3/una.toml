@@ -1,0 +1,4 @@
+[package]
+name = "predicate_in_a_clause_0_3"
+version = "0.1.0"
+edition = "0.3"

@@ -620,7 +620,12 @@ pub(crate) fn report_command(
             stderr,
         );
     }
-    let found = tier_one(&package, &analysis.program, &options.solving);
+    let found = tier_one(
+        &package,
+        &analysis.program,
+        &analysis.pending,
+        &options.solving,
+    );
     let Some(verification) = found.verification else {
         return report_unverified(
             &found.diagnostics,

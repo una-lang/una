@@ -1,0 +1,180 @@
+-- test: a method that updates a collection in place gives the collection a new value, and the refinement of its kind is refuted at the call when a guard leaves room for one item too many
+-- spec: spec/17 §5
+-- expect: error U5001 at src/edit_refined.una:29:5
+-- expect: error U5001 at src/edit_refined.una:39:5
+-- expect: error U5001 at src/edit_refined.una:49:5
+-- expect: error U5001 at src/edit_refined.una:59:5
+-- expect: error U5001 at src/edit_refined.una:69:5
+-- expect: error U5001 at src/edit_refined.una:79:5
+-- expect: error U5001 at src/edit_refined.una:89:5
+-- expect: error U5001 at src/edit_refined.una:99:5
+-- expect: error U5001 at src/edit_refined.una:109:5
+-- expect: error U5001 at src/edit_refined.una:119:5
+-- expect: error U5001 at src/edit_refined.una:129:5
+-- expect: error U5001 at src/edit_refined.una:139:5
+-- expect: error U5001 at src/edit_refined.una:151:5
+-- expect: error U5001 at src/edit_refined.una:152:5
+-- expect: error U5001 at src/edit_refined.una:164:5
+-- expect: error U5001 at src/edit_refined.una:172:3
+-- expect: error U5001 at src/edit_refined.una:179:7
+module edit_refined
+
+import std.collections (HashMap, HashSet, PriorityQueue, Queue, Set, Stack)
+
+pub kind Pile = Stack[Int] where it.len <= 9
+
+pub to_pile(edit p: Pile, x: Int) -> Bool
+=
+  if p.len < 10
+    edit p.push(item: x)
+    true
+  else
+    false
+
+pub kind Line = Queue[Int] where it.len <= 9
+
+pub to_line(edit p: Line, x: Int) -> Bool
+=
+  if p.len < 10
+    edit p.push(item: x)
+    true
+  else
+    false
+
+pub kind Front = Queue[Int] where it.len <= 9
+
+pub to_front(edit p: Front, x: Int) -> Bool
+=
+  if p.len < 10
+    edit p.push_front(item: x)
+    true
+  else
+    false
+
+pub kind Names = Set[Int] where it.len <= 9
+
+pub to_names(edit p: Names, x: Int) -> Bool
+=
+  if p.len < 10
+    edit p.add(item: x)
+    true
+  else
+    false
+
+pub kind Codes = HashSet[Int] where it.len <= 9
+
+pub to_codes(edit p: Codes, x: Int) -> Bool
+=
+  if p.len < 10
+    edit p.add(item: x)
+    true
+  else
+    false
+
+pub kind Stock = HashMap[Int, Int] where it.len <= 9
+
+pub to_stock(edit p: Stock, x: Int) -> Bool
+=
+  if p.len < 10
+    edit p.set(key: x, value: x)
+    true
+  else
+    false
+
+pub kind Shelf = Map[Int, Int] where it.len <= 9
+
+pub to_shelf(edit p: Shelf, x: Int) -> Bool
+=
+  if p.len < 10
+    edit p.set(key: x, value: x)
+    true
+  else
+    false
+
+pub kind Wait = PriorityQueue[Int, Int] where it.len <= 9
+
+pub to_wait(edit p: Wait, x: Int) -> Bool
+=
+  if p.len < 10
+    edit p.push(item: x, priority: 1)
+    true
+  else
+    false
+
+pub kind Kept = Set[Int] where it.len >= 1
+
+pub to_kept(edit p: Kept, x: Int) -> Bool
+=
+  if p.len > 0
+    edit p.remove(item: x)
+    true
+  else
+    false
+
+pub kind Left = HashSet[Int] where it.len >= 1
+
+pub to_left(edit p: Left, x: Int) -> Bool
+=
+  if p.len > 0
+    edit p.remove(item: x)
+    true
+  else
+    false
+
+pub kind Rest = Map[Int, Int] where it.len >= 1
+
+pub to_rest(edit p: Rest, x: Int) -> Bool
+=
+  if p.len > 0
+    edit p.remove(key: x)
+    true
+  else
+    false
+
+pub kind Gone = HashMap[Int, Int] where it.len >= 1
+
+pub to_gone(edit p: Gone, x: Int) -> Bool
+=
+  if p.len > 0
+    edit p.remove(key: x)
+    true
+  else
+    false
+
+pub kind Desk
+  pile: Pile
+  shelf: Shelf
+
+pub in_field(edit d: Desk, x: Int) -> Bool
+=
+  if d.pile.len < 10 and d.shelf.len < 10
+    edit d.pile.push(item: x)
+    edit d.shelf.set(key: x, value: x)
+    true
+  else
+    false
+
+pub kind Pos = Int where it > 0
+
+pub kind Few = Stack[Pos] where it.len <= 9
+
+pub both(edit p: Few, x: Pos) -> Bool
+=
+  if p.len < 10
+    edit p.push(item: x)
+    true
+  else
+    false
+
+pub lent(edit p: Pile, x: Int) -> Unit
+  requires p.len < 10
+=
+  edit p.push(item: x)
+
+pub filled(first: Pile, count: Int) -> Pile
+=
+  var p: Pile = first
+  for i in 0..<count
+    if p.len < 10
+      edit p.push(item: i)
+  p

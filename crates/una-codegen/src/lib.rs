@@ -617,6 +617,8 @@ const RUNTIME: &[(&str, usize, bool)] = &[
     ("una_rt_ever_end", 0, false),
     ("una_rt_quiet_enter", 1, false),
     ("una_rt_quiet_leave", 1, false),
+    ("una_rt_policy_enter", 0, false),
+    ("una_rt_policy_leave", 0, false),
     ("una_rt_op_code", 2, true),
     ("una_rt_fixed", 4, true),
     ("una_rt_decimal", 5, true),
@@ -915,6 +917,10 @@ struct Emitter<'p> {
     hashing: bool,
     /// Whether a task construct or a `for ever` was compiled ([`Described::threads`]).
     threads: bool,
+    /// Whether the program can run started tasks, by a `tasks` statement or the driver of a
+    /// `serve` section: only then does a policy call tell the runtime where it begins and
+    /// ends, since it is one step for other tasks (`spec/27 §8` rule 2).
+    started_tasks: bool,
     /// The largest frame of the functions defined so far (`spec/27 §4` rule 1, #1152).
     frames: FrameBound,
     /// Whether an operation of `Http` was compiled: the C `main` then calls
@@ -973,6 +979,7 @@ impl<'p> Emitter<'p> {
             ops: Vec::new(),
             hashing: false,
             threads: false,
+            started_tasks: una_core::has_tasks(program),
             frames: FrameBound::new(),
             http: false,
             serve: false,

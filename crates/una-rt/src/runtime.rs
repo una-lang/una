@@ -663,6 +663,10 @@ pub struct Meta {
     /// amendment of 2026-12-11, C): the run refuses a `--task-depth` below it before `main`
     /// starts. `None` when the description gives none, as for a program that starts no task.
     pub task_chain: Option<usize>,
+    /// `E`, the same chain counted from the start of the run: the run refuses a
+    /// `--max-depth` below it before `main` starts. `None` when the description gives none, as for
+    /// a program that starts no task, or in an executable built before the description had it.
+    pub run_chain: Option<usize>,
 }
 
 /// The largest frame bound a description may give (`spec/27 §4` rule 1): the guard region
@@ -876,9 +880,19 @@ impl Meta {
             })?),
             None => None,
         };
+        // The same for `E`, up to the default `--max-depth`.
+        let run_chain = match value.get("run_chain") {
+            Some(chain) => Some(
+                usize::try_from(chain.as_u64()?)
+                    .ok()
+                    .filter(|chain| (1..=una_interp::DEFAULT_MAX_DEPTH).contains(chain))?,
+            ),
+            None => None,
+        };
         Some(Meta {
             frame_bound,
             task_chain,
+            run_chain,
             stops,
             tasks,
             elision,
@@ -1283,6 +1297,9 @@ pub(crate) struct TaskTemplate {
     /// The `quiet` count of the task that runs the block or starts the task (S-39): a task
     /// runs under the program counter of its `start` (`spec/27 §7` rule 3).
     quiet: u32,
+    /// How many policy calls that task is in, which its tasks start in and never leave
+    /// ([`Hot::in_policy`]).
+    in_policy: usize,
     /// Its `hushed` count (S-42).
     pub(crate) hushed: u32,
     /// Its `raised` count (D): that of the task that runs the block or the `start`, at it
@@ -1344,7 +1361,7 @@ impl State {
     /// An executable's scheduler is made before `main`, its threads started (#1145); one is
     /// made here, its threads started on demand, only for code without that start, as tests.
     pub(crate) fn for_tasks(&mut self, site: usize) -> TaskTemplate {
-        let depth = HOT.with(|hot| hot.depth.get());
+        let (depth, in_policy) = HOT.with(|hot| (hot.depth.get(), hot.in_policy.get()));
         let left = self.max_depth.saturating_sub(depth);
         let concurrency = self.concurrency;
         let sched = Arc::clone(
@@ -1378,6 +1395,7 @@ impl State {
             shared: Arc::clone(&self.shared),
             streaming: false,
             quiet: self.quiet,
+            in_policy,
             hushed: self.hushed,
             raised: self.raised,
             silent: self.silent,
@@ -1910,6 +1928,11 @@ struct Hot {
     active: Cell<bool>,
     /// The current call depth, its one copy.
     depth: Cell<usize>,
+    /// How many policy calls the task is in, those of the task that started it at its `start`
+    /// included, its one copy. Under virtual time, while one is, no check point counts toward
+    /// the turn and a started task is held (`spec/27 §8` rule 2); the real clock does not read
+    /// it. It is the task's, never the worker's: [`swap_slots`] swaps it.
+    in_policy: Cell<usize>,
     max_depth: Cell<usize>,
     stack_base: Cell<usize>,
     stack_budget: Cell<usize>,
@@ -1950,6 +1973,7 @@ impl Hot {
         Hot {
             active: Cell::new(false),
             depth: Cell::new(0),
+            in_policy: Cell::new(0),
             max_depth: Cell::new(0),
             stack_base: Cell::new(0),
             stack_budget: Cell::new(0),
@@ -2010,9 +2034,9 @@ impl Hot {
 pub(crate) struct Slots {
     state: Option<State>,
     active: bool,
-    /// `Hot`'s depth, max_depth, stack_base, stack_budget, stack_charged, mem_ceiling, shielded
-    /// and flags.
-    hot: [usize; 8],
+    /// `Hot`'s depth, max_depth, stack_base, stack_budget, stack_charged, mem_ceiling, shielded,
+    /// flags and in_policy.
+    hot: [usize; 9],
     guarded: bool,
     panicked: Option<String>,
     /// [`ENDED_CHARGE`].
@@ -2029,7 +2053,7 @@ impl Default for Slots {
         Slots {
             state: None,
             active: false,
-            hot: [0, 0, 0, 0, 0, usize::MAX, 0, 0],
+            hot: [0, 0, 0, 0, 0, usize::MAX, 0, 0, 0],
             guarded: false,
             panicked: None,
             ended: 0,
@@ -2078,6 +2102,7 @@ pub(crate) fn swap_slots(slots: &mut Slots) {
             &hot.mem_ceiling,
             &hot.shielded,
             &hot.flags,
+            &hot.in_policy,
         ];
         for (cell, saved) in cells.into_iter().zip(slots.hot.iter_mut()) {
             *saved = cell.replace(*saved);
@@ -2111,6 +2136,7 @@ fn mem_ceiling(baseline: usize, max_memory: usize) -> usize {
 fn install(state: State, depth: usize) {
     HOT.with(|hot| {
         hot.depth.set(depth);
+        hot.in_policy.set(0);
         hot.max_depth.set(state.max_depth);
         hot.stack_base.set(state.stack_base);
         hot.stack_budget.set(state.stack_budget);
@@ -2155,6 +2181,7 @@ fn take_state(cell: &mut Option<State>) -> Option<State> {
     HOT.with(|hot| {
         hot.active.set(false);
         hot.depth.set(0);
+        hot.in_policy.set(0);
         hot.max_depth.set(0);
         hot.stack_base.set(0);
         hot.stack_budget.set(0);
@@ -2304,6 +2331,26 @@ pub fn quiet_leave(hush: bool) {
     });
 }
 
+/// Enters the call of a policy, once the call's own check point is counted: until
+/// [`policy_leave`], the call is one step for the other tasks under virtual time (`spec/27 §8`
+/// rule 2). O(1), with no borrow of the state.
+pub fn policy_enter() {
+    HOT.with(|hot| hot.in_policy.set(hot.in_policy.get().saturating_add(1)));
+}
+
+/// Leaves the call of a policy, on every way out of it: the compiled `via` returned, with a
+/// value, a failure or a stop. It takes back what [`policy_enter`] added, so a call inside
+/// another one, or in a task that one started, leaves that one in progress. O(1).
+pub fn policy_leave() {
+    HOT.with(|hot| hot.in_policy.set(hot.in_policy.get().saturating_sub(1)));
+}
+
+/// Whether the task that runs is in the call of a policy, its own or that of the task that
+/// started it. O(1), with no borrow of the state.
+pub(crate) fn in_policy() -> bool {
+    HOT.with(|hot| hot.in_policy.get() > 0)
+}
+
 /// Under virtual time the run follows the interpreter's schedule, on one worker whatever
 /// `--workers` asks (ADR 0117 rule 12). O(1).
 fn one_worker_under_virtual_time(options: &mut Options) {
@@ -2403,10 +2450,15 @@ pub fn start(args: &[String], meta: &str, entry: impl FnOnce() -> i64 + Send + '
         return USAGE;
     }
     // ADR 0117 amendment of 2026-12-11 (C): a `--task-depth` below `D`, given or lowered with
-    // `--max-depth`, as in `una run`.
-    if let Some(message) = meta.task_chain.and_then(|chain| {
+    // `--max-depth`, as in `una run`; then a `--max-depth` below `E`.
+    let task_refused = meta.task_chain.and_then(|chain| {
         una_interp::concurrency::chain_refused(options.concurrency.task_depth, chain)
-    }) {
+    });
+    let refused = task_refused.or_else(|| {
+        meta.run_chain
+            .and_then(|chain| una_interp::concurrency::run_chain_refused(options.max_depth, chain))
+    });
+    if let Some(message) = refused {
         let _ = writeln!(stderr, "error: {message}");
         return USAGE;
     }
@@ -3507,6 +3559,7 @@ pub(crate) fn enter_task(template: &TaskTemplate, path: String, entry: Cancel) {
     };
     state.stack_base = stack_position();
     install(state, template.depth);
+    HOT.with(|hot| hot.in_policy.set(template.in_policy));
     crate::deadline::adopt(template.deadline.clone());
 }
 
@@ -3894,6 +3947,24 @@ mod tests {
     }
 
     #[test]
+    fn the_count_of_policy_calls_is_the_task_s_and_a_leave_takes_back_one() {
+        // `spec/27 §8` rule 2: a call inside another one leaves that one in progress, and the
+        // count goes with the task when its worker runs another.
+        assert!(!in_policy());
+        policy_enter();
+        policy_enter();
+        policy_leave();
+        assert!(in_policy());
+        let mut parked = Slots::default();
+        swap_slots(&mut parked);
+        assert!(!in_policy());
+        swap_slots(&mut parked);
+        assert!(in_policy());
+        policy_leave();
+        assert!(!in_policy());
+    }
+
+    #[test]
     #[cfg_attr(miri, ignore = "reads the stack pointer, which Miri cannot")]
     fn the_stack_charge_measures_the_stack_not_where_a_local_was_moved() {
         // #3222: with una-rt built with AddressSanitizer and fake frames on (Linux's default),
@@ -4185,6 +4256,23 @@ mod tests {
         );
         for bad in ["0", "1001", "-4", "1.5", "\"4\"", "null"] {
             assert!(meta(&format!(r#","task_chain":{bad}"#)).is_none(), "{bad}");
+        }
+    }
+
+    #[test]
+    fn a_description_gives_a_run_chain_the_checker_could_write_or_none() {
+        // `E` from 1 to the default `--max-depth`, or absent; any other value is no
+        // description, and is never clamped into the range.
+        let meta = |chain: &str| Meta::parse(&format!(r#"{{"grants":[],"uses":[]{chain}}}"#));
+        assert_eq!(meta("").unwrap().run_chain, None);
+        assert_eq!(meta(r#","task_chain":4"#).unwrap().run_chain, None);
+        assert_eq!(meta(r#","run_chain":14"#).unwrap().run_chain, Some(14));
+        assert_eq!(
+            meta(r#","run_chain":10000"#).unwrap().run_chain,
+            Some(una_interp::DEFAULT_MAX_DEPTH)
+        );
+        for bad in ["0", "10001", "-14", "1.5", "\"14\"", "null"] {
+            assert!(meta(&format!(r#","run_chain":{bad}"#)).is_none(), "{bad}");
         }
     }
 

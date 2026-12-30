@@ -1,0 +1,31 @@
+-- test: a call of a generic function in the body of a lambda given for an `of` parameter gives its type parameters the final program counter of that body, which is `public` when every argument that decides it is
+-- spec: spec/27 §11
+-- expect: ok
+module m
+
+import std.time (millisecond)
+
+same[V: Eq](x: V, y: V) -> Bool = x == y
+
+idle(n: Int) -> Bool = n > 0
+
+handled[T: Eq](x: T, y: T) -> Bool
+=
+  let r = attempt same(x, y: y) within 3000 * millisecond
+  r.is_ok()
+
+beside[T: Eq](x: T, y: T) -> Bool
+=
+  together
+    let a = handled(x, y: y)
+    let b = idle(3)
+  a
+
+--- Asks `g` for a value, then tells `f` whether `a` is above it.
+pick[T: Ord](a: T, f: fn(Bool) -> Bool, g: fn() -> T) -> Bool
+  uses of f
+=
+  let b = g()
+  f(a > b)
+
+pub asked(s: Int) -> Bool = pick(0, f: fn(x) -> beside(1, y: 5), g: fn() -> s)

@@ -10,6 +10,7 @@ use una_syntax::ast::{
 
 use super::check::Checker;
 use super::label::Label;
+use super::pc::{PcRule, Why};
 use super::ty::{Flagged, Shared, Ty};
 
 /// How a body mentions a parameter.
@@ -614,7 +615,7 @@ pub(crate) struct CallbackCall {
 
 impl OfRaise {
     /// Whether a type variable in it can still rise.
-    fn varies(&self) -> bool {
+    pub(crate) fn varies(&self) -> bool {
         match self {
             Self::Public => false,
             Self::Decided(label) => label.symbols.iter().any(|s| s.starts_with('?')),
@@ -791,25 +792,13 @@ impl Checker<'_, '_, '_> {
                     span,
                     format!("`{name}` runs the effects its caller chose, so it is called or passed on only in the body itself, not in a lambda"),
                 );
-            } else if !self.ctx.pc.is_public() {
-                let pc = self.ctx.pc.clone();
-                let mut diagnostic = self.report.make(
-                    Code::U4002,
-                    span,
-                    format!("`{name}` runs effects that this function cannot see, so it is called only under a `public` condition, and this one is `{pc}`"),
-                );
-                if let Some(from) = self.ctx.pc_from {
-                    diagnostic
-                        .related
-                        .push(self.report.related(from, "the condition that raises it"));
-                }
-                self.name_answer(
-                    &mut diagnostic,
-                    super::flow::Carrier::Condition,
-                    &pc,
-                    &Label::public(),
-                );
-                self.report.push(diagnostic);
+            } else if !self.pc_rule(
+                span,
+                PcRule::Param { name: name.into() },
+                &Label::public(),
+                None,
+            ) {
+                // Reported there.
             } else if effects
                 && self.labels()
                 && let Some((t, within, construct)) =
@@ -986,7 +975,7 @@ impl<'a> Checker<'_, 'a, '_> {
                 let key = key
                     .as_ref()
                     .map_or_else(Label::public, |key| self.deep(key));
-                map.top_label().join(&keys).join(&key)
+                map.top_label(self.vars.reader()).join(&keys).join(&key)
             }
             OfRaise::Every(values) => values.iter().fold(Label::public(), |label, value| {
                 label.join(&self.raise_of_every(&self.labeled(value)))
@@ -999,7 +988,8 @@ impl<'a> Checker<'_, 'a, '_> {
     /// be checked in this function (U4002) rather than at its callers.
     fn raise_of_every(&self, ty: &Ty) -> Label {
         let kinds = &self.env.kind_labels;
-        ty.every_label(kinds).join(&ty.compared_label(kinds))
+        ty.every_label(kinds, self.vars.reader())
+            .join(&ty.compared_label(kinds, self.vars.reader()))
     }
 
     /// Records the call at `span` of `def`, a standard function that applies a function
@@ -1043,23 +1033,21 @@ impl<'a> Checker<'_, 'a, '_> {
         if calls.is_empty() {
             return;
         }
-        let saved = self.vars.set_mode(super::unify::ReadMode::Off);
         for call in calls {
             let mut raise = self.of_raise(&call.raise);
             for function in &call.functions {
                 let function = self.labeled(function);
-                raise = raise.join(&function.top_label());
+                raise = raise.join(&function.top_label(self.vars.reader()));
                 if call.by_result
                     && let Ty::Fn(function) = function.unlabeled()
                 {
-                    raise = raise.join(&function.result.top_label());
+                    raise = raise.join(&function.result.top_label(self.vars.reader()));
                 }
             }
             if !raise.is_public() {
                 self.findings.quiet_calls.insert(call.span, call.callee);
             }
         }
-        self.vars.set_mode(saved);
     }
 
     /// Records that the argument at `span` for an `of` parameter of the call at `call` ran
@@ -1289,7 +1277,7 @@ impl<'a> Checker<'_, 'a, '_> {
         // A variable in the raise, the value's type or its result may rise after this point
         // (#2853).
         if !effects.is_empty() || fallible || result.is_some() {
-            let checked = self.ctx.pc.join(raise);
+            let checked = self.ctx.pc.now(Why::Effect).join(raise);
             let result = result.map(|label| (function.result.clone(), label));
             self.unsettled_raise(
                 span,
@@ -1365,20 +1353,20 @@ impl<'a> Checker<'_, 'a, '_> {
         result: Option<Ty>,
         mark: usize,
     ) -> Ty {
-        let pc_from = if decided.raise.is_public() {
-            self.ctx.pc_from
-        } else {
-            Some(span)
-        };
-        let ctx = super::check::Ctx {
+        let mut ctx = super::check::Ctx {
             fails: argument.kind.clone(),
             top: true,
-            pc: self.ctx.pc.join(&decided.raise),
-            pc_from,
             // No `result`, `it` or `error` in the body, as for any lambda (`spec/02 §8`), and
             // labels checked in a lambda written in a `via` body (D5.2).
             ..self.ctx.for_lambda()
         };
+        let open = self.open_body(
+            &mut ctx,
+            span,
+            &decided.raise,
+            &decided.source,
+            decided.by_result,
+        );
         // A lambda's body is code of `Λ`, not of the parts around it (ADR 0116 P1, P3).
         let parts = std::mem::take(&mut self.parts);
         self.lambda_depth += 1;
@@ -1398,7 +1386,7 @@ impl<'a> Checker<'_, 'a, '_> {
             let found = checker.expr(body, result.as_ref());
             if let Some(result) = &result {
                 checker.flow(body.span, &found, result, "the result of this lambda");
-                checker.fn_flow(body.span, result, &found);
+                checker.fn_flow_body(body, result, &found);
             }
             found
         });
@@ -1410,6 +1398,11 @@ impl<'a> Checker<'_, 'a, '_> {
         self.parts = parts;
         self.locals.truncate(mark);
         let (effects, fails) = lambda.map_or((false, None), |l| (l.effects, l.fails));
+        if decided.by_result
+            && let Some(open) = open
+        {
+            self.body_result(open, &body_ty);
+        }
         // `first_where` stops at the first element its lambda accepts, so the lambda's
         // effects and failures run under the label of its result too (`spec/07 §7` rule 9,
         // ADR 0067 L4).
@@ -1421,7 +1414,7 @@ impl<'a> Checker<'_, 'a, '_> {
         // The body was checked under the raise as it was then: a later argument, or the
         // lambda's own result, may raise a variable in it (#2853).
         if effects || fails.is_some() {
-            let checked = self.ctx.pc.join(&decided.raise);
+            let checked = self.ctx.pc.now(Why::Effect).join(&decided.raise);
             let stops = stops.map(|label| (body_ty.clone(), label));
             self.unsettled_raise(
                 span,

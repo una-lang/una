@@ -1,0 +1,8 @@
+-- test: a policy that takes `public` data calls one that takes `internal` data and sets a deadline on a function of another module: the deadline is held to the `from` of its own policy, so it is accepted
+-- spec: spec/07 §5
+-- expect: ok
+module app
+
+import release (waits)
+
+pub ask(n: Int) -> Int = waits(n)

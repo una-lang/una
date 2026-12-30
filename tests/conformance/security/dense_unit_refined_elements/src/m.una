@@ -1,0 +1,38 @@
+-- test: the elements that a kernel computes from elements of a refined type with a unit need a proof that they meet the refinement, with a `secret` operand as with a `public` one: refuted where they are declared refined, accepted where they are not
+-- spec: spec/29 §17
+-- expect: error U5001 at src/m.una:16:8
+-- expect: error U5001 at src/m.una:22:8
+-- expect: error U5001 at src/m.una:28:3
+-- expect: error U5001 at src/m.una:33:3
+module m
+
+pub measure Meter
+
+pub kind Pos = F64 where it >= 1.0
+
+scaled(c: Array[Pos of Meter], k: secret F64) -> Array[secret Pos of Meter]
+=
+  var b: Array[secret Pos of Meter] = c
+  edit b.scale(by: k)
+  b
+
+scaled_plain(c: Array[Pos], k: secret F64) -> Array[secret Pos]
+=
+  var b: Array[secret Pos] = c
+  edit b.scale(by: k)
+  b
+
+product(a: Array[Pos of Meter], k: Array[secret F64]) -> Array[secret Pos of Meter]
+  requires a.len == k.len
+=
+  a.multiply_elements(by: k)
+
+product_public(a: Array[Pos of Meter], k: Array[F64]) -> Array[Pos of Meter]
+  requires a.len == k.len
+=
+  a.multiply_elements(by: k)
+
+unrefined(a: Array[Pos of Meter], k: Array[secret F64]) -> Array[secret F64 of Meter]
+  requires a.len == k.len
+=
+  a.multiply_elements(by: k)

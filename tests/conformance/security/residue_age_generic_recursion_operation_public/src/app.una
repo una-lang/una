@@ -1,0 +1,86 @@
+-- test: the twin of `residue_age_generic_recursion_operation`, the same functions given a `public` value: accepted
+-- spec: spec/26 §7
+-- expect: ok
+module app
+
+import std.host (Console)
+import std.time (millisecond)
+
+count(n: Int) -> Int
+=
+  var t = 0
+  for i in 0..<n
+    t = if t > 1000 then 0 else t + 1
+  t
+
+spin(n: Int) -> Int
+=
+  var t: Int = 0
+  for i in 0..<n
+    t = if t > 1000 then 0 else t + 1
+  t
+
+fetch(n: Int) -> internal Int
+  uses @http: Http[get]
+=
+  const r = attempt @http.get("https://api.example.com/{n}", headers: [], key_name: None)
+  if r.is_ok() then 1 else 0
+
+raced() -> Int
+  uses @http: Http[get]
+=
+  const x = first of
+    count(1000)
+    fetch(1)
+  0
+
+in_time() -> internal Bool
+=
+  const r = attempt count(3000) within 15 * millisecond
+  r.is_ok()
+
+seen[T: Eq](x: T, n: Int) -> Int
+=
+  var t = 0
+  for i in 0..<n
+    const same = [x] == [x, x]
+    t = if t > 1000 then 0 else t + 1
+  0
+
+capability Store
+  op get(key: Text) -> Int
+
+handler hidden(seed: Int) for Store
+  uses @http: Http[get]
+  op get(key) = again(seed, n: 2)
+
+asked() -> Int
+  uses @store: Store[get]
+=
+  @store.get("k")
+
+again[T: Eq](x: T, n: Int) -> Int
+  uses @http: Http[get]
+=
+  if n <= 0
+    0
+  else
+    const ok: internal Bool = in_time()
+    const s = seen(x, n: 1000)
+    const a = raced()
+    again(x, n: n - 1)
+
+ran() -> Int
+  uses @http: Http[get]
+  uses @store: Store[get]
+=
+  const v = asked()
+  0
+
+pub main() -> Unit
+  uses @console: Console[print]
+  uses @http: Http[get]
+=
+  const key: Int = 9
+  const r = ran() with @store = hidden(seed: key)
+  @console.print("done")

@@ -1,0 +1,74 @@
+-- test: the generic function that calls itself is called by another generic one, to which `main` gives a `secret` value
+-- spec: spec/26 §7
+-- expect: error U4002 at src/app.una:35:5
+-- expect: error U4001 at src/app.una:41:3
+module app
+
+import std.host (Console)
+import std.time (millisecond)
+
+count(n: Int) -> Int
+=
+  var t = 0
+  for i in 0..<n
+    t = if t > 1000 then 0 else t + 1
+  t
+
+spin(n: secret Int) -> secret Int
+=
+  var t: secret Int = 0
+  for i in 0..<n
+    t = if t > 1000 then 0 else t + 1
+  t
+
+fetch(n: Int) -> internal Int
+  uses @http: Http[get]
+=
+  const r = attempt @http.get("https://api.example.com/{n}", headers: [], key_name: None)
+  if r.is_ok() then 1 else 0
+
+raced() -> Int
+  uses @http: Http[get]
+=
+  const x = first of
+    count(1000)
+    fetch(1)
+  0
+
+in_time() -> internal Bool
+=
+  const r = attempt count(3000) within 15 * millisecond
+  r.is_ok()
+
+seen[T: Eq](x: T, n: Int) -> Int
+=
+  var t = 0
+  for i in 0..<n
+    const same = [x] == [x, x]
+    t = if t > 1000 then 0 else t + 1
+  0
+
+mid[T: Eq](x: T) -> Int
+  uses @http: Http[get]
+=
+  const c = again(x, n: 2)
+  0
+
+again[T: Eq](x: T, n: Int) -> Int
+  uses @http: Http[get]
+=
+  if n <= 0
+    0
+  else
+    const ok: internal Bool = in_time()
+    const s = seen(x, n: 1000)
+    const a = raced()
+    again(x, n: n - 1)
+
+pub main() -> Unit
+  uses @console: Console[print]
+  uses @http: Http[get]
+=
+  const key: secret Int = 9
+  const m = mid(key)
+  @console.print("done")

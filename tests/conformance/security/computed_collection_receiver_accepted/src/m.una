@@ -1,0 +1,62 @@
+-- test: a method of a map, a set, a hash map, a hash set, a stack, a queue or a priority queue whose type comes from a generic function, a lambda or a field reads the labels of its receiver, accepted in a result with them
+-- spec: spec/28 §4
+-- expect: ok
+module m
+
+import std.collections (HashMap, HashSet, PriorityQueue, Queue, Set, Stack)
+
+pub kind Held[T]
+  value: T
+
+same[T](x: T) -> T = x
+
+map_has(m: Map[secret Int, Int]) -> secret Bool = same(m).has(key: 2)
+
+map_keys(m: secret Map[Int, Int]) -> secret Int = same(m).keys().len
+
+map_values(m: Map[Int, secret Int]) -> List[secret Int] = same(m).values()
+
+map_in_a_lambda(m: Map[secret Int,
+    Int
+  ]) -> List[secret Bool] = [m].map(each: fn(x) -> x.has(key: 2))
+
+map_of_a_field(h: Held[Map[secret Int, Int]]) -> secret Bool = same(h).value.has(key: 2)
+
+map_in_a_loop(ms: List[Map[secret Int, Int]]) -> secret Int
+=
+  var total: secret Int = 0
+  for m in ms
+    total = if same(m).has(key: 2) then 1 else 0
+  total
+
+map_in_a_generic[K: Ord](m: Map[K, Int], k: K) -> Bool = same(m).has(key: k)
+
+map_by_a_caller(m: Map[secret Int, Int]) -> secret Bool = map_in_a_generic(m, k: 2)
+
+hash_map_has(m: HashMap[secret Int, Int]) -> secret Bool = same(m).has(key: 2)
+
+hash_map_keys(m: secret HashMap[Int, Int]) -> secret Int = same(m).keys().len
+
+hash_map_in_a_lambda(m: HashMap[secret Int,
+    Int
+  ]) -> List[secret Bool] = [m].map(each: fn(x) -> x.has(key: 2))
+
+hash_set_has(s: HashSet[secret Int]) -> secret Bool = same(s).has(item: 2)
+
+hash_set_items(s: secret HashSet[Int]) -> secret Int = same(s).items().len
+
+set_has(s: Set[secret Int]) -> secret Bool = same(s).has(item: 2)
+
+set_items(s: secret Set[Int]) -> secret Int = same(s).items().len
+
+set_in_a_lambda(s: Set[secret Int]) -> List[secret Bool] = [s].map(each: fn(x) -> x.has(item: 2))
+
+stack_peek(s: secret Stack[Int]) -> secret Bool = same(s).peek() is None
+
+queue_items(s: Queue[secret Int]) -> List[secret Int] = same(s).items()
+
+priority_peek(q: PriorityQueue[Int, secret Int]) -> secret Bool = same(q).peek() is None
+
+priority_in_a_lambda(q: PriorityQueue[Int,
+    secret Int
+  ]) -> List[secret Bool] = [q].map(each: fn(x) -> x.peek() is None)

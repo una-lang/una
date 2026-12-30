@@ -2806,6 +2806,11 @@ pub struct Program {
     /// executable refuse a `--task-depth` below it. 0 when the package runs no started task.
     /// Not exported.
     pub task_chain: usize,
+    /// `E`, the longest static chain of calls, in frames, that ends in code of a started task that
+    /// the depth floor does not cover, counted from the start of the run: `una run` and the
+    /// executable refuse a `--max-depth` below it. 0 when the package runs no started task. Not
+    /// exported.
+    pub run_chain: usize,
     /// The calls that stand under a program counter above `public`, the depth floor of a
     /// started task included, by their spans (ADR 0117 amendment of 2026-12-11, D): the
     /// engines count the frames a task enters at them, and a task that ends alone past

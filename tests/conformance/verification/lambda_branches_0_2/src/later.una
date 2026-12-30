@@ -1,0 +1,14 @@
+-- test: each branch that a lambda returns has its function type proved at that branch, in parentheses or not (edition 0.2)
+-- spec: spec/12 §3
+-- expect: ok
+module later
+
+pub kind Pos = Int where it > 0
+
+pub kind Big = Int where it > 10
+
+pub later(c: Bool, f: fn(Pos) -> Int) -> fn(Int) -> fn(Big) -> Int = fn(q) -> if c then f else f
+
+pub grouped(c: Bool, f: fn(Pos) -> Int) -> fn(Int) -> fn(Big) -> Int = fn(q) -> (if c then f else f)
+
+pub nested(c: Bool, f: fn(Pos) -> Int, g: fn(Big) -> Int) -> fn(Int) -> fn(Big) -> Int = fn(q) -> if q > 0 then (if c then f else g) else f

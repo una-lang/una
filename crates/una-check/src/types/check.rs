@@ -18,6 +18,7 @@ use super::crossing::{Install, Node};
 use super::env::{Constraint, Entity, Env, FnAst, FnDef, FnKind, HandlerDef, Need};
 use super::facts::KindFacts;
 use super::label::Label;
+use super::pc::Pc;
 use super::records::{Records, Res};
 use super::ty::{CapId, Declared, Flagged, FnUse, KindId, KindLabels, Names, Refinement, Show, Ty};
 use super::unify::{Origin, Vars};
@@ -54,6 +55,9 @@ pub(crate) struct Ctx {
     /// The error kind in which `fail` finds its variant.
     pub(crate) fails: Option<Ty>,
     pub(crate) rl: Rl,
+    /// In the predicate of `checked`, the only one of the refinement language that runs where it
+    /// is written, so it owes what code owes (`spec/06 §6`, [`Checker::states`]).
+    pub(crate) runs: bool,
     /// The arm, as `is Some(value)`, of the innermost `when` of a `reflect` predicate's body
     /// that holds the expression, which U2015 names (ADR 0147).
     pub(crate) arm: Option<String>,
@@ -76,9 +80,8 @@ pub(crate) struct Ctx {
     /// Inside a handler operation body or an example, where `std.testing` may be used
     /// (`spec/14 §4`).
     pub(crate) testing: bool,
-    /// The program counter label (`spec/07 §3`), and the condition that raised it last.
-    pub(crate) pc: Label,
-    pub(crate) pc_from: Option<Span>,
+    /// The program counter (`spec/07 §3`), with the condition that raised it last.
+    pub(crate) pc: Pc,
     /// Whether labels are checked: not in `via` bodies or `expect` lines.
     pub(crate) labels: bool,
     /// Inside the body of a `via` function, whose own code is not checked for labels while
@@ -123,6 +126,7 @@ impl Ctx {
             error: None,
             fails: None,
             rl: Rl::Off,
+            runs: false,
             arm: None,
             opaque: false,
             opaque_calls: false,
@@ -131,8 +135,7 @@ impl Ctx {
             argument: false,
             in_do: false,
             testing: false,
-            pc: Label::public(),
-            pc_from: None,
+            pc: Pc::public(),
             labels: true,
             via_body: false,
             floor: None,
@@ -438,6 +441,16 @@ pub(crate) struct Checker<'c, 'a, 's> {
     /// 0103, amendment of 2026-12-20, item 2): each branch flows into it at its own span, so
     /// no `refinement` obligation of a nested position is the whole join's (item 1).
     pub(crate) branch_joins: std::collections::BTreeSet<Span>,
+    /// In pass 2 and edition `0.3` and later, the statements whose expected type is given and
+    /// whose `use` defaults join their value: the call's value and each default flow into it on
+    /// their own (ADR 0103, amendment of 2026-12-20, item 1), so none is that of their join.
+    /// So are the `if` and `when` blocks whose expected type is given: the value of each branch
+    /// flows on its own.
+    pub(crate) default_joins: std::collections::BTreeSet<Span>,
+    /// In pass 2 and editions `0.1` and `0.2`, those statements again, each with the values, of
+    /// the call's own and the defaults, that do not carry a refinement of the expected type. The
+    /// flow is recorded once for the join of them all, and tier 1 proves it at each value.
+    pub(crate) default_lacks: BTreeMap<Span, Vec<Span>>,
     /// The outer form of the editable binding being opened, for the example of an annotation.
     pub(crate) edit_outer: String,
     /// The function or predicate whose body is checked.
@@ -508,6 +521,18 @@ pub(crate) struct Checker<'c, 'a, 's> {
     /// variables could still rise, checked again once the declaration ends
     /// ([`Checker::settle_raises`], #2853).
     pub(crate) unsettled_raises: Vec<super::effects::UnsettledRaise>,
+    /// The lambda bodies whose program counter can still rise, an outer one before those in it,
+    /// and the rules of the program counter that held in them, checked again once the
+    /// declaration ends ([`Checker::settle_pc_rules`]).
+    pub(crate) open_bodies: Vec<super::pc::OpenBody>,
+    pub(crate) kept_rules: Vec<super::pc::KeptRule>,
+    /// The timing sources recorded in those bodies, each by its frame, its event and its body
+    /// ([`Checker::settle_sources`]).
+    pub(crate) kept_sources: Vec<(usize, usize, usize)>,
+    /// The marks made in those bodies, each with its body ([`Checker::settle_marks`]).
+    pub(crate) kept_marks: Vec<(super::pc::PcMark, usize)>,
+    /// A statement read the program counter in one of those bodies ([`Checker::statement_pc`]).
+    pub(crate) statement_in_body: bool,
     /// The calls of standard functions that apply a function argument, marked `quiet` by their
     /// final labels once the declaration ends ([`Checker::settle_callbacks`]).
     pub(crate) callback_calls: Vec<super::effects::CallbackCall>,
@@ -741,6 +766,8 @@ impl<'c, 'a, 's> Checker<'c, 'a, 's> {
             flow_hints: std::collections::BTreeSet::new(),
             edit_results: BTreeMap::new(),
             branch_joins: std::collections::BTreeSet::new(),
+            default_joins: std::collections::BTreeSet::new(),
+            default_lacks: BTreeMap::new(),
             edit_outer: String::new(),
             current: None,
             handler: None,
@@ -765,6 +792,11 @@ impl<'c, 'a, 's> Checker<'c, 'a, 's> {
             watched_params: Vec::new(),
             unsettled_reads: Vec::new(),
             unsettled_raises: Vec::new(),
+            open_bodies: Vec::new(),
+            kept_rules: Vec::new(),
+            kept_sources: Vec::new(),
+            kept_marks: Vec::new(),
+            statement_in_body: false,
             callback_calls: Vec::new(),
             unsettled_timing: Vec::new(),
             unsettled_gives: Vec::new(),
@@ -847,7 +879,8 @@ impl<'c, 'a, 's> Checker<'c, 'a, 's> {
             *slot = Some(found.clone());
             let (blind_expected, blind_found) = (self.labeled(expected), self.labeled(found));
             if (blind_expected.has_units() || blind_found.has_units())
-                && self.vars.unify_expected(
+                && self.vars.unify_magnitudes(
+                    expected,
                     &blind_expected.without_units(),
                     &blind_found.without_units(),
                 )
@@ -1079,6 +1112,9 @@ impl<'c, 'a, 's> Checker<'c, 'a, 's> {
 
     /// Records a pending obligation (`spec/12 §3`).
     pub(crate) fn obligation(&mut self, kind: ObligationKind, span: Span, origin: Option<Span>) {
+        if kind == ObligationKind::Refinement && self.states() {
+            return;
+        }
         self.findings.obligations.push((kind, span, origin));
     }
 
@@ -1276,7 +1312,7 @@ impl<'c, 'a, 's> Checker<'c, 'a, 's> {
     /// Records, in pass 2 and edition `0.3`, a value of type `source` at `span` flowing into
     /// `target`, for its pending `refinement` obligation (ADR 0103 rule 4, #615).
     pub(crate) fn record_flow(&mut self, span: Span, target: &Ty, source: &Ty) {
-        if self.pass == Pass::Check && self.edition() >= Edition::V0_3 {
+        if self.pass == Pass::Check && self.edition() >= Edition::V0_3 && !self.states() {
             self.records
                 .refined_flows
                 .push(super::records::RefinedFlow {
@@ -1287,6 +1323,10 @@ impl<'c, 'a, 's> Checker<'c, 'a, 's> {
                     target: target.clone(),
                     source: source.clone(),
                     settled: self.edit_results.get(&span).cloned(),
+                    answer: super::records::FlowAnswer::Value,
+                    list: false,
+                    joined: false,
+                    by_branch: false,
                 });
         }
     }
@@ -1361,8 +1401,11 @@ impl<'c, 'a, 's> Checker<'c, 'a, 's> {
         // labels only now.
         self.settle_flows();
         self.settle_timing();
+        self.settle_sources();
+        self.settle_marks();
         self.settle_gives();
         self.settle_raises();
+        self.settle_pc_rules();
         self.settle_callbacks();
         let Checker {
             module,
@@ -1409,6 +1452,20 @@ impl<'c, 'a, 's> Checker<'c, 'a, 's> {
                 Code::U8001,
                 span,
                 "internal error: the result of this function carries a label of its type parameters that its summary lacks (ADR 0067)".to_owned(),
+            );
+        }
+        // `spec/07 §7` rule 2: every label comes from a type whose variables were replaced, and
+        // none is solved once the final labels are read. Confirmed here, so that code that reads
+        // a type in another way is refused.
+        if pass == Pass::Check
+            && vars.misread()
+            && report.count() == started
+            && let Some(span) = decl_span
+        {
+            report.error(
+                Code::U8001,
+                span,
+                "internal error: a label in this declaration was read from a type whose variables were not replaced (`spec/07 §7` rule 2)".to_owned(),
             );
         }
         // ADR 0075 rule 1: pass 1 gave every open position its variables. Confirmed here, so that
@@ -1805,12 +1862,14 @@ impl<'c, 'a, 's> Checker<'c, 'a, 's> {
         };
         let expected = self.symbolic(&def.result.base);
         self.within(ctx, |checker| {
+            checker.trail_open();
             checker.body(
                 &function.body,
                 Some(&expected),
                 Role::Return(def.name),
                 true,
             );
+            checker.trail_close();
         });
         // The final value of an `edit` parameter returns to the caller, a use of it after the
         // body: one still taken there is U2017 (`spec/17 §3` rules 1 and 3).
@@ -1863,12 +1922,14 @@ impl<'c, 'a, 's> Checker<'c, 'a, 's> {
         let expected = def.result.base.clone();
         let (body_span, name) = (predicate_body_span(&predicate.body), def.name);
         self.within(ctx, |checker| {
+            checker.trail_open();
             let found = checker.body(
                 &predicate.body,
                 Some(&expected),
                 Role::Return(def.name),
                 false,
             );
+            checker.trail_close();
             checker.flow(
                 body_span,
                 &found,
@@ -2449,7 +2510,9 @@ impl<'c, 'a, 's> Checker<'c, 'a, 's> {
             // Each operation body starts with no depth floor of its own (B.3).
             self.depth_floor = None;
             self.within(ctx, |checker| {
+                checker.trail_open();
                 checker.body(&op.body, expected.as_ref(), Role::Return(name), true);
+                checker.trail_close();
             });
             self.depth_floor = None;
             self.returning = None;
@@ -2534,7 +2597,9 @@ impl<'c, 'a, 's> Checker<'c, 'a, 's> {
             .filter(|given| self.installs_limiter_call(&given.handler))
             .map(|given| given.handler.span)
             .collect();
+        self.trail_open();
         if !limiters.is_empty() {
+            self.trail_site();
             self.timing_start();
             // The `do` line is the root of the test's run: placed, as `main` is.
             self.timing_placed();
@@ -2547,6 +2612,7 @@ impl<'c, 'a, 's> Checker<'c, 'a, 's> {
             }
         }
         let ty = self.expr(&example.action, None);
+        self.trail_close();
         if !limiters.is_empty() {
             let seed = self.timing_end();
             if self.pass == Pass::Check {
@@ -2907,13 +2973,14 @@ impl<'c, 'a, 's> Checker<'c, 'a, 's> {
         if !found.flags().label && !declared.flags().label {
             return;
         }
-        let declared = super::summary::carried(&declared, &found);
+        let declared = super::summary::carried(&declared, &found, self.vars.reader());
         let given = super::flow::flow_violation(
             &found,
             &declared,
             true,
             &self.top(),
             &self.env.kind_labels,
+            self.vars.reader(),
         )
         .is_some_and(|violation| violation.covariant);
         if given {

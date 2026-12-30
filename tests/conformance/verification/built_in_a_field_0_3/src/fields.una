@@ -1,0 +1,46 @@
+-- test: a constructor set into a field is built at the field's type, so each argument owes what it lacks at its own place, and a whole with two obligations has both proved (edition 0.3)
+-- spec: spec/12 §3
+-- expect: ok
+module fields
+
+pub kind Pos = Int where it > 0
+
+pub kind Big = Int where it > 10
+
+pub kind Box[T]
+  item: T
+
+pub kind Tag[T]
+  item: T
+  n: Int
+
+pub kind Held = Tag[Option[fn(Big) -> Int]] where it.n > 0
+
+pub kind Two[T, U]
+  a: T
+  b: U
+
+pub set(edit b: Box[Option[fn(Big) -> Int]], c: Bool, f: fn(Pos) -> Int, g: fn(Pos) -> Int) -> Int
+=
+  b.item = Some(f)
+  b.item = (Some(if c then f else g))
+  b.item = if c then Some(f) else None
+  1
+
+pub deep(edit b: Box[Box[List[fn(Big) -> Int]]], f: fn(Pos) -> Int) -> Int
+=
+  b.item = Box(item: [f])
+  1
+
+pub lists(edit b: Box[List[List[Pos]]], c: Bool, x: List[Big], y: List[Big]) -> Int
+=
+  b.item = [if c then x else y]
+  b.item = [x, y]
+  1
+
+pub held(f: fn(Pos) -> Int) -> Held = Tag(item: Some(f), n: 1)
+
+pub both(g: fn(Pos) -> Int, w: fn(Pos) -> Int) -> Int
+=
+  let r: Two[Option[fn(Big) -> Int], Option[fn(Big) -> Int]] = Two(a: Some(g), b: Some(w))
+  1

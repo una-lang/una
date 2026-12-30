@@ -1,0 +1,59 @@
+-- test: the body of a lambda given for an `of` parameter runs under the final label of the type variable that decides its condition: a call in it that can fail, handled by `attempt`: reject
+-- spec: spec/07 §7
+-- expect: error U4002 at src/m.una:27:69
+-- expect: error U4002 at src/m.una:29:85
+-- expect: error U4002 at src/m.una:33:84
+-- expect: error U4002 at src/m.una:36:23
+-- expect: error U4002 at src/m.una:40:23
+-- expect: error U4002 at src/m.una:47:41
+-- expect: error U4002 at src/m.una:56:55
+module m
+
+kind Bad = Odd | Even
+
+risky(n: Int) -> Int
+  fails Bad
+=
+  if n == 5 then fail Odd else n
+
+--- Asks `g` for a value, then tells `f` whether `a` is above it.
+hold[T: Ord](a: T, f: fn(Bool) -> Result[Int, Bad], g: fn() -> T) -> Int
+  uses of f
+=
+  const b = g()
+  const r = f(a > b)
+  1
+
+pub late(s: secret Int) -> secret Int = hold(0, f: fn(x) -> attempt risky(1), g: fn() -> s)
+
+pub late_in_parentheses(s: secret Int) -> secret Int = hold(0, f: (fn(x) -> attempt risky(1)),
+  g: fn() -> s
+)
+
+pub early(s: secret Int) -> secret Int = hold(0, g: fn() -> s, f: fn(x) -> attempt risky(1))
+
+pub value(s: secret Int, h: fn(Int) -> Int fails Bad) -> secret Int = hold(0,
+  f: fn(x) -> attempt h(1), g: fn() -> s
+)
+
+pub value_early(s: secret Int, h: fn(Int) -> Int fails Bad) -> secret Int = hold(0, g: fn() -> s,
+  f: fn(x) -> attempt h(1)
+)
+
+pub parameter(s: secret Int, h: fn(Int) -> Int) -> Int
+  fails Bad
+  fails of h
+=
+  const r = hold(0, f: fn(x) -> attempt h(1), g: fn() -> s)
+  const n = h(1)
+    if error pass
+  n
+
+pub parameter_early(s: secret Int, h: fn(Int) -> Int) -> Int
+  fails Bad
+  fails of h
+=
+  const r = hold(0, g: fn() -> s, f: fn(x) -> attempt h(1))
+  const n = h(1)
+    if error pass
+  n

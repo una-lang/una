@@ -1,0 +1,110 @@
+-- test: each position of the result of `multiply_elements` and `divide_elements` of an array, a matrix and a tensor carries the labels of the elements of the receiver and of the argument, with a unit on both, on the argument alone or on the receiver alone: operands without a label are accepted in a result without one
+-- spec: spec/29 §17
+-- expect: ok
+module m
+
+pub measure Meter
+
+pub measure Second
+
+multiply_array_unit_both(a: Array[F64 of Meter],
+  k: Array[F64 of Second]
+) -> Array[F64 of Meter * Second]
+  requires a.len == k.len
+=
+  a.multiply_elements(by: k)
+
+multiply_array_unit_argument(a: Array[F64], k: Array[F64 of Second]) -> Array[F64 of Second]
+  requires a.len == k.len
+=
+  a.multiply_elements(by: k)
+
+multiply_array_unit_receiver(a: Array[F64 of Meter], k: Array[F64]) -> Array[F64 of Meter]
+  requires a.len == k.len
+=
+  a.multiply_elements(by: k)
+
+divide_array_unit_both(a: Array[F64 of Meter],
+  k: Array[F64 of Second]
+) -> Array[F64 of Meter / Second]
+  requires a.len == k.len
+=
+  a.divide_elements(by: k)
+
+divide_array_unit_argument(a: Array[F64], k: Array[F64 of Second]) -> Array[F64 of 1 / Second]
+  requires a.len == k.len
+=
+  a.divide_elements(by: k)
+
+divide_array_unit_receiver(a: Array[F64 of Meter], k: Array[F64]) -> Array[F64 of Meter]
+  requires a.len == k.len
+=
+  a.divide_elements(by: k)
+
+multiply_matrix_unit_both(a: Matrix[F64 of Meter],
+  k: Matrix[F64 of Second]
+) -> Matrix[F64 of Meter * Second]
+  requires a.rows == k.rows and a.columns == k.columns
+=
+  a.multiply_elements(by: k)
+
+multiply_matrix_unit_argument(a: Matrix[F64], k: Matrix[F64 of Second]) -> Matrix[F64 of Second]
+  requires a.rows == k.rows and a.columns == k.columns
+=
+  a.multiply_elements(by: k)
+
+multiply_matrix_unit_receiver(a: Matrix[F64 of Meter], k: Matrix[F64]) -> Matrix[F64 of Meter]
+  requires a.rows == k.rows and a.columns == k.columns
+=
+  a.multiply_elements(by: k)
+
+divide_matrix_unit_both(a: Matrix[F64 of Meter],
+  k: Matrix[F64 of Second]
+) -> Matrix[F64 of Meter / Second]
+  requires a.rows == k.rows and a.columns == k.columns
+=
+  a.divide_elements(by: k)
+
+divide_matrix_unit_argument(a: Matrix[F64], k: Matrix[F64 of Second]) -> Matrix[F64 of 1 / Second]
+  requires a.rows == k.rows and a.columns == k.columns
+=
+  a.divide_elements(by: k)
+
+divide_matrix_unit_receiver(a: Matrix[F64 of Meter], k: Matrix[F64]) -> Matrix[F64 of Meter]
+  requires a.rows == k.rows and a.columns == k.columns
+=
+  a.divide_elements(by: k)
+
+multiply_tensor_unit_both(a: Tensor[F64 of Meter],
+  k: Tensor[F64 of Second]
+) -> Tensor[F64 of Meter * Second]
+  requires a.rank == 1 and k.rank == 1 and a.dim(axis: 0) == k.dim(axis: 0)
+=
+  a.multiply_elements(by: k)
+
+multiply_tensor_unit_argument(a: Tensor[F64], k: Tensor[F64 of Second]) -> Tensor[F64 of Second]
+  requires a.rank == 1 and k.rank == 1 and a.dim(axis: 0) == k.dim(axis: 0)
+=
+  a.multiply_elements(by: k)
+
+multiply_tensor_unit_receiver(a: Tensor[F64 of Meter], k: Tensor[F64]) -> Tensor[F64 of Meter]
+  requires a.rank == 1 and k.rank == 1 and a.dim(axis: 0) == k.dim(axis: 0)
+=
+  a.multiply_elements(by: k)
+
+divide_tensor_unit_both(a: Tensor[F64 of Meter],
+  k: Tensor[F64 of Second]
+) -> Tensor[F64 of Meter / Second]
+  requires a.rank == 1 and k.rank == 1 and a.dim(axis: 0) == k.dim(axis: 0)
+=
+  a.divide_elements(by: k)
+
+divide_tensor_unit_argument(a: Tensor[F64], k: Tensor[F64 of Second]) -> Tensor[F64 of 1 / Second]
+  requires a.rank == 1 and k.rank == 1 and a.dim(axis: 0) == k.dim(axis: 0)
+=
+  a.divide_elements(by: k)
+
+divide_tensor_unit_receiver(a: Tensor[F64 of Meter], k: Tensor[F64]) -> Tensor[F64 of Meter]
+  requires a.rank == 1 and k.rank == 1 and a.dim(axis: 0) == k.dim(axis: 0)
+=
+  a.divide_elements(by: k)

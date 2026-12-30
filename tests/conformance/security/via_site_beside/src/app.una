@@ -1,0 +1,8 @@
+-- test: a deadline in the `via` of a policy beside a task given a `secret` constant through a `public` parameter, which no label rule checks there
+-- spec: spec/07 §5
+-- expect: error U4001 at src/release.una:28:13
+module app
+
+import release (waits)
+
+pub ask(n: Int) -> Int = waits(n)

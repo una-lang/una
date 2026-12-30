@@ -81,6 +81,7 @@ impl<'a> Checker<'_, 'a, '_> {
             self.ctx.rl = rl;
             let is_last = index == last;
             self.after_skip();
+            self.trail_statement();
             let handled = match stmt {
                 Stmt::Handled(handled) => Some(handled),
                 Stmt::Let(stmt) => match &stmt.value {
@@ -220,10 +221,9 @@ impl<'a> Checker<'_, 'a, '_> {
         if let Some((label, from)) = self
             .innermost_loop()
             .and_then(|frame| frame.skipped.clone())
-            && !label.flows_to(&self.ctx.pc)
+            && !label.flows_to(&self.statement_pc())
         {
-            self.ctx.pc = self.ctx.pc.join(&label);
-            self.ctx.pc_from = from.or(self.ctx.pc_from);
+            self.ctx.pc = self.ctx.pc.raised(&label, from);
         }
     }
 
@@ -309,9 +309,10 @@ impl<'a> Checker<'_, 'a, '_> {
         let before_len = self.locals.len();
         let mark = self.locals.len();
         // IF4: the body starts under the program counter here, and so does what follows it.
-        let saved = (self.ctx.pc.clone(), self.ctx.pc_from);
+        let saved = self.ctx.pc.clone();
+        let pc = self.statement_pc();
         self.loops.push(LoopFrame {
-            pc: self.ctx.pc.clone(),
+            pc,
             depth: (self.task_depth, self.lambda_depth),
             skipped: None,
             on_stop: false,
@@ -320,12 +321,15 @@ impl<'a> Checker<'_, 'a, '_> {
             taken_at_stop: BTreeMap::new(),
         });
         let in_ever = std::mem::replace(&mut self.in_ever, true);
+        // The deadline's own step lies in the loop: it can come after any part of the body.
+        self.trail_enter();
         // IF8: the timing label of the body, for the failures the deadline causes, and the
         // timing floor of the interruptible operations in the body, at `τ` as the probe found
         // it (`types::check_package`), which `authority::deadline_timing` confirms after pass 2.
         let mut saved_floor = None;
         if let (Some(label), Some(within)) = (&deadline, &stmt.within) {
             self.findings.ever_within = true;
+            self.trail_site();
             self.timing_start();
             self.timing_source(label.clone(), "the deadline".to_owned());
             let tau = self.site_timing(within.span);
@@ -353,6 +357,7 @@ impl<'a> Checker<'_, 'a, '_> {
                 });
             }
         }
+        self.trail_leave();
         self.in_ever = in_ever;
         let frame = self.loops.pop();
         // A `skip` ends one iteration, and a `stop` under a raised program counter is U4002, so
@@ -366,8 +371,9 @@ impl<'a> Checker<'_, 'a, '_> {
         // of the body, with their values from before the loop.
         self.join_skipped(&before);
         if let Some(on_stop) = &stmt.on_stop {
+            let pc = self.statement_pc();
             self.loops.push(LoopFrame {
-                pc: self.ctx.pc.clone(),
+                pc,
                 depth: (self.task_depth, self.lambda_depth),
                 skipped: None,
                 on_stop: true,
@@ -562,7 +568,7 @@ impl<'a> Checker<'_, 'a, '_> {
             self.fn_flow(value, &declared.base, &ty);
             self.annotated(stmt.name.span, declared);
             if let LetValue::Handled(handled) = &stmt.value {
-                self.built_at(handled, &declared.base, before);
+                self.built_at(handled, &declared.base, before, false);
             }
         }
         // The local keeps the labels its value has now; later unifications do not change them.
@@ -644,7 +650,8 @@ impl<'a> Checker<'_, 'a, '_> {
         self.after_skip();
         self.rebind(&stmt.place, &place_ty, &value, span);
         if let LetValue::Handled(handled) = &stmt.value {
-            self.built_at(handled, &place_ty, before);
+            let field = matches!(unparenthesized(&stmt.place).kind, ExprKind::Field { .. });
+            self.built_at(handled, &place_ty, before, field);
         }
     }
 
@@ -695,10 +702,12 @@ impl<'a> Checker<'_, 'a, '_> {
         });
         // B.3: the floor of a call in the body holds from the loop's entry.
         self.depth_loop(stmt.span);
+        self.trail_enter();
         let mark = self.locals.len();
         self.bind_loop_var(self.name(&stmt.var), var_ty, "a `for` loop");
+        let pc = self.statement_pc();
         self.loops.push(LoopFrame {
-            pc: self.ctx.pc.clone(),
+            pc,
             depth: (self.task_depth, self.lambda_depth),
             skipped: None,
             on_stop: false,
@@ -707,6 +716,7 @@ impl<'a> Checker<'_, 'a, '_> {
             taken_at_stop: BTreeMap::new(),
         });
         let ty = self.block(&stmt.block, None, Role::Plain, false);
+        self.trail_leave();
         let frame = self.loops.pop();
         self.locals.truncate(mark);
         self.restore_pc(saved);
@@ -766,7 +776,7 @@ impl<'a> Checker<'_, 'a, '_> {
         let Some(start) = self.innermost_loop().map(|frame| frame.pc.clone()) else {
             return;
         };
-        let decided = self.ctx.pc.join(&label);
+        let decided = self.statement_pc().join(&label);
         if decided.flows_to(&start) {
             return;
         }
@@ -779,7 +789,7 @@ impl<'a> Checker<'_, 'a, '_> {
         );
         let from = match &stmt.condition {
             Some(condition) if !label.flows_to(&start) => Some(condition.span),
-            _ => self.ctx.pc_from,
+            _ => self.ctx.pc.from(),
         };
         if let Some(from) = from {
             diagnostic
@@ -823,8 +833,8 @@ impl<'a> Checker<'_, 'a, '_> {
             return;
         }
         self.exit_taken(false);
-        let pc = self.ctx.pc.clone();
-        let from = self.ctx.pc_from;
+        let pc = self.statement_pc();
+        let from = self.ctx.pc.from();
         if let Some(frame) = self.loops.last_mut()
             && !pc.flows_to(&frame.pc)
         {
@@ -843,6 +853,7 @@ impl<'a> Checker<'_, 'a, '_> {
         // Whether `c` is in the refinement language decides what the verifier may assume.
         let saved = std::mem::replace(&mut self.probe_failed, false);
         self.ctx.rl = Rl::Probe;
+        self.trail_enter();
         let label = self.condition_label(&stmt.condition, "the condition of `for until`");
         self.ctx.rl = Rl::Off;
         if !std::mem::replace(&mut self.probe_failed, saved) {
@@ -850,6 +861,7 @@ impl<'a> Checker<'_, 'a, '_> {
         }
         let ctx = Ctx {
             rl: Rl::Clause,
+            runs: false,
             labels: false,
             // A measure, not the `via` body: a lambda here stays unchecked (D5.2).
             via_body: false,
@@ -880,8 +892,9 @@ impl<'a> Checker<'_, 'a, '_> {
         // B.3: the floor of a call in the body holds from the loop's entry.
         self.depth_loop(stmt.span);
         let mark = self.locals.len();
+        let pc = self.statement_pc();
         self.loops.push(LoopFrame {
-            pc: self.ctx.pc.clone(),
+            pc,
             depth: (self.task_depth, self.lambda_depth),
             skipped: None,
             on_stop: false,
@@ -890,6 +903,7 @@ impl<'a> Checker<'_, 'a, '_> {
             taken_at_stop: BTreeMap::new(),
         });
         let ty = self.block(&stmt.block, None, Role::Plain, false);
+        self.trail_leave();
         let frame = self.loops.pop();
         self.locals.truncate(mark);
         self.restore_pc(saved);
@@ -987,13 +1001,16 @@ impl<'a> Checker<'_, 'a, '_> {
         // ADR 0116 P2: the block, with each `start` in it, is a part; the bound is not.
         let construct = self.construct_open(ConstructKind::Tasks, stmt.span);
         self.part_open(construct);
+        self.trail_enter();
         self.tasks_frames.push((self.task_depth, self.lambda_depth));
         self.depth_block_open(stmt.block.span);
         let ty = self.block(&stmt.block, None, Role::Plain, false);
         self.depth_block_close();
         self.tasks_frames.pop();
+        self.trail_leave();
         self.part_close();
         let seed = self.timing_end();
+        self.trail_source(seed);
         // ADR 0116 P2: `κ` of the statement, its bound and its block.
         self.construct_seed(construct, seed);
         self.findings.tasks_sites.push(super::timing::TasksSite {
@@ -1129,6 +1146,7 @@ impl<'a> Checker<'_, 'a, '_> {
         self.timing_start();
         let construct = self.construct_open(ConstructKind::Together, stmt.span);
         self.part_open(construct);
+        self.trail_enter();
         let mut bound = Vec::new();
         for branch in &stmt.body {
             let Stmt::Let(branch) = branch else {
@@ -1150,6 +1168,7 @@ impl<'a> Checker<'_, 'a, '_> {
             // The branch's binding waits for the join, so its siblings do not see it.
             bound.extend(self.locals.drain_from(mark));
         }
+        self.trail_leave();
         self.part_close();
         let seed = self.timing_end();
         self.construct_seed(construct, seed);
@@ -1214,8 +1233,10 @@ impl<'a> Checker<'_, 'a, '_> {
         // ADR 0116 P2: each branch is a part; the race's own site lies outside them.
         let construct = self.construct_open(ConstructKind::FirstOf, first.span);
         self.part_open(construct);
+        self.trail_enter();
         let mut joined = expected.cloned();
         let mut types: Vec<(Span, Ty)> = Vec::new();
+        let mut hinted = self.recorded().0;
         for branch in &first.body {
             let Stmt::Handled(handled) = branch else {
                 continue;
@@ -1231,15 +1252,18 @@ impl<'a> Checker<'_, 'a, '_> {
             self.locals.truncate(mark);
             if joined.is_none() && self.resolve_unlabeled(&ty) != Ty::Never {
                 joined = Some(ty.clone());
+                hinted = self.recorded().0;
             }
             types.push((handled.expr.span, ty));
         }
+        self.trail_leave();
         self.part_close();
         self.task_mark = saved_mark;
         self.task_word = word;
         self.server_branch = branch;
         self.task_depth -= 1;
         let (tau, seed) = self.race_close(&open);
+        self.trail_source(seed);
         // ADR 0116 P2: `κ` of the race is `τ⁰` of the race's own seed, over every branch.
         self.construct_seed(construct, seed);
         let reached: Vec<(Span, Ty)> = types
@@ -1247,6 +1271,7 @@ impl<'a> Checker<'_, 'a, '_> {
             .filter(|(_, ty)| self.resolve_unlabeled(ty) != Ty::Never)
             .cloned()
             .collect();
+        let hint = joined.clone().filter(|_| expected.is_none());
         let value = match reached.split_first() {
             None => joined.unwrap_or(Ty::Never),
             Some(((_, first_ty), [])) => first_ty.clone(),
@@ -1259,6 +1284,11 @@ impl<'a> Checker<'_, 'a, '_> {
                 value
             }
         };
+        if let Some(hint) = &hint {
+            let mut values = Vec::new();
+            race_values(first, Values::Flowing, &mut values);
+            self.hinted_flows(values, hinted, hint, &value);
+        }
         // Timing decides which branch wins (IF3).
         let value = value.with_label(&tau);
         if tail {
@@ -1316,8 +1346,12 @@ impl<'a> Checker<'_, 'a, '_> {
         // ADR 0116 P2: the body is a part; the list, checked above, is not.
         let construct = self.construct_open(ConstructKind::TogetherFor, together.span);
         self.part_open(construct);
+        self.trail_enter();
         self.bind_loop_var(self.name(&together.var), var_ty, "a `together for`");
+        let before = self.recorded().0;
         let element = self.block(&together.block, element_expected.as_ref(), part, false);
+        self.task_forecasts(&together.block, before);
+        self.trail_leave();
         self.part_close();
         // ADR 0103, amendment of 2026-12-20 (item 4's note): each task's value flows into the
         // element type of the list, a forecast of tier 1's flow.
@@ -1338,6 +1372,20 @@ impl<'a> Checker<'_, 'a, '_> {
         // elements already flowed into an expected element type at the body's value, where
         // tier 1 generates their obligations, so this unification only propagates the expected
         // type, as for a list literal's items: no `refinement` flow of its own (ADR 0103, #3204).
+        // Where tier 1 infers the element from the body, a return included, the list flows into
+        // the expected type as a whole (amendment of 2026-12-20, item 4's note): its flow is
+        // decided at the element type that Core IR has.
+        if let Some(expected) = expected
+            && self.is_given(expected)
+        {
+            self.record_flow(together.span, expected, &ty);
+            if self.pass == super::authority::Pass::Check
+                && let Some(flow) = self.records.refined_flows.last_mut()
+                && flow.span == together.span
+            {
+                flow.list = true;
+            }
+        }
         let ty = match expected {
             Some(expected) => {
                 self.flow_hints.insert(together.span);
@@ -1365,7 +1413,7 @@ impl<'a> Checker<'_, 'a, '_> {
             return;
         }
         let mut values = Vec::new();
-        block_values(block, &mut values);
+        block_values(block, Values::Own, &mut values);
         for span in values {
             self.records.task_flows.push(super::records::TaskFlow {
                 span,
@@ -1373,6 +1421,44 @@ impl<'a> Checker<'_, 'a, '_> {
                 module: self.module,
                 function: self.current,
             });
+        }
+    }
+
+    /// Marks the flows recorded from `before` on of the values of `block`, the body of a
+    /// `together for`, as forecasts (ADR 0103, amendment of 2026-12-20, item 4's note for
+    /// editions `0.3` to `0.5`): they enter the element that the expected type names, and tier 1
+    /// may prove each value against the element type inferred from the body, then the list as a
+    /// whole. Elaboration infers that type in edition `0.6` too, until item 4 applies there; the
+    /// flows are then those of tier 1 and are no longer marked.
+    fn task_forecasts(&mut self, block: &Block, before: usize) {
+        let mut values = Vec::new();
+        block_values(block, Values::Flowing, &mut values);
+        let values: std::collections::BTreeSet<Span> = values.into_iter().collect();
+        let parentheses = &self.findings.parentheses;
+        for flow in self.records.refined_flows.iter_mut().skip(before) {
+            let value = parentheses.get(&flow.span).unwrap_or(&flow.span);
+            if values.contains(value) {
+                flow.answer = super::records::FlowAnswer::Task;
+            }
+        }
+    }
+
+    /// Gives the flows of `values` recorded from `before` on into `hint`, the type of the first
+    /// branch of a join that nothing gives a type, the type `joined` of the join. That first type
+    /// is only a hint for the other branches, and the join keeps what every branch has (ADR 0103
+    /// rule 6; amendment of 2026-12-20, item 2). At an invariant parameter of a kind it has the
+    /// first one's argument, which each of the others still enters. A lambda is built at the
+    /// hint, so its own flow stays.
+    fn hinted_flows(&mut self, values: Vec<Span>, before: usize, hint: &Ty, joined: &Ty) {
+        let values: std::collections::BTreeSet<Span> = values.into_iter().collect();
+        let parentheses = &self.findings.parentheses;
+        for flow in self.records.refined_flows.iter_mut().skip(before) {
+            let value = parentheses.get(&flow.span).unwrap_or(&flow.span);
+            let lambda = flow.settled.is_some() && !self.edit_results.contains_key(&flow.span);
+            if values.contains(value) && !lambda && flow.target == *hint {
+                flow.target = joined.clone();
+                flow.joined = true;
+            }
         }
     }
 
@@ -1392,7 +1478,7 @@ impl<'a> Checker<'_, 'a, '_> {
                 );
                 // The element type with its labels: unification ignores them.
                 let labeled = self.labeled(&found);
-                let label = labeled.top_label();
+                let label = labeled.top_label(self.vars.reader());
                 let element = match labeled.unlabeled() {
                     Ty::List(element) => element.as_ref().clone(),
                     _ => self.resolve_unlabeled(&element),
@@ -1436,7 +1522,7 @@ impl<'a> Checker<'_, 'a, '_> {
                 };
                 let label = self
                     .labeled(&low_ty)
-                    .top_label()
+                    .top_label(self.vars.reader())
                     .join(&self.top_of(&high_ty));
                 (base, label, low.span.to(high.span))
             }
@@ -1475,6 +1561,7 @@ impl<'a> Checker<'_, 'a, '_> {
             .map(|binding| binding.span)
             .collect();
         if !limiters.is_empty() {
+            self.trail_site();
             self.timing_start();
         }
         // The `with` bindings of a statement form one frame over its expression (`spec/10 §6`);
@@ -1585,6 +1672,7 @@ impl<'a> Checker<'_, 'a, '_> {
             outer,
         };
         let saved = self.statement.replace(statement);
+        let before = self.recorded().0;
         let ty = if tail && handled.handlings.is_empty() {
             self.tail_expr(&handled.expr, value_expected.as_ref(), role)
         } else {
@@ -1811,7 +1899,7 @@ impl<'a> Checker<'_, 'a, '_> {
             && !defaults.is_empty()
             && self.is_given(expected)
         {
-            self.default_flows(handled.expr.span, expected, &own, defaults);
+            self.default_flows(handled.expr.span, expected, &own, defaults, before);
         }
         if unwraps && let Some(expected) = expected {
             self.unify_at(handled.expr.span, expected, &current, role);
@@ -1920,8 +2008,41 @@ impl<'a> Checker<'_, 'a, '_> {
     /// Records the pending flows into `expected` of the call at `span`, whose value has the type
     /// `own`, and of the values of its `use` defaults, each on its own (ADR 0103, amendment of
     /// 2026-12-20, item 1), in place of the flow of the join of them all.
-    fn default_flows(&mut self, span: Span, expected: &Ty, own: &Ty, defaults: Vec<(Span, Ty)>) {
-        self.record_flow(span, expected, own);
+    /// `before` is how many flows were recorded before the call: its check records its own flow
+    /// when no `if none` follows, and one flow is recorded once.
+    fn default_flows(
+        &mut self,
+        span: Span,
+        expected: &Ty,
+        own: &Ty,
+        defaults: Vec<(Span, Ty)>,
+        before: usize,
+    ) {
+        let recorded = self.records.refined_flows.iter().skip(before).any(|flow| {
+            flow.span == span
+                && matches!(flow.answer, super::records::FlowAnswer::Value)
+                && flow.target == *expected
+                && flow.source == *own
+        });
+        if !recorded {
+            self.record_flow(span, expected, own);
+        }
+        if self.pass == super::authority::Pass::Check && self.edition() < Edition::V0_3 {
+            let into = self.resolve_unlabeled(expected);
+            let kinds = &self.env.kind_labels;
+            let values =
+                std::iter::once((span, own)).chain(defaults.iter().map(|(at, ty)| (*at, ty)));
+            let lacks: Vec<Span> = values
+                .filter(|(_, ty)| {
+                    super::call::refinement_flow(&into, &self.resolve_unlabeled(ty), kinds)
+                })
+                .map(|(at, _)| at)
+                .collect();
+            // With none, the obligation stays that of the join.
+            if !lacks.is_empty() {
+                self.default_lacks.insert(span, lacks);
+            }
+        }
         for (at, ty) in defaults {
             self.record_flow(at, expected, &ty);
             if self.pass == super::authority::Pass::Check
@@ -1930,6 +2051,9 @@ impl<'a> Checker<'_, 'a, '_> {
             {
                 flow.statement = Some(span);
             }
+        }
+        if self.pass == super::authority::Pass::Check && self.edition() >= Edition::V0_3 {
+            self.default_joins.insert(span);
         }
         self.flow_hints.insert(span);
     }
@@ -1971,6 +2095,19 @@ impl<'a> Checker<'_, 'a, '_> {
         for branch in [then, otherwise] {
             let own = self.records.types.get(&branch.span).unwrap_or(ty).clone();
             self.branch_values(branch, &own, found);
+        }
+    }
+
+    /// Adds to `found` each value that `expr`, of type `ty`, returns: its own, or those of its
+    /// branches, a list literal included.
+    pub(crate) fn returned_values(&self, expr: &Expr, ty: &Ty, found: &mut Vec<(Span, Ty)>) {
+        let Some((then, otherwise)) = branches(expr) else {
+            found.push((expr.span, ty.clone()));
+            return;
+        };
+        for branch in [then, otherwise] {
+            let own = self.records.types.get(&branch.span).unwrap_or(ty).clone();
+            self.returned_values(branch, &own, found);
         }
     }
 
@@ -2046,10 +2183,12 @@ impl<'a> Checker<'_, 'a, '_> {
     /// place of the type `place`. That type fixes the type arguments, refinements included
     /// (ADR 0103 rule 5), at an invariant parameter of the kind too, which the check of the
     /// constructor leaves at its base. So each argument enters its field at the arguments of
-    /// `place`, and the value itself, built at `place`, enters nothing. `before` is how many
+    /// `place`, and the value itself, built at `place`, enters nothing. A field, `field`, gives its
+    /// type to a constructor of any kind (`spec/17 §4`), and its arguments that are an `if` or a
+    /// list enter theirs as every other one does. `before` is how many
     /// flows and obligations were recorded before it: only its own are read, in time linear
     /// in them for each argument.
-    fn built_at(&mut self, handled: &Handled, place: &Ty, before: (usize, usize)) {
+    fn built_at(&mut self, handled: &Handled, place: &Ty, before: (usize, usize), field: bool) {
         if self.pass != super::authority::Pass::Check
             || self.edition() < Edition::V0_3
             || !handled.with.is_empty()
@@ -2075,7 +2214,7 @@ impl<'a> Checker<'_, 'a, '_> {
             _ => return,
         };
         let kinds = self.env.kind_labels.clone();
-        if !(0..targs.len()).any(|index| kinds.is_invariant(kind, index)) {
+        if !field && !(0..targs.len()).any(|index| kinds.is_invariant(kind, index)) {
             return;
         }
         let Some(def) = self.env.kinds.get(kind) else {
@@ -2099,27 +2238,41 @@ impl<'a> Checker<'_, 'a, '_> {
                 .filter(|flow| flow.span != handled.expr.span && flow.span != value.span),
         );
         for (arg, target) in args.iter().zip(order) {
-            let Some(field) = target.and_then(|target| fields.get(target)) else {
+            let Some(own_field) = target.and_then(|target| fields.get(target)) else {
                 continue;
             };
+            let span = arg.value.span;
+            let into = own_field.ty.base.substitute(&targs);
             // A lambda's flow and those of a list literal's items have its span, and they
             // enter another type than the field's.
             if matches!(
                 unparenthesized(&arg.value).kind,
                 ExprKind::Lambda { .. } | ExprKind::List(_)
             ) {
+                // A lambda has the flow of its written parameters, and its result is its body's.
+                if field && matches!(unparenthesized(&arg.value).kind, ExprKind::List(_)) {
+                    self.enters(span, &into);
+                }
                 continue;
             }
-            let span = arg.value.span;
-            let into = field.ty.base.substitute(&targs);
             let mut entered = false;
             for flow in self.records.refined_flows.iter_mut().skip(before.0) {
                 if flow.span == span {
                     flow.target = into.clone();
+                    // The flows of its branches, when it is a join, keep their target.
+                    flow.answer = super::records::FlowAnswer::Value;
                     entered = true;
                 }
             }
-            if field.ty.is_refined() || !entered {
+            // An `if` whose branches have no flow into the field enters it as a whole.
+            if field
+                && !entered
+                && branches(&arg.value).is_some()
+                && !self.branch_joins.contains(&span)
+            {
+                entered = self.enters(span, &into);
+            }
+            if own_field.ty.is_refined() || !entered {
                 continue;
             }
             // What the check of the constructor recorded compares the argument with the field at
@@ -2131,6 +2284,15 @@ impl<'a> Checker<'_, 'a, '_> {
                     .filter(|(what, at, _)| *what != ObligationKind::Refinement || *at != span),
             );
         }
+    }
+
+    /// Records the flow of the value checked at `span` into `into`, and whether its type is known.
+    fn enters(&mut self, span: Span, into: &Ty) -> bool {
+        let own = self.records.types.get(&span).cloned();
+        if let Some(own) = &own {
+            self.record_flow(span, into, own);
+        }
+        own.is_some()
     }
 
     /// `if none`: the value is an `Option[T]`, and the result a `T` (`spec/06 §3`).
@@ -2191,7 +2353,17 @@ impl<'a> Checker<'_, 'a, '_> {
             BlockExpr::FirstOf(first) => self.first_of(first, expected, role, tail),
         };
         // The value of a join, in the desugar of the memory model (`spec/17 §4`).
-        self.typed(block_expr_span(expr), &ty);
+        let span = block_expr_span(expr);
+        self.typed(span, &ty);
+        // A join whose expected type is given owes nothing at its own span: each branch does, at
+        // its own (ADR 0103, amendment of 2026-12-20, item 1).
+        if self.pass == super::authority::Pass::Check
+            && self.edition() >= Edition::V0_3
+            && matches!(expr, BlockExpr::When(_) | BlockExpr::If(_))
+            && expected.is_some_and(|expected| self.is_given(expected))
+        {
+            self.default_joins.insert(span);
+        }
         ty
     }
 
@@ -2217,6 +2389,8 @@ impl<'a> Checker<'_, 'a, '_> {
         if joined.is_none() && self.resolve_unlabeled(&then_ty) != Ty::Never {
             joined = Some(then_ty.clone());
         }
+        let hinted = self.recorded().0;
+        let hint = joined.clone().filter(|_| expected.is_none());
         let else_ty = match block.otherwise.as_ref() {
             ElseBranch::Block(otherwise) => self.block(otherwise, joined.as_ref(), role, tail),
             ElseBranch::If(next) => self.if_block(next, joined.as_ref(), role, tail),
@@ -2248,6 +2422,11 @@ impl<'a> Checker<'_, 'a, '_> {
             (true, false) => else_ty,
             (true, true) => joined.unwrap_or(Ty::Never),
         };
+        if let Some(hint) = &hint {
+            let mut values = Vec::new();
+            otherwise_values(&block.otherwise, Values::Flowing, &mut values);
+            self.hinted_flows(values, hinted, hint, &value);
+        }
         value.with_label(&label)
     }
 
@@ -2296,6 +2475,7 @@ impl<'a> Checker<'_, 'a, '_> {
         let mut value_arms = false;
         let mut problem = false;
         let mut joined = expected.cloned();
+        let mut hinted = self.recorded().0;
         let mut arms = Vec::new();
         // A binding taken in any arm is taken after the `when` (`spec/17 §3` rule 3).
         let before = self.taken_state();
@@ -2508,6 +2688,7 @@ impl<'a> Checker<'_, 'a, '_> {
             if self.resolve_unlabeled(&ty) != Ty::Never {
                 if joined.is_none() {
                     joined = Some(ty.clone());
+                    hinted = self.recorded().0;
                 }
                 arms.push((body_span(&arm.body), ty.clone()));
                 value = Some(match value {
@@ -2531,6 +2712,13 @@ impl<'a> Checker<'_, 'a, '_> {
             }
         }
         if let Some(value) = &value {
+            if expected.is_none()
+                && let Some(hint) = &joined
+            {
+                let mut values = Vec::new();
+                when_values(when, Values::Flowing, &mut values);
+                self.hinted_flows(values, hinted, hint, value);
+            }
             self.join_flows(value, arms);
         }
         if !problem && else_arm.is_none() {
@@ -2740,34 +2928,80 @@ impl<'a> Checker<'_, 'a, '_> {
     }
 }
 
+/// Which values [`block_values`] gives.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Values {
+    /// One for each normal return path.
+    Own,
+    /// Each value that flows on its own into the type that the block is checked against: with
+    /// those, the defaults of a handled value and the branches of a `first of`.
+    Flowing,
+}
+
 /// The spans of the values of `block`'s normal return paths: its final expression, or each
 /// branch's of a final `if` or `when`, nested ones included. Linear in the branches.
-fn block_values(block: &Block, out: &mut Vec<Span>) {
+fn block_values(block: &Block, which: Values, out: &mut Vec<Span>) {
     match block.stmts.last() {
-        Some(Stmt::Handled(handled)) if handled.handlings.is_empty() => {
-            expr_values(&handled.expr, out);
-        }
-        Some(Stmt::Handled(handled)) => out.push(handled.expr.span),
-        Some(Stmt::BlockExpr(BlockExpr::If(block))) => if_values(block, out),
-        Some(Stmt::BlockExpr(BlockExpr::When(when))) => {
-            for arm in &when.arms {
-                match &arm.body {
-                    Body::Line(expr) => expr_values(expr, out),
-                    Body::Block(block) => block_values(block, out),
-                }
+        Some(Stmt::Handled(handled)) => handled_values(handled, which, out),
+        Some(Stmt::BlockExpr(BlockExpr::If(block))) => if_values(block, which, out),
+        Some(Stmt::BlockExpr(BlockExpr::When(when))) => when_values(when, which, out),
+        Some(Stmt::BlockExpr(expr)) => {
+            out.push(block_expr_span(expr));
+            if let (Values::Flowing, BlockExpr::FirstOf(first)) = (which, expr) {
+                race_values(first, which, out);
             }
         }
-        Some(Stmt::BlockExpr(expr)) => out.push(block_expr_span(expr)),
         _ => {}
     }
 }
 
+/// [`block_values`] of an expression with its handling clauses.
+fn handled_values(handled: &Handled, which: Values, out: &mut Vec<Span>) {
+    if handled.handlings.is_empty() {
+        expr_values(&handled.expr, out);
+        return;
+    }
+    out.push(handled.expr.span);
+    if which == Values::Flowing {
+        for handling in &handled.handlings {
+            if let HandlingKind::ErrorUse(default) | HandlingKind::NoneUse(default) = &handling.kind
+            {
+                expr_values(default, out);
+            }
+        }
+    }
+}
+
+/// [`block_values`] of the branches of a `first of`.
+fn race_values(first: &FirstOf, which: Values, out: &mut Vec<Span>) {
+    for branch in &first.body {
+        if let Stmt::Handled(handled) = branch {
+            handled_values(handled, which, out);
+        }
+    }
+}
+
+/// [`block_values`] of the arms of a `when`.
+fn when_values(when: &WhenExpr, which: Values, out: &mut Vec<Span>) {
+    for arm in &when.arms {
+        match &arm.body {
+            Body::Line(expr) => expr_values(expr, out),
+            Body::Block(block) => block_values(block, which, out),
+        }
+    }
+}
+
 /// [`block_values`] of a block `if`.
-fn if_values(block: &IfBlock, out: &mut Vec<Span>) {
-    block_values(&block.then_block, out);
-    match block.otherwise.as_ref() {
-        ElseBranch::Block(otherwise) => block_values(otherwise, out),
-        ElseBranch::If(inner) => if_values(inner, out),
+fn if_values(block: &IfBlock, which: Values, out: &mut Vec<Span>) {
+    block_values(&block.then_block, which, out);
+    otherwise_values(&block.otherwise, which, out);
+}
+
+/// [`block_values`] of what a block `if` has after its `else`.
+fn otherwise_values(otherwise: &ElseBranch, which: Values, out: &mut Vec<Span>) {
+    match otherwise {
+        ElseBranch::Block(block) => block_values(block, which, out),
+        ElseBranch::If(inner) => if_values(inner, which, out),
     }
 }
 
@@ -2819,7 +3053,7 @@ fn unit_statement(stmt: &Stmt) -> Option<Span> {
 }
 
 /// The two branches of `expr` when it is an `if ... then ... else`, in parentheses or not.
-fn branches(expr: &Expr) -> Option<(&Expr, &Expr)> {
+pub(crate) fn branches(expr: &Expr) -> Option<(&Expr, &Expr)> {
     match &expr.kind {
         ExprKind::Paren(inner) => branches(inner),
         ExprKind::IfLine {

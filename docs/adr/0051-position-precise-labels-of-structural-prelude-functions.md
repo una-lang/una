@@ -74,3 +74,24 @@ The prelude functions of "Result labels" fall into two groups.
 ## Amendment (2026-10-06)
 
 ADR 0067, accepted by the owner on 2026-10-06, takes alternative C for edition `0.2`. A call of a user generic function raises each position of its result only by the type arguments whose symbolic labels its body can put there, which replaces D-137. The predicate of `filter` and `first_where` raises the result's top label instead of being rejected (#41). Edition `0.1` keeps this ADR's rules unchanged.
+
+## Amendment (2026-12-29): an argument of a prelude function flows into its type argument
+
+- Status: Accepted (2026-12-29) by the Owner (decision 228). The accepted text above is unchanged; where the two differ, this amendment governs.
+- Applies to every edition.
+- Adds to rule 3 of the Decision.
+
+**The problem.** Rule 3 says that the parameters of these functions accept arguments of any label. The labels of data join in the call's type arguments, so the result carries them. The argument of an invariant parameter of a kind (ADR 0046) has labels that do not join: they must be equal. Rule 3 does not say so, and a value that holds a function could then have, in the result, a type whose labels are below those of what the function gives.
+
+**The amendment.**
+
+1. An argument also flows into its parameter's type once the call's type parameters are solved, as at any call (`spec/07 §7` rule 2).
+2. The labels of data join, so they never fail that flow, and rule 3 holds for them as written.
+3. An argument of an invariant parameter of a kind needs equal labels (ADR 0046 rule 2), whatever the order of the arguments, and is U4001 at the argument otherwise. So `or_else` of an `Option[Feed[Int]]` with a default of type `Feed[secret Int]`, where `Feed[T]` has a field `get: fn() -> T`, is U4001 at the default.
+4. The methods of `spec/21` and `spec/28` that store an item or a value follow the same rule.
+
+`spec/14 §1` states this rule.
+
+**What changes for programs.** It is a soundness fix, stricter, with an entry of ADR 0121 rule 6. It can also refuse a program that reveals nothing, such as the call of item 3 with its result declared `secret`. The edit: declare the arguments with the same labels, those of the data that their functions give.
+
+**Cost.** O(S) for an argument whose type has size S.

@@ -854,7 +854,11 @@ impl<'p, 'i> Walker<'p, 'i> {
     /// function nor a lambda by its source text.
     fn fn_flow(&mut self, source: &Type, target: &Type, who: &Who, span: Span, ctx: &Ctx) {
         if contains_fn(source) || contains_fn(target) {
+            let before = self.obligations.len();
             self.fn_flow_at(source, target, Variance::Covariant, who, span, ctx);
+            for obligation in self.obligations.iter_mut().skip(before) {
+                obligation.site.function_type = true;
+            }
         }
     }
 

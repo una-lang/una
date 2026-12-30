@@ -1,3 +1,0 @@
-- **The lock of an edition `0.6` package names the encoding `una-smt-2`** (#3051, ADR 0147 rule 6, `spec/12 §9`; a change of the edition `0.6` preview and, for a lock that names `una-smt-2`, of the edition `0.5` preview, for the heading "Edition `0.N` preview: changes that may need edits" of ADR 0121 rule 6 in each; kind: lock encoding): a package of edition `0.6` that an earlier release locked stops with U5003 at `encoding` until `una ita lock` writes the lock again, which it does once. The status of an obligation does not change. In a package of edition `0.5`, a lock with `una-smt-2` was U7009, an encoding that no edition has, and is now U5003, the encoding of another edition.
-editions: 0.5, 0.6
-kind: stricter

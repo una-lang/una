@@ -1,0 +1,64 @@
+-- test: `init` makes a request in a race, and `on_stop` works on `secret` data before its deadline
+-- spec: spec/26 §2
+-- expect: error U4002 at src/app.una:36:5
+-- expect: error U4001 at src/app.una:42:3
+-- expect: error U4001 at src/app.una:56:34
+module app
+
+import std.drive (Tick)
+import std.time (millisecond)
+
+count(n: Int) -> Int
+=
+  var t = 0
+  for i in 0..<n
+    t = if t > 1000 then 0 else t + 1
+  t
+
+spin(n: secret Int) -> secret Int
+=
+  var t: secret Int = 0
+  for i in 0..<n
+    t = if t > 1000 then 0 else t + 1
+  t
+
+fetch(n: Int) -> internal Int
+  uses @http: Http[get]
+=
+  const r = attempt @http.get("https://api.example.com/{n}", headers: [], key_name: None)
+  if r.is_ok() then 1 else 0
+
+raced() -> Int
+  uses @http: Http[get]
+=
+  const x = first of
+    count(1000)
+    fetch(1)
+  0
+
+in_time() -> internal Bool
+=
+  const r = attempt count(3000) within 15 * millisecond
+  r.is_ok()
+
+busy() -> Int
+=
+  const key: secret Int = 9
+  const spent = spin(key)
+  0
+
+pub init() -> Int
+  uses @http: Http[get]
+=
+  const a = raced()
+  0
+
+pub step(edit count: Int, input: internal Tick) -> Unit
+=
+  count = count + 1
+
+pub on_stop(state: Int) -> Unit
+=
+  const b = busy()
+  const ok: internal Bool = in_time()
+  unit

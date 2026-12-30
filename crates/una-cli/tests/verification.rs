@@ -966,6 +966,140 @@ fn a_missing_handshake_is_u5003_and_says_how_the_child_ended() {
     }
 }
 
+/// The places of the package at `path` that nothing reaches, where tier 1 generates nothing.
+fn unreached(
+    path: &Path,
+    checked: &una_cli::Checked,
+) -> Vec<(Option<una_diag::ObligationKind>, una_diag::Location)> {
+    let layout = layout_of(path);
+    std::thread::scope(|scope| {
+        std::thread::Builder::new()
+            .stack_size(64 * 1024 * 1024)
+            .spawn_scoped(scope, || {
+                una_verify::generated(&checked.program, &checked.sources, layout)
+                    .unwrap()
+                    .unreached()
+            })
+            .unwrap()
+            .join()
+            .unwrap()
+    })
+    .into_iter()
+    .map(|(kind, span)| (kind, checked.sources.location(span)))
+    .collect()
+}
+
+/// Each site that only the checker has or only tier 1 has, of a package without diagnostics.
+///
+/// Both name a site by its kind and place. Where the two places differ, only the way of the
+/// value between them in Core IR (`una_core::taken`) answers: a pending obligation by one that
+/// is generated at a place its value goes to, and a generated one by a pending value that goes
+/// there. The checker's own notes (`Asked::Branches`, `Asked::Task`), a `do` line's value that
+/// nothing reads and code that nothing reaches need none.
+fn differences(
+    name: &str,
+    checked: &una_cli::Checked,
+    obligations: &[una_verify::Obligation],
+    unreached: &[(Option<una_diag::ObligationKind>, una_diag::Location)],
+) -> Vec<String> {
+    use una_check::types::Asked;
+    let key = |kind: una_diag::ObligationKind, at: &una_diag::Location| {
+        format!(
+            "{} {}:{}:{}",
+            kind.as_str(),
+            at.file,
+            at.start.line,
+            at.start.col
+        )
+    };
+    let mut generated: BTreeSet<String> = BTreeSet::new();
+    // Every kind is compared, `effect_condition` included (#615): a site that tier 1
+    // generates and the checker does not record fails here, and the reverse too.
+    for obligation in obligations {
+        let own = std::slice::from_ref(&obligation.source);
+        let spans = if obligation.paths.is_empty() {
+            own
+        } else {
+            obligation.paths.as_slice()
+        };
+        let places = spans.iter().map(|span| checked.sources.location(*span));
+        generated.extend(places.map(|place| key(obligation.kind, &place)));
+    }
+    let taken = una_core::taken(&checked.program);
+    let mut pending: BTreeSet<String> = BTreeSet::new();
+    let mut answered: BTreeSet<String> = BTreeSet::new();
+    let mut drift: BTreeSet<String> = BTreeSet::new();
+    for one in &checked.pending {
+        let site = key(one.kind, &one.location);
+        // One pending entry per `effect_condition` site, however many routes charge it (#615).
+        let first = pending.insert(site.clone());
+        assert!(
+            first || one.kind != una_diag::ObligationKind::EffectCondition,
+            "{name}: {site} twice"
+        );
+        let mut found = generated.contains(&site);
+        if let Asked::Value { at, held } = one.asked {
+            // A value that is not at the pending place, a `use` default, needs its own.
+            found &= checked.sources.location(at).start == one.location.start;
+            for place in taken.places(at).into_iter().chain(taken.places(held)) {
+                let there = key(one.kind, &checked.sources.location(place));
+                found |= taken.is_unread(place) || generated.contains(&there);
+                answered.insert(there);
+            }
+        }
+        let start = (one.location.start.line, one.location.start.col);
+        found |= matches!(one.asked, Asked::Branches | Asked::Task)
+            || unreached.iter().any(|(kind, code)| {
+                let (from, to) = (&code.start, &code.end);
+                code.file == one.location.file
+                    && match kind {
+                        Some(kind) => *kind == one.kind && start == (from.line, from.col),
+                        None => (from.line, from.col) <= start && start < (to.line, to.col),
+                    }
+            });
+        if !found {
+            drift.insert(format!(
+                "{name}: the checker records `{site}`, tier 1 generates none"
+            ));
+        }
+    }
+    for site in &generated {
+        if !pending.contains(site) && !answered.contains(site) {
+            drift.insert(format!(
+                "{name}: tier 1 generates `{site}`, the checker records none"
+            ));
+        }
+    }
+    drift.into_iter().collect()
+}
+
+#[test]
+fn an_accepted_package_that_loses_an_obligation_differs() {
+    // What `the_verifier_generates_every_obligation_the_checker_found` relies on: an accepted
+    // package has no difference, and has one as soon as a place loses its obligations.
+    let places = |target: &str, lines: Option<&[u32]>| {
+        let target = corpus().join(target);
+        let (checked, obligations) = generated(&target);
+        assert!(checked.diagnostics.is_empty(), "{}", target.display());
+        let unreached = unreached(&target, &checked);
+        let left = differences("whole", &checked, &obligations, &unreached);
+        assert_eq!(left, Vec::<String>::new());
+        let line = |one: &una_verify::Obligation| checked.sources.location(one.source).start.line;
+        let all: BTreeSet<u32> = obligations.iter().map(line).collect();
+        for lost in lines.map_or_else(|| all.iter().copied().collect(), <[u32]>::to_vec) {
+            assert!(all.contains(&lost), "{}: line {lost}", target.display());
+            let mut kept = obligations.clone();
+            kept.retain(|one| line(one) != lost);
+            let differs = differences("less", &checked, &kept, &unreached);
+            assert!(!differs.is_empty(), "{}: line {lost}", target.display());
+        }
+    };
+    places("examples/events", None);
+    // A default of a returned call, one in a branch, a race, and two lists of tasks.
+    let flows = "tests/conformance/verification/flow_places_0_5";
+    places(flows, Some(&[99, 117, 169, 280, 349]));
+}
+
 #[test]
 fn the_verifier_generates_every_obligation_the_checker_found() {
     // `spec/12 §3` over Core IR agrees with the sites the type checker records since M4: the
@@ -994,73 +1128,13 @@ fn the_verifier_generates_every_obligation_the_checker_found() {
         if !checked.diagnostics.is_empty() {
             continue;
         }
-        let key = |kind: una_diag::ObligationKind, file: &str, line: u32, col: u32| {
-            format!("{} {file}:{line}:{col}", kind.as_str())
-        };
-        let mut pending: Vec<String> = checked
-            .pending
-            .iter()
-            .map(|p| {
-                key(
-                    p.kind,
-                    &p.location.file,
-                    p.location.start.line,
-                    p.location.start.col,
-                )
-            })
-            .collect();
-        let mut generated: Vec<String> = Vec::new();
-        // Every kind is compared, `effect_condition` included (#615): a site that tier 1
-        // generates and the checker does not record fails here, and the reverse too.
-        for obligation in &obligations {
-            let spans = if obligation.paths.is_empty() {
-                vec![obligation.source]
-            } else {
-                obligation.paths.clone()
-            };
-            for span in spans {
-                let location = checked.sources.location(span);
-                generated.push(key(
-                    obligation.kind,
-                    &location.file,
-                    location.start.line,
-                    location.start.col,
-                ));
-            }
-        }
-        pending.sort();
-        // One pending entry per `effect_condition` site, however many routes charge it (#615).
-        let sites: Vec<&String> = pending
-            .iter()
-            .filter(|k| k.starts_with("effect_condition "))
-            .collect();
-        assert!(
-            sites.windows(2).all(|pair| pair[0] != pair[1]),
-            "{}: {sites:?}",
-            target.display()
-        );
-        pending.dedup();
-        generated.sort();
-        generated.dedup();
         let name = target
             .strip_prefix(corpus())
             .unwrap_or(&target)
             .display()
             .to_string();
-        for site in &generated {
-            if pending.binary_search(site).is_err() {
-                drift.push(format!(
-                    "{name}: tier 1 generates `{site}`, the checker records none"
-                ));
-            }
-        }
-        for site in &pending {
-            if generated.binary_search(site).is_err() {
-                drift.push(format!(
-                    "{name}: the checker records `{site}`, tier 1 generates none"
-                ));
-            }
-        }
+        let unreached = unreached(&target, &checked);
+        drift.extend(differences(&name, &checked, &obligations, &unreached));
         // ADR 0101: solved, the same obligations get every value they request; an error of
         // the solver after `sat`, in any outcome, means a wrong script (#668).
         let solved = una_cli::check(&target, Tier::One).unwrap();

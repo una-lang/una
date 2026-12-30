@@ -1,0 +1,13 @@
+-- test: a policy that holds a `secret` constant makes a plain request, and the `via` of the next policy called holds a deadline
+-- spec: spec/07 §5
+-- expect: error U4001 at src/release.una:36:13
+module app
+
+import release (asks, waits)
+
+pub ask() -> Int
+  uses @http: Http[get]
+=
+  const a = asks(1)
+  const b = waits(1)
+  0

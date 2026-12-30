@@ -1,0 +1,11 @@
+ita residue_age_drive_on_stop_after
+  version 0.1.0
+  edition 0.5
+
+run
+  grants
+    http "https://api.example.com" get
+
+drive
+  module app
+  ticks 4

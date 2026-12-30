@@ -1,0 +1,8 @@
+-- test: two policies take `secret` data, and a deadline in the `via` of one measures the other: what the other holds is its own to release, whatever the first takes
+-- spec: spec/07 §5
+-- expect: error U4001 at src/release.una:37:13
+module app
+
+import release (waits)
+
+pub ask(n: secret Int) -> Int = waits(n)

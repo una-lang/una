@@ -1,0 +1,8 @@
+-- test: a deadline in the `via` of a policy measures a function of another module on data that the policy's `from` takes: accepted
+-- spec: spec/07 §5
+-- expect: ok
+module app
+
+import release (waits)
+
+pub ask(n: internal Int) -> Int = waits(n)

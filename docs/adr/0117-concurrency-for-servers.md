@@ -918,3 +918,48 @@ No chain of calls bounds the depth of the call when the code that the `via` reac
 **Cost.** Passes over the call graph, in the order of part B: O((V + E) log(V + E)).
 
 The accepted text above does not change.
+
+## Amendment (2026-12-29): a policy call is one step of the schedule
+
+- Status: Accepted (2026-12-29) by the Owner (decisions 228 and 231). The accepted text above is unchanged; where the two differ, this amendment governs.
+- Applies to the editions with `tasks` (from `0.4`). It changes rules 11 and 12, and it rests on the amendment of 2026-12-26 on the depth of a policy call.
+
+**The problem.** In the interpreter and under virtual time, a task gives way after 1,024 check points. The label rules refuse a check point that data above `internal` decide, but they do not check the code of a `via`. So the work of a `via` could decide when its task gives way, and with it the order of other tasks' effects, and how many of them come before a cancellation. The order across tasks is outside the model because time decides it (`spec/07 §1`). In these two modes a fixed rule decides it from the program, its data and the behavior of the host, its clock included, so what the data decide there is not time.
+
+**The amendment.**
+
+1. In the interpreter, and in native code under virtual time, the call of a policy is one check point. The check points of its `via`, of the blocks it runs, of the policies it calls and of the tasks started meanwhile do not count toward the turn, and the turn does not end at them.
+2. They still stop a task that is canceled, past its deadline or stopped by the host, and the cost clock still counts them.
+3. A task started meanwhile is held, whether or not its `start` is quiet. It runs on the caller's turn and inherits this rule. No held task runs at a switch that happens during the call. A ready task may wait for the sum of this work, for each task ahead of it.
+4. **In a run that serves live peers,** a turn ends inside a policy call when the policy calls of that turn have run for 10 milliseconds in all, counted from no earlier than the moment another task became ready. The order can then show time, and whether and how many requests a `via` makes, as it can in native code under the real clock.
+5. In the report, a policy call in a package within the scope of `spec/27 §8` rule 5, that a run can reach, is listed when it stands in the code that a started task or `handle` runs, no chain of calls bounds its depth and its `via` can hold data above `public`; when it stands under a program counter or floor above `public`; or when its `via` reaches `Http` in a program that serves and can hold data above `public`. Its label is the join of the labels that these conditions name.
+6. **The stop point of a canceled task.** In native code under the real clock, time decides how far a canceled task gets. So whether an effect of such a task happens, and how many of its effects happen, is outside the model there. This states what `spec/19 §3` rule 3 says of that point.
+7. Native code under the real clock keeps rule 2.
+
+**What changes for programs.** The order of effects of different tasks can change under `una run` and `--virtual-time`, also in a program with `public` data only. In these two modes, in a run that serves no live peers, the turns follow a fixed rule: the same inputs and the same behavior of the host, its clock included, give the same order. Under `una run`, the deadline of one task can pass while another task's policy call runs. It is a soundness fix, with an entry of ADR 0121 rule 6.
+
+**Alternatives considered.** A label rule that refuses a policy with data above `internal` in a started task when its `via` loops or branches (refuses ordinary servers); no limit in item 4 (one long policy call would keep every other request waiting).
+
+**Cost.** O(1) for each policy call and for each check point.
+
+## Amendment (2026-12-29): the depth of a started task, counted from the start of the run
+
+- Status: Accepted (2026-12-29) by the Owner (decision 228).
+
+This amendment adds to part C of the amendment of 2026-12-11. It applies to every edition that has `tasks`.
+
+**Rule.** The checker also computes `E`, the longest chain of calls that ends in code `D` covers, counted from the start of the run: the frames above each `start` count, and the chain goes on through the `start` into the code of its task. Frames count as they do for `D`. `main`, which the engines enter at depth 0, adds none. A chain may begin in any function, lambda or handler's operation of the package and of its dependencies, also in one that no run calls, so `E` is an upper bound. `una run` and the executable refuse a `--max-depth` below `E` with a usage error, exit code 2, before `main` starts, after the check of `D`: `` --max-depth <n> is below <E>, the deepest chain of calls that a started task of this program can make, counted from the start of the run ``. `E` is written into the executable's description.
+
+**A chain longer than the default.** Code of a started task on a chain that, counted this way, is longer than the default `--max-depth` counts as unbounded, as code on a chain longer than the default `--task-depth` does. Rule B and the amendment of 2026-12-26 on the depth of a policy call then apply to its calls. So `E` is at most 10,000, and every program has a legal default run.
+
+**Why.** A started task may go as deep as the smaller of `--max-depth` and the depth of its `start` plus `--task-depth`. `D` is counted from the `start`, so it bounds the second limit only. With both checks, a task never ends alone in code that `D` covers, which is what the soundness of part B rests on.
+
+**`E` is finite.** `D` covers only code that no cycle and no unseen code reaches, so no code above it lies in a cycle.
+
+**What changes for programs.** The default run of a program does not change, unless a chain of its calls is longer than 10,000: rule B may then refuse it. A run that lowers `--max-depth` below `E` is refused before it starts. The call graph is that of B.1, and a chain may begin in code that no run calls, so `E` can be larger than the depth that a run reaches.
+
+**Editions.** A soundness fix, with a rule 6 entry of ADR 0121. Editions without `tasks` do not change.
+
+**Cost.** One more longest-path pass, O(V + E) over the condensed call graph, and O(1) when a run starts.
+
+The accepted text above does not change.

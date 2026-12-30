@@ -1,0 +1,20 @@
+-- test: the hash map that `to_hash_map` gives holds what its entries hold: the label of an entry labels the map, its size and its reads, and the label of an entry's value labels its values, accepted in a result with it
+-- spec: spec/28 §7
+-- expect: ok
+module m
+
+import std.collections (HashMap, to_hash_map)
+
+same[T](x: T) -> T = x
+
+whole(es: List[secret Entry[Int, Int]]) -> secret HashMap[Int, Int] = to_hash_map(es)
+
+literal(e: secret Entry[Int, Int]) -> secret HashMap[Int, Int] = to_hash_map([e])
+
+generic(es: List[secret Entry[Int, Int]]) -> secret HashMap[Int, Int] = to_hash_map(same(es))
+
+size(es: List[secret Entry[Int, Int]]) -> secret Int = to_hash_map(es).len
+
+read(es: List[secret Entry[Int, Int]]) -> secret Bool = to_hash_map(es).get(key: 1) is None
+
+value(es: List[Entry[Int, secret Int]]) -> HashMap[Int, secret Int] = to_hash_map(es)

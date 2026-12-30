@@ -14,6 +14,7 @@ mod harness;
 mod host;
 mod json;
 mod machine;
+mod policy_time;
 pub mod serve_trace;
 pub mod stopping;
 mod tasks;

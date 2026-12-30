@@ -1,0 +1,20 @@
+-- test: the program counter of a `within` in the body of a lambda given for an `of` parameter is `public` when every argument that decides it is
+-- spec: spec/07 §7
+-- expect: ok
+module m
+
+import std.time (Deadline, millisecond)
+
+step(n: Int) -> Int = n + 1
+
+--- Asks `g` for a value, then tells `f` whether `a` is above it.
+hold[T: Ord](a: T, f: fn(Bool) -> Result[Int, Deadline], g: fn() -> T) -> Int
+  uses of f
+=
+  let b = g()
+  let r = f(a > b)
+  1
+
+pub late(s: Int) -> Int = hold(0, f: fn(x) -> attempt step(1) within 5 * millisecond, g: fn() -> s)
+
+pub early(s: Int) -> Int = hold(0, g: fn() -> s, f: fn(x) -> attempt step(1) within 5 * millisecond)

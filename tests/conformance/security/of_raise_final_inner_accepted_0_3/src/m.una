@@ -1,0 +1,29 @@
+-- test: the body of a lambda in a lambda, both given for `of` parameters, is `public` when every argument that decides either call is
+-- spec: spec/07 §7
+-- expect: ok
+trusted module m
+
+pub policy opened
+  from secret Int
+  to Int
+  via open_it
+  purpose "release one number"
+  owner privacy
+
+open_it(n: secret Int) -> Int = n
+
+--- Asks `g` for a value, then tells `f` whether `a` is above it.
+pick[T: Ord, U](a: T, f: fn(Bool) -> U, g: fn() -> T) -> U
+  uses of f
+=
+  let b = g()
+  f(a > b)
+
+pub late(s: secret Int, d: Int) -> Int = pick(0, f: fn(x) -> pick(1, f: fn(y) -> opened(s), g: fn() -> d), g: fn() -> 2)
+
+pub early(s: secret Int, d: Int) -> Int = pick(0, g: fn() -> 2, f: fn(x) -> pick(1, g: fn() -> d, f: fn(y) -> opened(s)))
+
+pub in_a_predicate(xs: List[Int], s: secret Int, d: Int) -> Int
+=
+  let r = pick(0, f: fn(x) -> [xs.first_where(keep: fn(y) -> opened(s) + y > d)].len, g: fn() -> 2)
+  1

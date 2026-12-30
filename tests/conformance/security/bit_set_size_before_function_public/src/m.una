@@ -1,0 +1,12 @@
+-- test: the accepted twin of `security/bit_set_size_before_function`: the bit set is `public`
+-- spec: spec/28 §9
+-- expect: ok
+module m
+
+import std.collections (BitSet)
+
+same[T](x: T) -> T = x
+
+size[T](x: T) -> Int = 1
+
+sized(b: BitSet) -> Int = same(b).size

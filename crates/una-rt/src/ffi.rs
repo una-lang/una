@@ -804,6 +804,20 @@ pub extern "C" fn una_rt_quiet_leave(hush: i64) {
     runtime::quiet_leave(hush != 0);
 }
 
+/// Enters the call of a policy, after its check point ([`runtime::policy_enter`]).
+#[unsafe(no_mangle)]
+pub extern "C" fn una_rt_policy_enter() {
+    counted!(una_rt_policy_enter);
+    runtime::policy_enter();
+}
+
+/// Leaves the call of a policy, once its `via` returned ([`runtime::policy_leave`]).
+#[unsafe(no_mangle)]
+pub extern "C" fn una_rt_policy_leave() {
+    counted!(una_rt_policy_leave);
+    runtime::policy_leave();
+}
+
 /// 1 when the task must stop before an operation ([`runtime::poll`]).
 #[unsafe(no_mangle)]
 pub extern "C" fn una_rt_poll() -> i64 {

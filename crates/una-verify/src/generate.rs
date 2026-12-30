@@ -169,6 +169,9 @@ pub struct Site {
     /// For an obligation of a function value flowing into a function type, or of a lambda's
     /// result, its only repair (ADR 0037 rule 6).
     pub flow: Option<String>,
+    /// Whether it is one of a function type's: a refinement of a parameter or of the result,
+    /// which [`una_core::flow::Kinds::function_types_owed`] counts.
+    pub function_type: bool,
     /// For a precondition of a named function passed as a function value, the function's
     /// name: the function type it flows into has no precondition (issue #76).
     pub function_value: Option<String>,
@@ -305,25 +308,89 @@ pub fn obligations(
     sources: &SourceDb,
     layout: SourceLayout,
 ) -> Result<Vec<Obligation>, Problem> {
+    generated(program, sources, layout).map(|generated| generated.obligations)
+}
+
+/// What [`generated`] gives.
+#[derive(Clone, Debug)]
+pub struct Generated<'p> {
+    /// The obligations, as [`obligations`] gives them.
+    pub obligations: Vec<Obligation>,
+    /// The bindings whose value no path completes, as `const y = if c then fail A else fail B`.
+    unreached: Vec<Unreached<'p>>,
+    constant_values: std::rc::Rc<[Span]>,
+}
+
+/// A binding whose value no path completes: nothing after it is reached, so nothing in it has
+/// an obligation (#274).
+#[derive(Clone, Copy, Debug)]
+struct Unreached<'p> {
+    /// The bound value, when its binder's refinement would have an obligation at it.
+    written: Option<Span>,
+    /// What comes after it.
+    rest: &'p Expr,
+}
+
+impl Generated<'_> {
+    /// The places in the source where no obligation is generated since they are never reached:
+    /// one of any kind inside a span with no kind, and only one of that kind that starts where
+    /// a span with a kind does. Linear in the code that is never reached.
+    pub fn unreached(&self) -> Vec<(Option<ObligationKind>, Span)> {
+        let mut out = Vec::new();
+        for one in &self.unreached {
+            out.extend(one.written.map(|at| (Some(ObligationKind::Refinement), at)));
+            una_core::depth::spans(one.rest, &mut |span| {
+                // The value of a module constant has its own check, wherever it is read.
+                if !inside_constant_value(&self.constant_values, span) {
+                    out.push((None, span));
+                }
+            });
+        }
+        out
+    }
+}
+
+/// [`obligations`], with the places that have none since nothing reaches them.
+///
+/// # Errors
+///
+/// As [`obligations`].
+pub fn generated<'p>(
+    program: &'p Program,
+    sources: &SourceDb,
+    layout: SourceLayout,
+) -> Result<Generated<'p>, Problem> {
     // A hook that cannot stop: `Infallible` proves that generation ends with its result.
-    match obligations_while(program, sources, layout, &mut || Ok::<(), Infallible>(())) {
+    match generated_while(program, sources, layout, &mut || Ok::<(), Infallible>(())) {
         Ok(generated) => generated,
         Err(never) => match never {},
     }
 }
 
-/// [`obligations`], which calls `going` before each declaration, each operation of a handler,
-/// each module constant, each test and the host's call of `main`, and ends with its error: a
-/// generation that is stopped gives no obligation at all, so a part of them is never taken for
-/// the whole.
+/// [`obligations`], stopped as [`generated_while`] is.
 pub fn obligations_while<E>(
     program: &Program,
     sources: &SourceDb,
     layout: SourceLayout,
     going: &mut dyn FnMut() -> Result<(), E>,
 ) -> Result<Result<Vec<Obligation>, Problem>, E> {
+    let generated = generated_while(program, sources, layout, going)?;
+    Ok(generated.map(|generated| generated.obligations))
+}
+
+/// [`generated`], which calls `going` before each declaration, each operation of a handler,
+/// each module constant, each test and the host's call of `main`, and ends with its error: a
+/// generation that is stopped gives no obligation at all, so a part of them is never taken for
+/// the whole.
+pub fn generated_while<'p, E>(
+    program: &'p Program,
+    sources: &SourceDb,
+    layout: SourceLayout,
+    going: &mut dyn FnMut() -> Result<(), E>,
+) -> Result<Result<Generated<'p>, Problem>, E> {
     let index = Index::new(program);
     let mut all = Vec::new();
+    let mut unreached = Vec::new();
     let mut spans: Vec<Span> = program
         .modules
         .iter()
@@ -373,6 +440,7 @@ pub fn obligations_while<E>(
                 _ => {}
             }
             all.extend(walker.obligations);
+            unreached.extend(walker.unreached);
         }
         // ADR 0126 rule 7: the obligations of each module constant's declared type, at its
         // value, with no hypothesis: the value is closed.
@@ -386,6 +454,7 @@ pub fn obligations_while<E>(
             let mut leaves = Vec::new();
             walker.walk(&check.body, &Ctx::default(), &mut leaves);
             all.extend(walker.obligations);
+            unreached.extend(walker.unreached);
         }
         for example in &module.examples {
             going()?;
@@ -438,6 +507,7 @@ pub fn obligations_while<E>(
                 walker.join_binders = join_binders;
             }
             all.extend(walker.obligations);
+            unreached.extend(walker.unreached);
         }
     }
     // `spec/12 §3`: the host calls `main` before any code of the program runs, so nothing but
@@ -472,7 +542,11 @@ pub fn obligations_while<E>(
         }));
     }
     all.sort_by_key(|o| (o.source.file, o.source.start, o.kind));
-    Ok(Ok(all))
+    Ok(Ok(Generated {
+        obligations: all,
+        unreached,
+        constant_values,
+    }))
 }
 
 /// Whether `span` lies inside one of `values`, the sorted spans of the values of module
@@ -1704,6 +1778,8 @@ struct Walker<'p, 'i> {
     layout: SourceLayout,
     declaration: String,
     obligations: Vec<Obligation>,
+    /// The bindings met whose value no path completes.
+    unreached: Vec<Unreached<'p>>,
     /// The definitions of the reflect predicates met so far.
     definitions: BTreeMap<String, Definition>,
     /// For each reflect predicate met whose own body has a `when`, by the name of its
@@ -1826,6 +1902,7 @@ impl<'p, 'i> Walker<'p, 'i> {
             layout,
             declaration: String::new(),
             obligations: Vec::new(),
+            unreached: Vec::new(),
             definitions: float_order_definitions(),
             scrutinees: BTreeMap::new(),
             scrutinee_tags: Vec::new(),
@@ -2840,6 +2917,10 @@ impl<'p, 'i> Walker<'p, 'i> {
                         // No path of the bound expression completes, as `fail`: the rest
                         // is never reached, so it has no obligation and no return (#274).
                         if inner_leaves.is_empty() {
+                            self.unreached.push(Unreached {
+                                written: written.then_some(*span),
+                                rest: body,
+                            });
                             return None;
                         }
                         if !*written {
@@ -7696,6 +7777,7 @@ impl<'p, 'i> Walker<'p, 'i> {
                 over_parameters: false,
                 ground: false,
                 flow: None,
+                function_type: false,
                 function_value: None,
                 guard: None,
                 int: false,
@@ -7733,6 +7815,7 @@ impl<'p, 'i> Walker<'p, 'i> {
                 && free.iter().all(|name| self.parameters.contains(name)),
             ground: free.is_empty(),
             flow: None,
+            function_type: false,
             function_value: None,
             effect: None,
             guard: None,

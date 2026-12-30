@@ -1,0 +1,64 @@
+-- test: in edition 0.1, data decided by values of a type parameter, given to a function with effects beside a function value, is U4002 at the call also when the type of the function value is known only through a type variable: the result of a generic function, an item of a list literal, a list that a generic function returns, a kind's field, and in a recursion; the twin `security/decided_beside_computed_callback_0_1_accepted` gives data that no decision chose
+-- spec: spec/07 §7
+-- expect: error U4002 at src/sw.una:32:3
+-- expect: error U4002 at src/sw.una:37:3
+-- expect: error U4002 at src/sw.una:42:3
+-- expect: error U4002 at src/sw.una:48:5
+-- expect: error U4002 at src/sw.una:64:3
+module sw
+
+pub capability Log
+  op write(n: Int) -> Unit
+
+same[F](f: F) -> F = f
+
+next(n: Int) -> Int = n + 1
+
+two[W](y: W, f: fn(Int) -> Int) -> Unit
+  uses @log: Log[write]
+=
+  @log.write(f(1))
+
+many[W](y: W, fs: List[fn(Int) -> Int]) -> Unit
+  uses @log: Log[write]
+=
+  @log.write(fs.len)
+
+plain[W](y: W, f: fn(Int) -> Int) -> Int = f(1)
+
+pub returned[T](a: T, b: T) -> Unit
+  uses @log: Log[write]
+=
+  two(if a == b then a else b, f: same(next))
+
+pub listed[T](a: T, b: T) -> Unit
+  uses @log: Log[write]
+=
+  many(if a == b then a else b, fs: [next])
+
+pub nested[T](a: T, b: T) -> Unit
+  uses @log: Log[write]
+=
+  many(if a == b then a else b, fs: same([same(next)]))
+
+pub recursive[T](a: T, b: T, n: Int) -> Unit
+  uses @log: Log[write]
+=
+  if n > 0
+    two(if a == b then a else b, f: same(next))
+    recursive(a, b: b, n: n - 1)
+  else
+    unit
+
+pub kind Holder[T]
+  run: T
+
+held[W](y: W, h: Holder[fn(Int) -> Int]) -> Unit
+  uses @log: Log[write]
+=
+  @log.write(1)
+
+pub in_a_kind[T](a: T, b: T) -> Unit
+  uses @log: Log[write]
+=
+  held(if a == b then a else b, h: Holder(run: same(next)))

@@ -63,7 +63,7 @@ impl Checker<'_, '_, '_> {
         }
         // Only a receiver of this type has its labels read (#3101).
         if !matches!(
-            self.shape_labeled(target_ty).unlabeled(),
+            self.resolve_unlabeled(target_ty).unlabeled(),
             Ty::Coll(Coll::PriorityQueue, _)
         ) {
             return None;
@@ -78,6 +78,10 @@ impl Checker<'_, '_, '_> {
             .map(|(_, op, update, params, read)| (*op, *update, *params, *read))?;
         let item = queue_args.first().cloned().unwrap_or_else(Ty::error);
         let priority = queue_args.get(1).cloned().unwrap_or_else(Ty::error);
+        // Read with the receiver's type, before the arguments can solve a variable in it.
+        let shape_top = labeled
+            .top_label(self.vars.reader())
+            .join(&priority.every_label(&self.env.kind_labels, self.vars.reader()));
         // The refinement language has `.len` of a collection (ADR 0119 V5), and none of a
         // priority queue's methods: each is outside it.
         self.outside_rl(span, || format!("the method `{method}`"));
@@ -156,7 +160,7 @@ impl Checker<'_, '_, '_> {
         let kinds = self.env.kind_labels.clone();
         // The priorities decide which item comes out: every label of the priority position is
         // below the top label (ADR 0119 IF4), and every read carries it.
-        let top = labeled.top_label().join(&priority.every_label(&kinds));
+        let top = shape_top;
         let option = |checker: &Self, payload: Ty| {
             checker
                 .prelude_kind_of("Option", vec![payload])
@@ -196,8 +200,8 @@ impl Checker<'_, '_, '_> {
             // premises only where labels are checked: not in a `via` body (`spec/07 §6` rule 6,
             // #384).
             let place_top = place
-                .top_label()
-                .join(&place_priority.compared_label(&kinds));
+                .top_label(self.vars.reader())
+                .join(&place_priority.compared_label(&kinds, self.vars.reader()));
             if let Some((priority_span, priority_ty)) = found.get(1)
                 && self.labels()
             {
@@ -221,16 +225,17 @@ impl Checker<'_, '_, '_> {
             // runs under the program counter, which stays below the binding's top label
             // (`spec/17 §6` rule 1, IF1).
             let new = match found.first() {
-                Some((_, pushed)) => {
-                    let pushed = self.labeled(pushed);
+                Some((at, found)) => {
+                    let pushed = self.labeled(found);
                     let joined = self.vars.join(&place_item, &pushed);
+                    self.stored_flow(&callee, "item", *at, found, &joined);
                     Ty::Coll(Coll::PriorityQueue, vec![joined, place_priority].into())
-                        .with_label(&labeled.top_label())
+                        .with_label(&labeled.top_label(self.vars.reader()))
                 }
                 None => place_ty.clone(),
             };
             let at = found.first().map_or(span, |(item_span, _)| *item_span);
-            self.rebind(target, place_ty, &new, at);
+            self.rebind_by_call(target, place_ty, &new, at, span);
         }
         Some(result)
     }

@@ -23,7 +23,8 @@ use una_syntax::{SourceDb, Span};
 use super::Findings;
 use super::complex::ComplexMethod;
 use super::env::{Constraint, Entity, Env, FnAst, FnDef, FnKind, Need};
-use super::records::{ConvertNumber, DenseOp, Records, Res};
+use super::reader::LabelReader;
+use super::records::{ConvertNumber, CoreFlow, DenseOp, FlowAnswer, Records, Res};
 use super::ty::{Declared, FnUse, Refinement, Ty};
 
 /// A complex operation whose operands are one complex value, and a factor for `scale`
@@ -114,9 +115,6 @@ pub(crate) struct Gaps {
     /// The declarations of the package whose Core IR breaks the rule that a value's name is
     /// bound once ([`una_core::misbound`]), with the name: each is left out of the program.
     pub(crate) misbound: Vec<(Span, String)>,
-    /// The positions at which the Core IR of a declaration of the package has `unit` where the
-    /// type is another one ([`una_core::stray_unit`]).
-    pub(crate) stray: Vec<Span>,
 }
 
 /// Elaborates the package's modules, in path order, and the contracts of the standard
@@ -197,9 +195,12 @@ pub(crate) fn labeled_constants(
 
 /// Whether the declared type of constant `id` has a label above `public`, at any depth.
 fn labeled_constant(env: &Env<'_>, id: usize) -> bool {
-    env.constants
-        .get(id)
-        .is_some_and(|def| !def.declared.base.deep_label(&env.kind_labels).is_public())
+    env.constants.get(id).is_some_and(|def| {
+        !def.declared
+            .base
+            .deep_label(&env.kind_labels, LabelReader::Recorded)
+            .is_public()
+    })
 }
 
 /// The literal of constant `id`, when its value is one.
@@ -299,6 +300,7 @@ fn program_of(env: &Env<'_>, findings: &Findings, dbs: Dbs<'_>) -> (Program, Gap
         // ADR 0117 amendment of 2026-12-11 (C, D): `D`, and the calls under a raised program
         // counter whose frames hush a started task that ends alone.
         task_chain: env.task_chain,
+        run_chain: env.run_chain,
         raised_calls: findings.raised_calls.clone(),
         // ADR 0117 amendment of 2026-12-24 (D): the tasks that write no events.
         silent_starts: findings.silent_starts.keys().copied().collect(),
@@ -690,44 +692,71 @@ fn host(
 /// obligations, as tier 1 decides (#615). Linear in the flows and their types.
 ///
 /// Each task's value of a `together for` flows into `elements`' type for it, the element type
-/// of the list that tier 1 flows it into (ADR 0103, amendment of 2026-12-20, item 4's note); a
-/// value whose type is `Never` gives none.
+/// of the list that tier 1 flows it into (ADR 0103, amendment of 2026-12-20, item 4's note). An
+/// expression of type `Never`, as a `fail`, gives no value, so it has no flow. The list itself
+/// flows with that same element type into the type that is given to it (item 4's note).
 pub(crate) fn refined_flows(
     env: &Env<'_>,
     findings: &Findings,
     sources: &SourceDb,
     standard: &SourceDb,
     elements: &BTreeMap<Span, Type>,
-) -> Vec<(Span, Option<Span>, Type, Type)> {
+) -> Vec<CoreFlow> {
     let dbs = Dbs {
         sources,
         standard,
         labeled: false,
     };
     let records = &findings.records;
-    let flows = records.refined_flows.iter().map(|flow| {
+    let valued = |ty: &Ty| !matches!(ty.unlabeled(), Ty::Never);
+    let flows = records.refined_flows.iter();
+    let flows = flows.filter(|flow| valued(&flow.source)).map(|flow| {
         let mut fx = Fx::new(env, findings, dbs, flow.module);
         if let Some(def) = flow.function.and_then(|id| env.functions.get(id)) {
             fx.type_params.clone_from(&def.type_params);
         }
-        (
-            flow.span,
-            flow.statement,
-            fx.convert(&flow.target),
-            fx.convert(&flow.source),
-        )
+        let mut source = fx.convert(&flow.source);
+        if flow.list
+            && let Some(element) = elements.get(&flow.span)
+            && let Type::Base {
+                base: Base::Named { args, .. },
+                ..
+            } = &mut source
+            && let Some(own) = args.first_mut()
+        {
+            own.clone_from(element);
+        }
+        CoreFlow {
+            span: flow.span,
+            statement: flow.statement,
+            target: fx.convert(&flow.target),
+            source,
+            answer: flow.answer,
+            joined: flow.joined,
+            by_branch: flow.by_branch,
+            counted: flow.settled.is_none(),
+        }
     });
     let tasks = records.task_flows.iter().filter_map(|flow| {
         let element = elements.get(&flow.together)?;
         let value = records.types.get(&flow.span)?;
-        if matches!(value.unlabeled(), Ty::Never) {
+        if !valued(value) {
             return None;
         }
         let mut fx = Fx::new(env, findings, dbs, flow.module);
         if let Some(def) = flow.function.and_then(|id| env.functions.get(id)) {
             fx.type_params.clone_from(&def.type_params);
         }
-        Some((flow.span, None, element.clone(), fx.convert(value)))
+        Some(CoreFlow {
+            span: flow.span,
+            statement: None,
+            target: element.clone(),
+            source: fx.convert(value),
+            answer: FlowAnswer::Task,
+            joined: false,
+            by_branch: false,
+            counted: false,
+        })
     });
     flows.chain(tasks).collect()
 }
@@ -789,7 +818,6 @@ fn elaborate_module(
         lost,
         deep,
         misbound,
-        stray,
         ..
     } = gaps;
     for (decl, entity) in m.tree.decls.iter().zip(m.decls.clone()) {
@@ -842,7 +870,6 @@ fn elaborate_module(
                     if shallow(&mut std::iter::once(&example.body).chain(checks))
                         && bound_once(una_core::misbound([], [&example.body]).or(lines.next()))
                     {
-                        stray.extend(una_core::stray_unit([(&example.body, None)]));
                         out.examples.push(example);
                     }
                 }
@@ -852,7 +879,6 @@ fn elaborate_module(
                     && shallow(&mut std::iter::once(&check.body))
                     && bound_once(una_core::misbound([], [&check.body]))
                 {
-                    stray.extend(una_core::stray_unit([(&check.body, None)]));
                     out.constants.push(check);
                 }
             }
@@ -882,7 +908,6 @@ fn elaborate_module(
                         _ => true,
                     };
                     if keep {
-                        stray.extend(fx.stray_unit(&core, entity));
                         out.decls.push(core);
                     }
                 }
@@ -1216,34 +1241,6 @@ impl<'e, 'a> Fx<'e, 'a> {
         };
         self.scope.push((name.to_owned(), binder.clone()));
         binder
-    }
-
-    /// Where `decl`, the Core IR of `entity`, has `unit` in place of a value of another type:
-    /// its bodies are compared with the results that the declaration, or the capability of a
-    /// handler, gives them.
-    fn stray_unit(&self, decl: &Decl, entity: Entity) -> Option<Span> {
-        match decl {
-            Decl::Fun(fun) => una_core::stray_unit([(&fun.body, Some(&fun.result))]),
-            Decl::Pred { body, .. } => una_core::stray_unit([(body, Some(&bool_ty()))]),
-            Decl::Handler { ops, .. } => {
-                let capability = match entity {
-                    Entity::Handler(id) => self.env.handlers.get(id)?.capability,
-                    _ => None,
-                };
-                let declared = capability.and_then(|id| self.env.capabilities.get(id));
-                let results: Vec<Option<Type>> = ops
-                    .iter()
-                    .map(|op| {
-                        let mut all = declared?.ops.iter();
-                        let def = all.find(|def| def.name == op.name)?;
-                        Some(self.convert(&def.result.base))
-                    })
-                    .collect();
-                let bodies = ops.iter().zip(&results);
-                una_core::stray_unit(bodies.map(|(op, result)| (&op.body, result.as_ref())))
-            }
-            _ => None,
-        }
     }
 
     /// A fresh temporary, `%t<n>`.
@@ -1793,7 +1790,7 @@ impl<'e, 'a> Fx<'e, 'a> {
                     .ty
                     .base
                     .substitute(&args)
-                    .with_label(&record.top_label()),
+                    .with_label(&record.top_label(LabelReader::Recorded)),
                 refinements: field.ty.refinements.clone(),
             });
         match declared {
@@ -5157,7 +5154,7 @@ impl<'e, 'a> Fx<'e, 'a> {
     fn computed_label(&self, span: Span) -> Label {
         self.records.types.get(&span).map_or_else(
             || Label::top(&self.env.categories),
-            |ty| ty.computed_label(&self.env.kind_labels),
+            |ty| ty.computed_label(&self.env.kind_labels, LabelReader::Recorded),
         )
     }
 
@@ -5991,7 +5988,7 @@ impl<'e, 'a> Fx<'e, 'a> {
                             // redacts it.
                             self.records.types.get(arg).map_or_else(
                                 || Label::top(&self.env.categories),
-                                Ty::argument_label,
+                                |ty| ty.argument_label(LabelReader::Recorded),
                             )
                         })
                         .collect();
@@ -6001,7 +5998,7 @@ impl<'e, 'a> Fx<'e, 'a> {
                         || Label::top(&self.env.categories),
                         |parts| {
                             parts.iter().fold(Label::public(), |label, ty| {
-                                label.join(&ty.argument_label())
+                                label.join(&ty.argument_label(LabelReader::Recorded))
                             })
                         },
                     );
@@ -7384,14 +7381,17 @@ fn lost(ty: &Ty, core: &Type) -> Option<String> {
     }
     // A collection's Core label also holds the label its shape implies (ADR 0119 rule 3),
     // which only raises it.
-    let expected = core_label(own_param(core), &ty.top_label());
+    let expected = core_label(own_param(core), &ty.top_label(LabelReader::Recorded));
     let kept = match ty.unlabeled() {
         Ty::Coll(..) => expected.flows_to(label),
         // A plain symbolic label out of its place may be starred, which only raises it.
         _ => *label == expected || *label == placed_label(own_param(core), &expected),
     };
     if !kept {
-        return Some(format!("the label `{}` became `{label}`", ty.top_label()));
+        return Some(format!(
+            "the label `{}` became `{label}`",
+            ty.top_label(LabelReader::Recorded)
+        ));
     }
     if let Some(name) = out_of_place(core) {
         return Some(format!(
@@ -7555,7 +7555,7 @@ fn implied_label(ty: &Ty, kinds: &super::ty::KindLabels) -> Label {
             .enumerate()
             .filter(|(index, _)| coll.is_shape(*index))
             .fold(Label::public(), |label, (_, arg)| {
-                label.join(&arg.every_label(kinds))
+                label.join(&arg.every_label(kinds, LabelReader::Recorded))
             }),
         _ => Label::public(),
     }
@@ -7747,6 +7747,8 @@ pub(crate) mod hook {
         of: String,
         /// The names, the first outermost.
         names: Vec<String>,
+        /// Whether a unit takes the place of each body.
+        emptied: bool,
         /// Whether a body got them.
         acted: bool,
     }
@@ -7783,10 +7785,23 @@ pub(crate) mod hook {
         /// it (`spec/09 §1` rule 3). Dropping it fails the test when no body was found, so that a
         /// wrong `of` never passes for a check that found nothing.
         pub(crate) fn rebinding(of: &str, names: &[&str]) -> Break {
+            Break::bodies(of, names, false)
+        }
+
+        /// Puts a unit in the place of each body of the declaration or test named `of`, or of
+        /// the `expect` line whose text is `of`: a value that does not have the type of its
+        /// place, as a bug of the elaboration would leave it. Dropping it fails the test when no
+        /// body was found, as for [`Break::rebinding`].
+        pub(crate) fn emptying(of: &str) -> Break {
+            Break::bodies(of, &[], true)
+        }
+
+        fn bodies(of: &str, names: &[&str], emptied: bool) -> Break {
             let names = names.iter().map(|name| (*name).to_owned()).collect();
             let rebinding = Rebinding {
                 of: of.to_owned(),
                 names,
+                emptied,
                 acted: false,
             };
             REBOUND.with(|rebound| *rebound.borrow_mut() = Some(rebinding));
@@ -7834,13 +7849,21 @@ pub(crate) mod hook {
         let Some(span) = una_core::depth::position(&body) else {
             return body;
         };
-        let names = REBOUND.with(|rebound| match rebound.borrow_mut().as_mut() {
+        let (names, emptied) = REBOUND.with(|rebound| match rebound.borrow_mut().as_mut() {
             Some(rebinding) if rebinding.of == of => {
                 rebinding.acted = true;
-                rebinding.names.clone()
+                (rebinding.names.clone(), rebinding.emptied)
             }
-            _ => Vec::new(),
+            _ => (Vec::new(), false),
         });
+        let body = if emptied {
+            una_core::Expr::Atom {
+                atom: una_core::Atom::Unit,
+                span,
+            }
+        } else {
+            body
+        };
         names.into_iter().rev().fold(body, |body, name| {
             let unit = una_core::Bound::Rhs(una_core::Rhs::Atom(una_core::Atom::Unit));
             una_core::Expr::Let {

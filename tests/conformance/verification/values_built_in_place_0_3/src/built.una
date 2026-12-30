@@ -1,0 +1,67 @@
+-- test: a constructor or a list written in a field of a type parameter owes its function type where the whole value goes, an `if` in parentheses owes at each branch, and a join that nothing gives a type owes nothing that each branch has (edition 0.3)
+-- spec: spec/12 §3
+-- expect: ok
+module built
+
+pub kind Pos = Int where it > 0
+
+pub kind Big = Int where it > 10
+
+pub kind Pick = Left | Right
+
+pub kind Box[T]
+  item: T
+
+pub kind Duo[T, U]
+  one: T
+  other: U
+
+pub kind Own[T]
+  held: Option[fn(Big) -> Int]
+  item: T
+
+pub in_a_box(f: fn(Pos) -> Int) -> Box[Option[fn(Big) -> Int]] = Box(item: Some(f))
+
+pub in_a_list(f: fn(Pos) -> Int) -> List[Box[Option[fn(Big) -> Int]]] = [Box(item: Some(f))]
+
+pub a_list(f: fn(Pos) -> Int) -> Option[List[fn(Big) -> Int]] = Some([f, f])
+
+pub deeper(f: fn(Pos) -> Int) -> Box[Option[Box[fn(Big) -> Int]]] = Box(item: Some(Box(item: f)))
+
+pub in_a_pair(f: fn(Pos) -> Int) -> Duo[Option[fn(Big) -> Int], Int] = Duo(one: Some(f), other: 1)
+
+pub bound(f: fn(Pos) -> Int) -> Int
+=
+  let r: Box[Option[fn(Big) -> Int]] = Box(item: (Some(f)))
+  1
+
+pub in_a_branch(c: Bool, f: fn(Pos) -> Int) -> Box[Option[fn(Big) -> Int]]
+=
+  if c
+    Box(item: Some(f))
+  else
+    Box(item: None)
+
+pub later(c: Bool, f: fn(Pos) -> Int) -> fn(Int) -> fn(Big) -> Int = fn(q) -> (if c then f else f)
+
+pub fixed(f: fn(Pos) -> Int) -> Own[Int] = Own(held: Some(f), item: 1)
+
+need(n: Pos) -> Int = 100 / n
+
+pub same_kind(c: Bool, x: Big, y: Big) -> Int
+=
+  let r = if c
+    x
+  else
+    y
+  need(r)
+
+pub same_kind_by_case(pick: Pick, x: Big, y: Pos) -> Int
+=
+  let r = when pick
+    is Left -> x
+    is Right -> y
+  let s = when pick
+    is Left -> y
+    is Right -> y
+  r + need(s)

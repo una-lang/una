@@ -367,7 +367,8 @@ pub(crate) fn publish_command(
     let analysis = crate::on_large_stack(|| crate::analyze(&package, None));
     let mut checked = analysis.diagnostics.clone();
     if checked.is_empty() {
-        let found = crate::verification::tier_one(&package, &analysis.program, solving);
+        let found =
+            crate::verification::tier_one(&package, &analysis.program, &analysis.pending, solving);
         checked.extend(found.diagnostics);
     }
     if !checked.is_empty() {

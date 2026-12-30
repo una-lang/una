@@ -1,0 +1,57 @@
+-- test: a loop, a `when` and an `if none` read the labels of a list, of a range's bounds and of an option whose type comes from a generic function or a lambda, accepted where a value with them takes it
+-- spec: spec/17 §6
+-- expect: ok
+module m
+
+same[T](x: T) -> T = x
+
+items(xs: List[secret Int]) -> secret Int
+=
+  var total: secret Int = 0
+  for x in same(xs)
+    total = total + x
+  total
+
+count(xs: secret List[Int]) -> secret Int
+=
+  var total: secret Int = 0
+  for x in same(xs)
+    total = total + 1
+  total
+
+low(n: secret Int) -> secret Int
+=
+  var total: secret Int = 0
+  for i in same(n)..<9
+    total = total + 1
+  total
+
+high(n: secret Int) -> secret Int
+=
+  var total: secret Int = 0
+  for i in 0..<same(n)
+    total = total + 1
+  total
+
+payload(o: Option[secret Int]) -> secret Int
+=
+  when same(o)
+    is Some(value) -> value
+    is None -> 0
+
+unwrapped(o: Option[secret Int]) -> secret Int
+=
+  const v = same(o)
+    if none use 0
+  v
+
+in_a_lambda(o: Option[secret Int]) -> List[secret Int] = [o].map(each: fn(x) -> x.or_else(default: 0))
+
+nested(os: List[Option[secret Int]]) -> secret Int
+=
+  var total: secret Int = 0
+  for o in same(os)
+    const v = same(o)
+      if none use 0
+    total = total + v
+  total

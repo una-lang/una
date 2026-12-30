@@ -1,0 +1,24 @@
+-- test: the sum of a product of arrays with units, one of `secret` elements, prints once a policy has released it
+-- spec: spec/07 §5
+-- expect: ok
+trusted module m
+
+pub measure Meter
+
+pub measure Second
+
+pub policy released
+  from secret F64 of Meter * Second
+  to F64 of Meter * Second
+  via total
+  purpose "publish one total"
+  owner privacy
+
+total(x: secret F64 of Meter * Second) -> F64 of Meter * Second = x
+
+pub report(a: Array[F64 of Meter], k: Array[secret F64 of Second]) -> Unit
+  requires a.len == k.len
+  uses @console: Console[print]
+=
+  const product = a.multiply_elements(by: k)
+  @console.print("{released(product.sum())}")

@@ -1,0 +1,24 @@
+-- test: the sum of a product of arrays with units, one of `secret` elements, is `secret`: U4003 at the console
+-- spec: spec/29 §17
+-- expect: error U4003 at src/m.una:24:18
+trusted module m
+
+pub measure Meter
+
+pub measure Second
+
+pub policy released
+  from secret F64 of Meter * Second
+  to F64 of Meter * Second
+  via total
+  purpose "publish one total"
+  owner privacy
+
+total(x: secret F64 of Meter * Second) -> F64 of Meter * Second = x
+
+pub report(a: Array[F64 of Meter], k: Array[secret F64 of Second]) -> Unit
+  requires a.len == k.len
+  uses @console: Console[print]
+=
+  const product = a.multiply_elements(by: k)
+  @console.print("{product.sum()}")

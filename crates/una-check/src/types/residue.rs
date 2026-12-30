@@ -26,6 +26,32 @@ pub(crate) struct Residue {
     sources: Vec<(Label, String)>,
     /// The place of each source in `sources`, by how a message names it.
     index: BTreeMap<String, usize>,
+    /// How many places leave a request running ([`super::age::Ages::origins`]).
+    origins: usize,
+}
+
+/// Holds the rounds of the probe of pass 2 to the least `L_res`: once a round has raised the
+/// sites by `L_res` alone, the next finds the same `L_res`, unless a new place leaves a request
+/// running. A round that breaks this would mean that a label is not the join it is taken for,
+/// so it is an internal error, never one more round.
+#[derive(Debug, Default)]
+pub(crate) struct Settling {
+    /// `L_res` of the last round, and its places, when it alone raised the sites.
+    last: Option<(Label, usize)>,
+}
+
+impl Settling {
+    /// Whether `residue`, of a new round, is what the last one leaves it.
+    pub(crate) fn confirms(&self, residue: &Residue) -> bool {
+        self.last.as_ref().is_none_or(|(label, origins)| {
+            residue.origins != *origins || residue.label.flows_to(label)
+        })
+    }
+
+    /// Ends a round: `last` is its `L_res` and its places, when it alone raised the sites.
+    pub(crate) fn round(&mut self, last: Option<(Label, usize)>) {
+        self.last = last;
+    }
 }
 
 impl Residue {
@@ -35,6 +61,7 @@ impl Residue {
             label: Label::public(),
             sources: Vec::new(),
             index: BTreeMap::new(),
+            origins: 0,
         }
     }
 
@@ -67,6 +94,15 @@ impl Residue {
                 self.sources.push((label, source));
             }
         }
+    }
+
+    /// How many places leave a request running.
+    pub(crate) fn origins(&self) -> usize {
+        self.origins
+    }
+
+    pub(crate) fn set_origins(&mut self, origins: usize) {
+        self.origins = origins;
     }
 
     /// `L_res`.
@@ -133,5 +169,26 @@ mod tests {
         );
         assert_eq!(entered(None, &own), at(Level::Restricted));
         assert_eq!(entered(None, &at(Level::Internal)), at(Level::Internal));
+    }
+
+    /// A round after one that `L_res` alone raised finds no higher `L_res`, unless a request is
+    /// left running in a new place.
+    #[test]
+    fn a_round_that_raises_the_residue_again_is_refused() {
+        let outside = Outside::of_one(at(Level::Internal), at(Level::Restricted));
+        let of = |level: Level, origins: usize| {
+            let mut residue = Residue::none();
+            residue.add(&outside, None, &at(level), "a source".to_owned());
+            residue.set_origins(origins);
+            residue
+        };
+        let mut settling = Settling::default();
+        assert!(settling.confirms(&of(Level::Secret, 1)));
+        settling.round(Some((at(Level::Internal), 1)));
+        assert!(settling.confirms(&of(Level::Internal, 1)));
+        assert!(!settling.confirms(&of(Level::Secret, 1)));
+        assert!(settling.confirms(&of(Level::Secret, 2)));
+        settling.round(None);
+        assert!(settling.confirms(&of(Level::Secret, 1)));
     }
 }

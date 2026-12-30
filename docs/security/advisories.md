@@ -18,6 +18,46 @@ A fix made before any release that it would affect is not an advisory. Neither i
 
 ## Advisories
 
+### UNA-SA-086: the trace of a run could show that a task ended without its own answer to a client
+
+- **Severity:** Medium
+- **Affected:** v0.4.0 to v0.6.0, in editions `0.4`, `0.5` and `0.6`, in the trace of a program that serves. Run: every release of the range, with editions `0.4` and `0.5`, and v0.6.0 with edition `0.6` too. They were run with `una run`; executables are treated as affected. The macOS builds were run; the Linux builds of the same releases were not, and are treated as affected.
+- **Fixed in:** v0.6.1. Upgrade to it from any earlier release, the retired v0.1.x and v0.3.x lines included. v0.6.1 is a macOS arm64 release. On Linux, and on Windows through WSL 2, v0.5.6 is the latest release and does not have the fix.
+- **Summary:** kind: information flow. When a task ends while it still holds the right to reply, the host answers the client with `500` or `503`. A run with a trace wrote an event for that answer, and whether the task still held the right could depend on `internal` data, while a trace accepts `public` data. The host now answers as before and writes no event. A program needs no edit; build an executable again to give it the fix. Users of an affected release should upgrade.
+- **References:** #3595, `spec/31 §1`, ADR 0123, amendment of 2026-12-29.
+
+### UNA-SA-085: a low `--max-depth` could make the output depend on labeled data
+
+- **Severity:** High
+- **Affected:** v0.4.0 to v0.6.0, in editions `0.4`, `0.5` and `0.6`, in a run with a `--max-depth` below the chain of calls of a started task. Run: every release of the range, with editions `0.4` and `0.5`, and v0.6.0 with edition `0.6` too. They were run with `una run`; executables are treated as affected. The macOS builds were run; the Linux builds of the same releases were not, and are treated as affected.
+- **Fixed in:** v0.6.1. Upgrade to it from any earlier release, the retired v0.1.x and v0.3.x lines included. v0.6.1 is a macOS arm64 release. On Linux, and on Windows through WSL 2, v0.5.6 is the latest release and does not have the fix.
+- **Summary:** kind: information flow. A run can lower the limit on the depth of calls with `--max-depth`. When the limit was below the chain of calls that leads to a started task and through it, the task could end early, and whether it did could depend on labeled data, `secret` data in the code of a policy included. Only a run that is given such a value is affected. `una run` and executables now refuse such a value before `main` starts, with exit code 2, and name the value that is needed. A much lower value gets a message about `--task-depth` first, and then this one. In a run that lowers the limit, give the value that the last message names, or leave the option out. Build an executable again to give it the check. Users of an affected release should upgrade.
+- **References:** #3595, `spec/27 §3`, ADR 0117, amendment of 2026-12-29.
+
+### UNA-SA-084: the work of a policy could decide the order of the output of other tasks
+
+- **Severity:** Critical
+- **Affected:** v0.4.0 to v0.6.0, in editions `0.4`, `0.5` and `0.6`, under `una run`, and in native executables under `--virtual-time`. Run: every release of the range, with editions `0.4` and `0.5`, and v0.6.0 with edition `0.6` too. The macOS builds were run; the Linux builds of the same releases were not, and are treated as affected.
+- **Fixed in:** v0.6.1. Upgrade to it from any earlier release, the retired v0.1.x and v0.3.x lines included. v0.6.1 is a macOS arm64 release. On Linux, and on Windows through WSL 2, v0.5.6 is the latest release and does not have the fix.
+- **Summary:** kind: information flow. Tasks take turns. Under `una run` and `--virtual-time`, the work of a policy counted toward the turn of the task that called it, so work on `secret` data could decide where the lines of other tasks came in the output, and how many of them came before a cancellation. UNA-SA-024 covered `secret` data given to a policy as its argument; this covers the data that the policy itself holds. The call of a policy is now one step of the schedule. The order of lines from different tasks can differ from v0.6.0. In these modes, when a run serves no live clients, the turns follow a fixed rule: only what comes from outside the program, such as its inputs, the time that passes and the answers to its requests, can change the order from one run to another. When a program serves live clients, the policy calls of a turn give way after 10 milliseconds, so that other requests are answered. Users of an affected release should upgrade.
+- **References:** #3595, UNA-SA-024, `spec/27 §8`, ADR 0117, amendment of 2026-12-29.
+
+### UNA-SA-083: work on a secret between a request and a deadline did not count in the label of the deadline
+
+- **Severity:** High
+- **Affected:** v0.4.0 to v0.6.0, in editions `0.4`, `0.5` and `0.6`, at `una check`. The form with a task beside the deadline of a policy is accepted from v0.5.4 only; the others from v0.4.0. Run: every release of the range, with editions `0.4` and `0.5`, and v0.6.0 with edition `0.6` too. The macOS builds were run; the Linux builds of the same releases were not, and are treated as affected.
+- **Fixed in:** v0.6.1. Upgrade to it from any earlier release, the retired v0.1.x and v0.3.x lines included. v0.6.1 is a macOS arm64 release. On Linux, and on Windows through WSL 2, v0.5.6 is the latest release and does not have the fix.
+- **Summary:** kind: information flow. A race or a `tasks` statement can leave a request running. Whether it still runs at a later deadline depends on how long the code between them took, and the outcome of that deadline did not have the label of that code. An outcome labeled `internal` could then depend on `secret` data. A deadline or a race in the code of a policy could also let the policy's result, `public` included, depend on data that the policy does not release: after such a request, beside or around the work of another task or policy on labeled data, or around a function of another module that works on data above the policy's `from`. These programs are now U4001 or U4002. To repair one, do the work on labeled data before the race or after the last deadline, call the policy before the race, or set the time limit in the code that calls the policy. Users of an affected release should upgrade.
+- **References:** #3595, `spec/26 §7`, `spec/27 §11`, `spec/07 §5`, ADR 0098 and ADR 0116, amendments of 2026-12-29.
+
+### UNA-SA-082: a library call could lose the labels of its arguments
+
+- **Severity:** Critical
+- **Affected:** v0.1.1 to v0.6.0, in every edition, at `una check`. Run: v0.1.1, v0.1.2, v0.1.12, v0.1.13, v0.2.0-alpha.1, v0.3.3, v0.3.7, v0.3.8, v0.3.17, and v0.4.0 to v0.6.0. v0.1.0 refuses the program that was run. Releases of the range that were not run are treated as affected. The macOS builds were run; the Linux builds of the same releases were not, and are treated as affected.
+- **Fixed in:** v0.6.1. Upgrade to it from any earlier release, the retired v0.1.x and v0.3.x lines included. v0.6.1 is a macOS arm64 release. On Linux, and on Windows through WSL 2, v0.5.6 is the latest release and does not have the fix.
+- **Summary:** kind: information flow. A value of a kind that holds a function gives data when the function is called. Where such a value was given to a library function that stores or returns it, such as `append`, `push`, the `with` of a map or the default of `or_else`, the result could have a type that said `public` for data that is `secret`. The same held for `multiply_elements` and `divide_elements` on elements with units, and for `to_hash_map` of entries with a label of their own, both from edition `0.5`. A program could then print the data with no policy. The argument is now compared with its parameter's type, and such a program is U4001. To repair a right program that is now refused, declare both values with the same labels; for an empty literal given directly, bind it first, `const empty = []`, or `let empty = []` in editions `0.1` to `0.4`, and pass the name. Users of an affected release should upgrade.
+- **References:** #3595, `spec/14 §1`, `spec/07 §7`, `spec/28 §10`, `spec/29 §17`, ADR 0051 and ADR 0119, amendments of 2026-12-29.
+
 ### UNA-SA-081: a native program could end a deep task of a block differently from `una run`
 
 - **Severity:** Medium

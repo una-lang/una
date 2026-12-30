@@ -1,0 +1,64 @@
+-- test: a loop, a `when` and an `if none` read the labels of a list, of a range's bounds and of an option whose type comes from a generic function or a lambda, U4001 where a value without them takes what they decide
+-- spec: spec/17 §6
+-- expect: error U4001 at src/m.una:19:13
+-- expect: error U4001 at src/m.una:26:13
+-- expect: error U4001 at src/m.una:33:13
+-- expect: error U4001 at src/m.una:40:13
+-- expect: error U4001 at src/m.una:46:23
+-- expect: error U4001 at src/m.una:53:3
+-- expect: error U4001 at src/m.una:55:51
+-- expect: error U4001 at src/m.una:63:13
+module m
+
+same[T](x: T) -> T = x
+
+items(xs: List[secret Int]) -> Int
+=
+  var total: Int = 0
+  for x in same(xs)
+    total = total + x
+  total
+
+count(xs: secret List[Int]) -> Int
+=
+  var total: Int = 0
+  for x in same(xs)
+    total = total + 1
+  total
+
+low(n: secret Int) -> Int
+=
+  var total: Int = 0
+  for i in same(n)..<9
+    total = total + 1
+  total
+
+high(n: secret Int) -> Int
+=
+  var total: Int = 0
+  for i in 0..<same(n)
+    total = total + 1
+  total
+
+payload(o: Option[secret Int]) -> Int
+=
+  when same(o)
+    is Some(value) -> value
+    is None -> 0
+
+unwrapped(o: Option[secret Int]) -> Int
+=
+  const v = same(o)
+    if none use 0
+  v
+
+in_a_lambda(o: Option[secret Int]) -> List[Int] = [o].map(each: fn(x) -> x.or_else(default: 0))
+
+nested(os: List[Option[secret Int]]) -> Int
+=
+  var total: Int = 0
+  for o in same(os)
+    const v = same(o)
+      if none use 0
+    total = total + v
+  total

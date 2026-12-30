@@ -20,6 +20,7 @@ use super::Report;
 use super::closest;
 use super::dense::{array_refused, dense_float, dense_numeric, refused_array_refusal};
 use super::label::{Accepts, Label};
+use super::reader::LabelReader;
 use super::ty::{
     AliasId, CapId, Declared, Dense, FnRefinements, FnTy, FnUse, KindId, KindLabels, Names,
     Refinement, Shared, Show, ShowLabeled, Ty,
@@ -412,6 +413,14 @@ fn shared<'a>(decls: impl Iterator<Item = (&'a str, usize)>) -> Vec<bool> {
         .collect()
 }
 
+/// The functions `init`, `step` and `on_stop` of a driven module, those it declares (`spec/26 §2`).
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct DriveFunctions {
+    pub(crate) init: Option<usize>,
+    pub(crate) step: Option<usize>,
+    pub(crate) on_stop: Option<usize>,
+}
+
 /// The environment.
 pub(crate) struct Env<'a> {
     pub(crate) modules: Vec<Module<'a>>,
@@ -488,6 +497,9 @@ pub(crate) struct Env<'a> {
     /// `D`, the longest static chain of calls of a started task (ADR 0117 amendment of
     /// 2026-12-11, C): 0 when the package runs no started task.
     pub(crate) task_chain: usize,
+    /// `E`, the longest static chain of calls that ends in code of a started task, counted from the
+    /// start of the run: 0 when the package runs no started task.
+    pub(crate) run_chain: usize,
     /// `L_clk` of each reading of the host's `Clock`, by its span (ADR 0116 amendment of
     /// 2026-11-09, #898, C1): what the probe of pass 2 found, read by the checks of pass 2; a
     /// site absent here is `public` (the first probe).
@@ -594,10 +606,16 @@ pub(crate) struct Env<'a> {
     /// The `drive` section of `ita.una`, at its header, when the package has one: the
     /// diagnostics of its module's shapes point at its `module` line (`spec/26 §2`).
     pub(crate) drive_driver: Option<Span>,
+    /// The functions that the driver of the `drive` section runs, when the package has one.
+    pub(crate) drive_functions: Option<DriveFunctions>,
     /// Whether a module of the package imports a name of the server from `std.host` (ADR 0123
     /// rule 0), or one of `std.testing` that names the server's kinds (rule 21): only then does
     /// Core IR declare the server's kinds, and a value of the package can hold a reply right.
     pub(crate) server_imported: bool,
+    /// Whether a module of the program, dependencies included, imports `HttpServer` from
+    /// `std.host`: with a `serve` section, the only way for the program to serve, since no
+    /// header can name the capability otherwise ([`super::switch::switch_points`]).
+    pub(crate) http_server_imported: bool,
     /// Whether a module of the package imports `HttpServer`, `Exchange` or `ReplyRight`, or
     /// `test_exchange` of `std.testing`, the names through which a value of the package can
     /// hold a reply right (ADR 0123 IF6 and rule 21).
@@ -741,6 +759,7 @@ impl<'a> Env<'a> {
             depth_held: BTreeMap::new(),
             depth_block: BTreeMap::new(),
             task_chain: 0,
+            run_chain: 0,
             clock_timing: BTreeMap::new(),
             residue: super::residue::Residue::none(),
             raised_by_vias: BTreeMap::new(),
@@ -775,7 +794,9 @@ impl<'a> Env<'a> {
             serve_handle: None,
             serve_on_stop: None,
             drive_driver: None,
+            drive_functions: None,
             server_imported: false,
+            http_server_imported: false,
             reply_rights: false,
             testing_server: false,
             plain_vias: BTreeSet::new(),
@@ -1223,6 +1244,7 @@ impl<'a> Env<'a> {
                     // ADR 0123 rule 0: a package module that imports a name of the server.
                     if host && index < count && prelude::SERVER_NAMES.contains(&name) {
                         self.server_imported = true;
+                        self.http_server_imported |= name == "HttpServer";
                         if matches!(name, "HttpServer" | "Exchange" | "ReplyRight") {
                             self.reply_rights = true;
                         }
@@ -2710,7 +2732,7 @@ impl<'a> Env<'a> {
                     Some(unit) => {
                         // The label of an alias's base stays outside the unit, where the label
                         // operations see it (ADR 0077); the magnitude holds none.
-                        let label = declared.base.top_label();
+                        let label = declared.base.top_label(LabelReader::Written);
                         declared.base = Ty::measured(unit, declared.base.unlabeled().clone())
                             .with_label(&label);
                     }
@@ -3014,7 +3036,7 @@ impl<'a> Env<'a> {
         if self.edition < una_project::Edition::V0_3 || declared.refinements.is_empty() {
             return declared.base.clone();
         }
-        let label = declared.base.top_label();
+        let label = declared.base.top_label(LabelReader::Written);
         let base = declared.base.unlabeled().clone();
         Ty::Refined(
             declared.refinements.iter().cloned().collect(),
@@ -3028,7 +3050,7 @@ impl<'a> Env<'a> {
             return Declared::plain(lowered.base);
         }
         // The refinements sit inside the position's label, `Labeled(ℓ, Refined(r, base))`.
-        let label = lowered.base.top_label();
+        let label = lowered.base.top_label(LabelReader::Written);
         let base = lowered.base.unlabeled().clone();
         Declared::plain(
             Ty::Refined(lowered.refinements.into_iter().collect(), Shared::new(base))
@@ -3497,7 +3519,7 @@ impl<'a> Env<'a> {
         match declared.refinements.last() {
             Some(Refinement::Alias(id, _)) => match self.aliases.get(*id) {
                 Some(alias) => {
-                    let label = declared.base.top_label();
+                    let label = declared.base.top_label(LabelReader::Written);
                     if label.is_public() {
                         alias.name.to_owned()
                     } else {

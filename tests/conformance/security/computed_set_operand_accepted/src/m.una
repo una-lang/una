@@ -1,0 +1,40 @@
+-- test: the other set of `union`, `intersection`, `difference` and `is_subset` gives its labels when its type comes from a generic function or a lambda, accepted in a result with them
+-- spec: spec/28 §4
+-- expect: ok
+module m
+
+import std.collections (HashMap, HashSet, PriorityQueue, Queue, Set, Stack)
+
+same[T](x: T) -> T = x
+
+joined(a: Set[Int], b: Set[secret Int]) -> secret Set[secret Int] = a.union(other: same(b))
+
+joined_top(a: Set[Int], b: secret Set[Int]) -> secret Set[Int] = a.union(other: same(b))
+
+common(a: Set[Int], b: Set[secret Int]) -> secret Set[Int] = a.intersection(other: same(b))
+
+removed(a: Set[Int], b: secret Set[Int]) -> secret Set[Int] = a.difference(other: same(b))
+
+inside(a: Set[Int], b: Set[secret Int]) -> secret Bool = a.is_subset(of: same(b))
+
+in_a_lambda(a: Set[Int],
+  b: Set[secret Int]
+) -> List[secret Bool] = [b].map(each: fn(x) -> a.is_subset(of: x))
+
+hash_joined(a: HashSet[Int],
+  b: HashSet[secret Int]
+) -> secret HashSet[secret Int] = a.union(other: same(b))
+
+hash_joined_top(a: HashSet[Int],
+  b: secret HashSet[Int]
+) -> secret HashSet[Int] = a.union(other: same(b))
+
+hash_common(a: HashSet[Int],
+  b: HashSet[secret Int]
+) -> secret HashSet[Int] = a.intersection(other: same(b))
+
+hash_without(a: HashSet[Int],
+  b: secret HashSet[Int]
+) -> secret HashSet[Int] = a.difference(other: same(b))
+
+hash_within(a: HashSet[Int], b: HashSet[secret Int]) -> secret Bool = a.is_subset(of: same(b))

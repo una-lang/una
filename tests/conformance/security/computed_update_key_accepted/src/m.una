@@ -1,0 +1,45 @@
+-- test: `change` of an `update` runs under the labels of the keys of its map, whatever gives the map its type: a declared type, a generic function or an earlier update, accepted without them
+-- spec: spec/28 §7
+-- expect: ok
+module m
+
+import std.collections (HashMap, empty_hash_map)
+
+same[T](x: T) -> T = x
+
+declared(k: Int) -> Unit
+  uses @console: Console[print]
+=
+  var out: Map[Int, Unit] = empty_map()
+  edit out.update(key: k, initial: unit, change: fn(u) -> @console.print("changed"))
+  unit
+
+generic(m: Map[Int, Unit]) -> Unit
+  uses @console: Console[print]
+=
+  var out = same(m)
+  edit out.update(key: 1, initial: unit, change: fn(u) -> @console.print("changed"))
+  unit
+
+earlier(k: Int) -> Unit
+  uses @console: Console[print]
+=
+  var out = empty_map()
+  edit out.set(key: same(k), value: unit)
+  edit out.update(key: 1, initial: unit, change: fn(u) -> @console.print("changed"))
+  unit
+
+hash_generic(m: HashMap[Int, Unit]) -> Unit
+  uses @console: Console[print]
+=
+  var out = same(m)
+  edit out.update(key: 1, initial: unit, change: fn(u) -> @console.print("changed"))
+  unit
+
+hash_earlier(k: Int) -> Unit
+  uses @console: Console[print]
+=
+  var out = empty_hash_map()
+  edit out.set(key: same(k), value: unit)
+  edit out.update(key: 1, initial: unit, change: fn(u) -> @console.print("changed"))
+  unit

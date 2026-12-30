@@ -170,6 +170,14 @@ const SHAPES: &[Shape] = &[
   unit"#,
     },
     Shape {
+        name: "first_where_computed_result",
+        since: "0.2",
+        native: true,
+        body: r#"  const e = [1, 2, 3]
+  const r = e.first_where(keep: fn(n) -> unchanged(above(n, d: d)))
+  unit"#,
+    },
+    Shape {
         name: "update_named",
         since: "0.5",
         native: true,
@@ -442,6 +450,8 @@ local(n: Int) -> Int
   r
 
 plain(n: Int) -> Int = n
+
+unchanged[T](n: T) -> T = n
 
 small(n: Int) -> Bool
 =

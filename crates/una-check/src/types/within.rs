@@ -33,6 +33,7 @@ use una_syntax::ast::{Convention, Expr, ExprKind};
 use super::check::Checker;
 use super::label::{Accepts, Label};
 use super::memory::place_root;
+use super::pc::Why;
 use super::ty::Ty;
 
 /// The construct of a timed site.
@@ -135,6 +136,7 @@ impl Checker<'_, '_, '_> {
         // are left out of the trace; keyed by the deadline, as elaboration finds it.
         self.quiet_site(deadline.span);
         let tau = self.site_timing(deadline.span);
+        self.trail_site();
         self.timing_start();
         self.timing_source(label, "the deadline".to_owned());
         let floor = match self.ctx.timing.clone() {
@@ -178,6 +180,7 @@ impl Checker<'_, '_, '_> {
         // out of the trace.
         self.quiet_site(span);
         let tau = self.site_timing(key);
+        self.trail_site();
         self.timing_start();
         let floor = match self.ctx.timing.clone() {
             _ if tau.is_public() => self.ctx.timing.clone(),
@@ -349,10 +352,10 @@ impl Checker<'_, '_, '_> {
             return;
         };
         // A symbolic program counter is U4002 at the operation already (ADR 0038 D3.3).
-        if super::flow::symbolic(&self.ctx.pc) {
+        if super::flow::symbolic(self.ctx.pc.now(Why::Effect)) {
             return;
         }
-        let mut floored = self.ctx.pc.clone();
+        let mut floored = self.ctx.pc.now(Why::Effect).clone();
         if let Some(floor) = &self.ctx.floor {
             floored = floored.join(floor);
         }

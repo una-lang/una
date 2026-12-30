@@ -1,0 +1,23 @@
+-- test: `first_where` stops at the first element its predicate accepts: a policy call in the predicate is accepted when the result is `public`, and in one of `filter`, which visits every element, with any result
+-- spec: spec/07 §7
+-- expect: ok
+trusted module m
+
+pub policy opened
+  from secret Int
+  to Int
+  via open_it
+  purpose "release one number"
+  owner privacy
+
+open_it(n: secret Int) -> Int = n
+
+pub public_result(xs: List[Int], n: Int) -> Int
+=
+  const r = xs.first_where(keep: fn(x) -> opened(x) + x > n)
+  1
+
+pub every_element(xs: List[Int], s: secret Int) -> Int
+=
+  const r = xs.filter(keep: fn(x) -> opened(x) + x > s)
+  1

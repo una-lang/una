@@ -66,6 +66,7 @@ impl Workspace for CliWorkspace {
             let found = verification::tier_one_cancellable(
                 &package,
                 &analysis.program,
+                &analysis.pending,
                 &self.solving,
                 Some(Arc::clone(cancel)),
             );

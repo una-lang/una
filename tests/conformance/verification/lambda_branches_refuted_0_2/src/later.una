@@ -1,0 +1,19 @@
+-- test: each branch that a lambda returns is refused at that branch when its function type takes fewer values, and a branch that takes them all is not (edition 0.2)
+-- spec: spec/12 §3
+-- expect: error U5001 at src/later.una:15:89
+-- expect: error U5001 at src/later.una:15:96
+-- expect: error U5001 at src/later.una:17:92
+-- expect: error U5001 at src/later.una:17:99
+-- expect: error U5001 at src/later.una:19:124
+-- expect: error U5001 at src/later.una:19:139
+module later
+
+pub kind Pos = Int where it > 0
+
+pub kind Big = Int where it > 10
+
+pub later(c: Bool, f: fn(Big) -> Int) -> fn(Int) -> fn(Pos) -> Int = fn(q) -> if c then f else f
+
+pub grouped(c: Bool, f: fn(Big) -> Int) -> fn(Int) -> fn(Pos) -> Int = fn(q) -> (if c then f else f)
+
+pub nested(c: Bool, f: fn(Big) -> Int, g: fn(Pos) -> Int) -> fn(Int) -> fn(Pos) -> Int = fn(q) -> if q > 0 then (if c then f else g) else f

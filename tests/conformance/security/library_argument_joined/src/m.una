@@ -1,0 +1,54 @@
+-- test: a labeled item or value given to a method of the library raises the type argument of the result, so a result without the label is U4001 at the result
+-- spec: spec/07 §7
+-- expect: error U4001 at src/m.una:23:55
+-- expect: error U4001 at src/m.una:25:78
+-- expect: error U4001 at src/m.una:27:64
+-- expect: error U4001 at src/m.una:29:81
+-- expect: error U4001 at src/m.una:33:71
+-- expect: error U4001 at src/m.una:35:52
+-- expect: error U4001 at src/m.una:37:47
+-- expect: error U4001 at src/m.una:44:3
+-- expect: error U4001 at src/m.una:48:24
+-- expect: error U4001 at src/m.una:50:37
+-- expect: error U4001 at src/m.una:52:40
+-- expect: error U4001 at src/m.una:54:39
+module m
+
+import std.collections (HashMap, Queue, Stack, to_queue, to_stack)
+
+pub kind Pair[T]
+  left: T
+  right: T
+
+appended(xs: List[Int], k: secret Int) -> List[Int] = xs.append(item: k)
+
+appended_pair(xs: List[Pair[Int]], k: Pair[secret Int]) -> List[Pair[Int]] = xs.append(item: k)
+
+with_value(m: Map[Int, Int], k: secret Int) -> Map[Int, Int] = m.with(key: 1, value: k)
+
+with_pair(m: Map[Int, Pair[Int]], k: Pair[secret Int]) -> Map[Int, Pair[Int]] = m.with(key: 1,
+  value: k
+)
+
+hash_with(m: HashMap[Int, Int], k: secret Int) -> HashMap[Int, Int] = m.with(key: 1, value: k)
+
+or_default(o: Option[Int], k: secret Int) -> Int = o.or_else(default: k)
+
+folded(xs: List[Int], k: secret Int) -> Int = xs.fold(initial: k, step: fn(t, x) -> t + x)
+
+in_a_loop(xs: List[Int], ks: List[secret Int]) -> List[Int]
+=
+  var out: List[secret Int] = xs
+  for k in ks
+    out = out.append(item: k)
+  out
+
+in_a_lambda(xs: List[Int],
+  ks: List[secret Int]
+) -> List[List[Int]] = ks.map(each: fn(k) -> xs.append(item: k))
+
+fresh(k: secret Int) -> List[Int] = [].append(item: k)
+
+stacked(k: secret Int) -> Stack[Int] = to_stack([1, k])
+
+queued(k: secret Int) -> Queue[Int] = to_queue([k, 1])

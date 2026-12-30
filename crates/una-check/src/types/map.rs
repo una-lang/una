@@ -45,13 +45,17 @@ impl Checker<'_, '_, '_> {
             return None;
         }
         // Only a receiver of this type has its labels read (#3101).
-        if !matches!(self.shape_labeled(target_ty).unlabeled(), Ty::Map(..)) {
+        if !matches!(self.resolve_unlabeled(target_ty).unlabeled(), Ty::Map(..)) {
             return None;
         }
         let labeled = self.labeled(target_ty);
         let Ty::Map(key, value) = labeled.unlabeled().clone() else {
             return None;
         };
+        // Read with the receiver's type, before the arguments can solve a variable in it.
+        let shape_top = labeled
+            .top_label(self.vars.reader())
+            .join(&key.every_label(&self.env.kind_labels, self.vars.reader()));
         let (op, update, params) = MAP_METHODS
             .iter()
             .find(|(name, ..)| *name == method)
@@ -137,7 +141,7 @@ impl Checker<'_, '_, '_> {
         let kinds = self.env.kind_labels.clone();
         // The keys are part of the shape: a read takes the labels of the key position with
         // the top label (`spec/21 §3` rule 1).
-        let top = labeled.top_label().join(&key.every_label(&kinds));
+        let top = shape_top;
         let key_label = found
             .first()
             .map_or_else(Label::public, |(_, ty)| self.deep(ty));
@@ -149,13 +153,16 @@ impl Checker<'_, '_, '_> {
             MapOp::With | MapOp::Without => {
                 // The value position takes the value's labels (rule 4).
                 let value = match found.get(1) {
-                    Some((_, found)) => {
-                        let found = self.labeled(found);
-                        self.vars.join(&value, &found)
+                    Some((at, found)) => {
+                        let labeled = self.labeled(found);
+                        let stored = self.vars.join(&value, &labeled);
+                        self.stored_flow(&callee, "value", *at, found, &stored);
+                        stored
                     }
                     None => value.as_ref().clone(),
                 };
-                Ty::Map(key.clone(), Shared::new(value)).with_label(&labeled.top_label())
+                Ty::Map(key.clone(), Shared::new(value))
+                    .with_label(&labeled.top_label(self.vars.reader()))
             }
             MapOp::Keys => Ty::List(key.clone()).with_label(&top),
             MapOp::Values => Ty::List(value.clone()).with_label(&top),
@@ -180,8 +187,10 @@ impl Checker<'_, '_, '_> {
             // the map's top label is U4001 at the key (`spec/21 §3` rule 4).
             let place = self.labeled(place_ty);
             let place_top = match place.unlabeled() {
-                Ty::Map(place_key, _) => place.top_label().join(&place_key.compared_label(&kinds)),
-                _ => place.top_label(),
+                Ty::Map(place_key, _) => place
+                    .top_label(self.vars.reader())
+                    .join(&place_key.compared_label(&kinds, self.vars.reader())),
+                _ => place.top_label(self.vars.reader()),
             };
             // Label premises only where labels are checked: not in a `via` body (`spec/07 §6`
             // rule 6, #384).
@@ -200,8 +209,8 @@ impl Checker<'_, '_, '_> {
                     &place_top,
                 );
             }
-            let span = found.get(1).map_or(span, |(value_span, _)| *value_span);
-            self.rebind(target, place_ty, &result, span);
+            let at = found.get(1).map_or(span, |(value_span, _)| *value_span);
+            self.rebind_by_call(target, place_ty, &result, at, span);
         }
         Some(Ty::Unit)
     }

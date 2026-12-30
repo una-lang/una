@@ -1,0 +1,8 @@
+module work
+
+pub slow(n: internal Int) -> internal Int
+=
+  var t: internal Int = 0
+  for i in 0..<n
+    t = t + 1
+  t

@@ -1,0 +1,23 @@
+-- test: the branches of an `if` and of a `when` whose labels come from the type arguments of a generic function flow into the value that joins them: accept
+-- spec: spec/07 §7
+-- expect: ok
+module m
+
+same[T](x: T) -> T = x
+
+decides[T: Eq](x: T, y: T) -> Bool = same(x == y)
+
+of_an_if(c: Bool, k: secret Int) -> secret Bool = if c then decides(k, y: 1) else decides(k, y: 2)
+
+of_an_if_value(c: Bool, k: secret Int) -> secret Bool
+=
+  const found = if c then decides(k, y: 1) else false
+  found
+
+of_a_when(o: Option[Int], k: secret Int) -> secret Bool
+=
+  when o
+    is Some(n) -> decides(k, y: n)
+    is None -> decides(k, y: 2)
+
+public_one(c: Bool, k: Int) -> Bool = if c then decides(k, y: 1) else decides(k, y: 2)

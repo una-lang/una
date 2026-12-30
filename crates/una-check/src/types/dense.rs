@@ -1315,7 +1315,7 @@ impl Checker<'_, '_, '_> {
             if !matches!(found.unlabeled(), Ty::Dense(..)) {
                 continue;
             }
-            let top = found.top_label();
+            let top = found.top_label(self.vars.reader());
             if !top.flows_to(&element_label) {
                 let input = self.report.text(arg.value.span).to_owned();
                 self.flow_error(
@@ -1473,7 +1473,7 @@ impl Checker<'_, '_, '_> {
                 let label = self.element_label(le).join(&self.element_label(re));
                 let top = self
                     .labeled(&left_ty)
-                    .top_label()
+                    .top_label(self.vars.reader())
                     .join(&self.top_of(&right_ty));
                 let op = if op == BinaryOp::Add {
                     DenseOp::Add

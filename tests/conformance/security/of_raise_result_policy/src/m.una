@@ -1,0 +1,30 @@
+-- test: `first_where` stops at the first element its predicate accepts, so the predicate runs under the label of its own result: a policy call in it: reject
+-- spec: spec/07 §7
+-- expect: error U4002 at src/m.una:19:43
+-- expect: error U4002 at src/m.una:24:45
+-- expect: error U4002 at src/m.una:29:40
+trusted module m
+
+pub policy opened
+  from secret Int
+  to Int
+  via open_it
+  purpose "release one number"
+  owner privacy
+
+open_it(n: secret Int) -> Int = n
+
+pub positional(xs: List[Int], s: secret Int) -> Int
+=
+  const r = xs.first_where(keep: fn(x) -> opened(x) + x > s)
+  1
+
+pub in_parentheses(xs: List[Int], s: secret Int) -> Int
+=
+  const r = first_where(xs, keep: (fn(x) -> opened(x) + x > s))
+  1
+
+pub predicate_first(xs: List[Int], s: secret Int) -> Int
+=
+  const r = first_where(keep: fn(x) -> opened(x) + x > s, xs: xs)
+  1

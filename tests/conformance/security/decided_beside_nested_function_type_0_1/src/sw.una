@@ -1,0 +1,31 @@
+-- test: in edition 0.1, a call of a generic function with an argument that a type parameter's values decide, given a function value whose parameter is itself a function type with an effect: U4002 at the call, whose effects that function type has, and U3016 at the function value, which is second-class
+-- spec: spec/10 §5
+-- expect: error U4002 at src/sw.una:31:3
+-- expect: error U3016 at src/sw.una:31:5
+module sw
+
+pub capability Log
+  op write(n: Int) -> Unit
+
+note(n: Int) -> Unit
+  uses @log: Log[write]
+=
+  @log.write(n)
+
+silent(n: Int) -> Unit = unit
+
+quiet(f: fn(Int) -> Unit) -> Int = 1
+
+takes(f: fn(Int) -> Unit uses @log: Log[write]) -> Int
+  uses @log: Log[write]
+=
+  1
+
+pure_takes(f: fn(Int) -> Unit uses @log: Log[write]) -> Int = 1
+
+h[U, W](k: fn(U) -> Int, v: U, flag: W) -> Int = 1
+
+pub g[T](a: T, b: T) -> Int
+  uses @log: Log[write]
+=
+  h(pure_takes, v: silent, flag: a == b)

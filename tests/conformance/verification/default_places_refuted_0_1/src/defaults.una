@@ -1,0 +1,60 @@
+-- test: the value of a call or a `use` default that takes fewer numbers than the function type it enters is refused at its own place (edition 0.1)
+-- spec: spec/12 §3
+-- expect: error U5001 at src/defaults.una:30:18
+-- expect: error U5001 at src/defaults.una:34:3
+-- expect: error U5001 at src/defaults.una:41:20
+-- expect: error U5001 at src/defaults.una:47:27
+-- expect: error U5001 at src/defaults.una:53:27
+-- expect: error U5001 at src/defaults.una:60:36
+module defaults
+
+pub kind Pos = Int where it > 0
+
+pub kind Big = Int where it > 10
+
+pub kind Boom = | Bang
+
+pub call(c: Bool, v: fn(Int) -> Int) -> fn(Int) -> Int
+  fails Boom
+=
+  if c then fail Bang else v
+
+pub calls(c: Bool, v: fn(Big) -> Int) -> fn(Big) -> Int
+  fails Boom
+=
+  if c then fail Bang else v
+
+pub wrong_default(c: Bool, v: fn(Int) -> Int, d: fn(Big) -> Int) -> fn(Pos) -> Int
+=
+  call(c, v)
+    if error use d
+
+pub wrong_value(c: Bool, v: fn(Big) -> Int, d: fn(Int) -> Int) -> fn(Pos) -> Int
+=
+  calls(c, v)
+    if error use d
+
+pub wrong_branch_default(c: Bool, v: fn(Int) -> Int, d: fn(Big) -> Int, o: fn(Pos) -> Int) -> fn(Pos) -> Int
+=
+  if c
+    call(c, v)
+      if error use d
+  else
+    o
+
+pub wrong_bound_default(c: Bool, v: fn(Int) -> Int, d: fn(Big) -> Int) -> Int
+=
+  let r: fn(Pos) -> Int = call(c, v)
+    if error use d
+  1
+
+pub wrong_bound_value(c: Bool, v: fn(Big) -> Int, d: fn(Int) -> Int) -> Int
+=
+  let r: fn(Pos) -> Int = calls(c, v)
+    if error use d
+  1
+
+pub wrong_in_a_branch(c: Bool, v: fn(Int) -> Int, d: fn(Big) -> Int, o: fn(Pos) -> Int) -> fn(Pos) -> Int
+=
+  call(c, v)
+    if error use if c then o else (d)

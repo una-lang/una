@@ -1,0 +1,27 @@
+-- test: the labels inside the type of an editable binding without an annotation are those that its updates bring, from a generic function too, U4001 at a result without them
+-- spec: spec/17 §6
+-- expect: error U4001 at src/m.una:14:3
+-- expect: error U4001 at src/m.una:20:3
+-- expect: error U4001 at src/m.una:27:3
+module m
+
+same[T](x: T) -> T = x
+
+appended(k: secret Int) -> List[Int]
+=
+  var xs = []
+  xs = xs.append(item: same(k))
+  xs
+
+assigned(k: secret Int) -> Option[Int]
+=
+  var o = None
+  o = same(Some(k))
+  o
+
+in_a_loop(ks: List[secret Int]) -> List[Int]
+=
+  var xs = []
+  for k in ks
+    xs = same(xs.append(item: k))
+  xs

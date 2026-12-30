@@ -120,7 +120,12 @@ fn check(
         return report(&analysis.diagnostics, sources, json, color, stdout, stderr)
             .map(Checked::Ended);
     }
-    let found = tier_one(&package, &analysis.program, &options.solving);
+    let found = tier_one(
+        &package,
+        &analysis.program,
+        &analysis.pending,
+        &options.solving,
+    );
     let Some(verification) = found.verification else {
         return report_unverified(&found.diagnostics, &package, json, color, stdout, stderr)
             .map(Checked::Ended);

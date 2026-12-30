@@ -349,6 +349,22 @@ impl<'p> Kinds<'p> {
             || self.nested_pending(source, target)
     }
 
+    /// [`Kinds::pending`] for a branch of type `source` of a join of type `target` that nothing
+    /// gives a type. That type states at its top only what every branch has, and nothing is
+    /// proved there, so a refinement of it is pending only when `source` does not carry it.
+    pub fn branch_pending(&self, source: &Type, target: &Type) -> bool {
+        !missing(source, target).is_empty()
+            || self.fn_flow_pending(source, target)
+            || self.nested_pending(source, target)
+    }
+
+    /// [`Kinds::pending`] for an item of a list literal that is an `if` whose branches flow one by
+    /// one: what `target` gives inside the item is theirs, and its top and its function types are
+    /// the list's.
+    pub fn outer_pending(&self, source: &Type, target: &Type) -> bool {
+        !refinements(target).is_empty() || self.fn_flow_pending(source, target)
+    }
+
     /// [`Self::pending`] for the positions inside the type alone: neither its top nor those of
     /// a function type. Linear in the size of the types.
     pub fn nested_pending(&self, source: &Type, target: &Type) -> bool {
@@ -372,22 +388,36 @@ impl<'p> Kinds<'p> {
     /// variance (ADR 0103 rules 3 and 4, #2814) and the components of a tuple (`spec/17 §4`).
     /// Linear in the size of the types.
     pub fn fn_flow_pending(&self, source: &Type, target: &Type) -> bool {
-        self.fn_pending_at(source, target, Variance::Covariant)
+        self.owed_at(source, target, Variance::Covariant) != Owed::default()
     }
 
-    /// [`Self::fn_flow_pending`] at a position of variance `variance`.
-    fn fn_pending_at(&self, source: &Type, target: &Type, variance: Variance) -> bool {
+    /// How many refinements a value of type `source` flowing into `target` has to prove at the
+    /// parameters and results of its function types, one obligation of tier 1 each. Two types
+    /// that no rule compares count for none here, though [`Self::fn_flow_pending`] is true of
+    /// them. Linear in the size of the types.
+    pub fn function_types_owed(&self, source: &Type, target: &Type) -> usize {
+        self.owed_at(source, target, Variance::Covariant)
+            .refinements
+    }
+
+    /// What the function types of `source` owe `target` at a position of variance `variance`.
+    fn owed_at(&self, source: &Type, target: &Type, variance: Variance) -> Owed {
         let lacks = |from: &Type, to: &Type| {
-            refinements(to)
-                .iter()
-                .any(|goal| !refinements(from).contains(goal))
+            let goals = refinements(to).iter();
+            goals
+                .filter(|goal| !refinements(from).contains(goal))
+                .count()
         };
         let position = |from: &Type, to: &Type, variance: Variance| {
-            variance
+            let own: usize = variance
                 .directions(from, to)
-                .any(|(from, to)| lacks(from, to))
-                || self.fn_pending_at(from, to, variance)
+                .map(|(from, to)| lacks(from, to))
+                .sum();
+            let mut owed = self.owed_at(from, to, variance);
+            owed.refinements += own;
+            owed
         };
+        let mut owed = Owed::default();
         match (source, target) {
             (
                 Type::Fn {
@@ -401,22 +431,39 @@ impl<'p> Kinds<'p> {
                     ..
                 },
             ) if from.len() == to.len() => {
-                from.iter()
-                    .zip(to)
-                    .any(|(from, to)| position(from, to, variance.flipped()))
-                    || position(from_result, to_result, variance)
+                for (from, to) in from.iter().zip(to) {
+                    owed.add(position(from, to, variance.flipped()));
+                }
+                owed.add(position(from_result, to_result, variance));
             }
             (Type::Base { base: a, .. }, Type::Base { base: b, .. })
                 if let Some(inside) = self.arguments(a, b, variance) =>
             {
-                inside
-                    .into_iter()
-                    .any(|(from, to, inner)| self.fn_pending_at(from, to, inner))
+                for (from, to, inner) in inside {
+                    owed.add(self.owed_at(from, to, inner));
+                }
             }
             (Type::Base { .. } | Type::Fn { .. }, Type::Base { .. } | Type::Fn { .. }) => {
-                uncompared(source, target)
+                owed.uncompared = uncompared(source, target);
             }
         }
+        owed
+    }
+}
+
+/// What the function types of a value owe the type that it flows into.
+#[derive(Clone, Copy, Default, PartialEq, Eq)]
+struct Owed {
+    /// The refinements to prove.
+    refinements: usize,
+    /// Whether two of its types have no rule that compares them.
+    uncompared: bool,
+}
+
+impl Owed {
+    fn add(&mut self, other: Owed) {
+        self.refinements += other.refinements;
+        self.uncompared |= other.uncompared;
     }
 }
 
@@ -478,6 +525,14 @@ fn is_collection(module: &str, name: &str) -> bool {
     module == COLLECTIONS_MODULE && Coll::from_name(name).is_some()
 }
 
+/// `expr` without the `quiet` around it, which changes only the trace.
+fn unquieted(mut expr: &crate::Expr) -> &crate::Expr {
+    while let crate::Expr::Quiet { body, .. } = expr {
+        expr = body;
+    }
+    expr
+}
+
 /// The element type of each `together for` that a `let` binds, by the span of the `together
 /// for`: the first type argument of the binder's type, which tier 1 flows each task's value
 /// into (ADR 0103 rule 3, and the note of its amendment of 2026-12-20 on rules 3 and 5 for
@@ -501,7 +556,7 @@ pub fn together_elements(program: &Program) -> BTreeMap<una_syntax::Span, Type> 
     while let Some(expr) = stack.pop() {
         if let crate::Expr::Let { ty, value, .. } = expr
             && let crate::Bound::Expr(inner) = value.as_ref()
-            && let crate::Expr::TogetherFor { span, .. } = inner
+            && let crate::Expr::TogetherFor { span, .. } = unquieted(inner)
             && let Type::Base {
                 base: Base::Named { args, .. },
                 ..
@@ -573,6 +628,43 @@ mod tests {
     fn pending(source: &Type, target: &Type) -> bool {
         let program = Program::default();
         Kinds::new(&program).pending(source, target)
+    }
+
+    #[test]
+    fn each_refinement_of_a_function_type_is_counted_once() {
+        let program = Program::default();
+        let kinds = Kinds::new(&program);
+        let (pos, big) = (refined("Pos"), refined("Big"));
+        let narrow = function(pos.clone(), int());
+        assert_eq!(kinds.function_types_owed(&narrow, &narrow), 0);
+        assert_eq!(
+            kinds.function_types_owed(&function(int(), int()), &narrow),
+            0
+        );
+        // The parameter's and the result's are two, and those inside a list are counted too.
+        let asked = function(big, pos.clone());
+        assert_eq!(kinds.function_types_owed(&narrow, &asked), 2);
+        assert_eq!(kinds.function_types_owed(&list(narrow), &list(asked)), 2);
+        // A refinement that no function type holds is none of these.
+        assert_eq!(
+            kinds.function_types_owed(&list(int()), &list(pos.clone())),
+            0
+        );
+        assert!(kinds.pending(&list(int()), &list(pos)));
+    }
+
+    #[test]
+    fn a_branch_owes_only_what_it_lacks_of_an_ungiven_join() {
+        let program = Program::default();
+        let kinds = Kinds::new(&program);
+        let (pos, big) = (refined("Pos"), refined("Big"));
+        assert!(!kinds.branch_pending(&pos, &pos));
+        assert!(!kinds.branch_pending(&pos, &int()));
+        // A join that states what a branch lacks, at its top or inside it, is still pending.
+        assert!(kinds.branch_pending(&big, &pos));
+        assert!(kinds.branch_pending(&int(), &pos));
+        assert!(kinds.branch_pending(&list(int()), &list(pos.clone())));
+        assert!(!kinds.branch_pending(&list(pos.clone()), &list(pos)));
     }
 
     #[test]

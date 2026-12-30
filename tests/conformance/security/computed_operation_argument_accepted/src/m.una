@@ -1,0 +1,26 @@
+-- test: an operation reads the labels of an argument whose type comes from a generic function or a lambda, accepted at one below it
+-- spec: spec/07 §7
+-- expect: ok
+module m
+
+pub capability Sink
+  op put(x: Int) -> Unit
+  op put_all(xs: List[Int]) -> Unit
+
+same[T](x: T) -> T = x
+
+stored(k: Int) -> Unit
+  uses @sink: Sink[put]
+=
+  @sink.put(same(k))
+
+stored_all(k: Int) -> Unit
+  uses @sink: Sink[put_all]
+=
+  @sink.put_all([same(k)])
+
+stored_in_a_loop(ks: List[Int]) -> Unit
+  uses @sink: Sink[put]
+=
+  for k in same(ks)
+    @sink.put(same(k))

@@ -165,7 +165,7 @@ impl Checker<'_, '_, '_> {
         }
         // Only a receiver of this type has its labels read (#3101).
         if !matches!(
-            self.shape_labeled(target_ty).unlabeled(),
+            self.resolve_unlabeled(target_ty).unlabeled(),
             Ty::Coll(Coll::HashMap, _)
         ) {
             return None;
@@ -180,6 +180,10 @@ impl Checker<'_, '_, '_> {
             .map(|(_, op, update, params)| (*op, *update, *params))?;
         let key = kv.first().cloned().unwrap_or_else(Ty::error);
         let value = kv.get(1).cloned().unwrap_or_else(Ty::error);
+        // Read with the receiver's type, before the arguments can solve a variable in it.
+        let shape_top = labeled
+            .top_label(self.vars.reader())
+            .join(&key.every_label(&self.env.kind_labels, self.vars.reader()));
         // `m.has(key: k)` is in the refinement language, as `m.len` is (ADR 0119 V5); every
         // other method of a hash map is outside it.
         if op != HashMapOp::Has {
@@ -217,7 +221,7 @@ impl Checker<'_, '_, '_> {
         let kinds = self.env.kind_labels.clone();
         // The keys are the shape: every label of the key position, the labels a kind's fields
         // declare included, is below the top label (ADR 0119 IF3).
-        let top = labeled.top_label().join(&key.every_label(&kinds));
+        let top = shape_top;
         let key_label = match op {
             HashMapOp::Has | HashMapOp::Get | HashMapOp::With | HashMapOp::Without => found
                 .first()
@@ -232,13 +236,15 @@ impl Checker<'_, '_, '_> {
             HashMapOp::With | HashMapOp::Without => {
                 // The value position takes the stored value's labels, as a map's does.
                 let value = match found.get(1) {
-                    Some((_, found)) => {
-                        let found = self.labeled(found);
-                        self.vars.join(&value, &found)
+                    Some((at, found)) => {
+                        let labeled = self.labeled(found);
+                        let stored = self.vars.join(&value, &labeled);
+                        self.stored_flow(&callee, "value", *at, found, &stored);
+                        stored
                     }
                     None => value.clone(),
                 };
-                hash_map_of(key.clone(), value).with_label(&labeled.top_label())
+                hash_map_of(key.clone(), value).with_label(&labeled.top_label(self.vars.reader()))
             }
             HashMapOp::Keys => Ty::List(Shared::new(key.clone())).with_label(&top),
             HashMapOp::Values => Ty::List(Shared::new(value.clone())).with_label(&top),
@@ -274,10 +280,14 @@ impl Checker<'_, '_, '_> {
             let place = self.labeled(place_ty);
             let place_top = match place.unlabeled() {
                 Ty::Coll(Coll::HashMap, place_kv) => place_kv.first().map_or_else(
-                    || place.top_label(),
-                    |k| place.top_label().join(&k.compared_label(&kinds)),
+                    || place.top_label(self.vars.reader()),
+                    |k| {
+                        place
+                            .top_label(self.vars.reader())
+                            .join(&k.compared_label(&kinds, self.vars.reader()))
+                    },
                 ),
-                _ => place.top_label(),
+                _ => place.top_label(self.vars.reader()),
             };
             if let Some((key_span, _)) = found.first()
                 && self.labels()
@@ -294,8 +304,8 @@ impl Checker<'_, '_, '_> {
                     &place_top,
                 );
             }
-            let span = found.get(1).map_or(span, |(value_span, _)| *value_span);
-            self.rebind(target, place_ty, &result, span);
+            let at = found.get(1).map_or(span, |(value_span, _)| *value_span);
+            self.rebind_by_call(target, place_ty, &result, at, span);
         }
         Some(Ty::Unit)
     }
@@ -320,7 +330,7 @@ impl Checker<'_, '_, '_> {
         }
         // Only a receiver of this type has its labels read (#3101).
         if !matches!(
-            self.shape_labeled(target_ty).unlabeled(),
+            self.resolve_unlabeled(target_ty).unlabeled(),
             Ty::Coll(Coll::HashSet, _)
         ) {
             return None;
@@ -334,6 +344,10 @@ impl Checker<'_, '_, '_> {
             .find(|(name, ..)| *name == method)
             .map(|(_, op, update, params)| (*op, *update, *params))?;
         let item = set_args.first().cloned().unwrap_or_else(Ty::error);
+        // Read with the receiver's type, before the arguments can solve a variable in it.
+        let shape_top = labeled
+            .top_label(self.vars.reader())
+            .join(&item.every_label(&self.env.kind_labels, self.vars.reader()));
         // `s.has(item: x)` is in the refinement language, as `s.len` is (ADR 0119 V5); every
         // other method of a hash set is outside it.
         if op != HashSetOp::Has {
@@ -374,7 +388,7 @@ impl Checker<'_, '_, '_> {
         let kinds = self.env.kind_labels.clone();
         // The items are the shape: every label of the item position is below the top label
         // (ADR 0119 IF2), every field of a record item included, since the hash reads it.
-        let top = labeled.top_label().join(&item.every_label(&kinds));
+        let top = shape_top;
         let item_label = match op {
             HashSetOp::Has | HashSetOp::With | HashSetOp::Without => found
                 .iter()
@@ -388,7 +402,9 @@ impl Checker<'_, '_, '_> {
             match other.unlabeled() {
                 Ty::Coll(Coll::HashSet, args) => {
                     let other_item = args.first().cloned().unwrap_or_else(Ty::error);
-                    let other_top = other.top_label().join(&other_item.every_label(&kinds));
+                    let other_top = other
+                        .top_label(self.vars.reader())
+                        .join(&other_item.every_label(&kinds, self.vars.reader()));
                     Some((other_item, other_top))
                 }
                 _ => None,
@@ -408,7 +424,7 @@ impl Checker<'_, '_, '_> {
             // The binding's labels for an update; a value form raises them by the item's
             // below.
             HashSetOp::With | HashSetOp::Without => {
-                hash_set_of(item.clone()).with_label(&labeled.top_label())
+                hash_set_of(item.clone()).with_label(&labeled.top_label(self.vars.reader()))
             }
             HashSetOp::Items => Ty::List(Shared::new(item.clone())).with_label(&top),
             // The union's items come from both sets: its item type is the join of theirs.
@@ -420,11 +436,11 @@ impl Checker<'_, '_, '_> {
                     }
                     None => item.clone(),
                 };
-                hash_set_of(joined).with_label(&labeled.top_label().join(&other_top))
+                hash_set_of(joined)
+                    .with_label(&labeled.top_label(self.vars.reader()).join(&other_top))
             }
-            HashSetOp::Intersection | HashSetOp::Difference => {
-                hash_set_of(item.clone()).with_label(&labeled.top_label().join(&other_top))
-            }
+            HashSetOp::Intersection | HashSetOp::Difference => hash_set_of(item.clone())
+                .with_label(&labeled.top_label(self.vars.reader()).join(&other_top)),
             HashSetOp::IsSubset => Ty::Bool.with_label(&top.join(&other_top)),
             // Every item of both sets is read (ADR 0119 IF8).
             HashSetOp::SameItems => {
@@ -450,12 +466,12 @@ impl Checker<'_, '_, '_> {
             // above the set's top label is U4001 at the item (IF2).
             let place = self.labeled(place_ty);
             let place_top = match place.unlabeled() {
-                Ty::Coll(Coll::HashSet, place_args) => {
-                    place_args.iter().fold(place.top_label(), |label, arg| {
-                        label.join(&arg.compared_label(&kinds))
-                    })
-                }
-                _ => place.top_label(),
+                Ty::Coll(Coll::HashSet, place_args) => place_args
+                    .iter()
+                    .fold(place.top_label(self.vars.reader()), |label, arg| {
+                        label.join(&arg.compared_label(&kinds, self.vars.reader()))
+                    }),
+                _ => place.top_label(self.vars.reader()),
             };
             if let Some((item_span, _)) = found.first()
                 && self.labels()
@@ -472,8 +488,8 @@ impl Checker<'_, '_, '_> {
                     &place_top,
                 );
             }
-            let span = found.first().map_or(span, |(item_span, _)| *item_span);
-            self.rebind(target, place_ty, &result, span);
+            let at = found.first().map_or(span, |(item_span, _)| *item_span);
+            self.rebind_by_call(target, place_ty, &result, at, span);
         }
         Some(Ty::Unit)
     }

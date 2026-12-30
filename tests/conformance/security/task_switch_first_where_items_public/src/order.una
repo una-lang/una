@@ -1,0 +1,20 @@
+-- test: the `public` twin of `security/task_switch_first_where_items`: a list literal of `public` items raises no program counter at the `first_where` over it: accept
+-- spec: spec/27 §8
+-- expect: ok
+module order
+
+worker(k: Int, key: Int) -> Unit
+  uses @console: Console[print]
+=
+  for i in 0..<300
+    const f = [key, 2, 3].first_where(keep: fn(y: Int) -> true)
+    unit
+  @console.print("{k}")
+
+pub main() -> Unit
+  uses @console: Console[print]
+=
+  const key: Int = 90
+  tasks
+    for k in 0..<8
+      start worker(k, key: key)

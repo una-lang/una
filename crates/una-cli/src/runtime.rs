@@ -441,7 +441,12 @@ pub(crate) fn run_command(
     }
     let mut analysis = on_large_stack(|| analyze(&package, Some(&specs)));
     if analysis.diagnostics.is_empty() {
-        let found = tier_one(&package, &analysis.program, &options.solving);
+        let found = tier_one(
+            &package,
+            &analysis.program,
+            &analysis.pending,
+            &options.solving,
+        );
         analysis.diagnostics = found.diagnostics;
     }
     // A `--grant` with limits needs edition 0.4 and `L_lim` at most `internal` (ADR 0117 IF4,
@@ -687,12 +692,19 @@ pub(crate) fn run_command(
             return Ok(ExitStatus::Usage);
         }
         // ADR 0117 amendment of 2026-12-11 (C): a `--task-depth` below `D`, given or lowered
-        // with `--max-depth`, is a usage error before `main` starts.
+        // with `--max-depth`, is a usage error before `main` starts, and so is a `--max-depth`
+        // below `E`, the chain counted from the start of the run.
         Ok(settings) => {
             if let Some(message) = una_interp::concurrency::chain_refused(
                 settings.task_depth,
                 analysis.program.task_chain,
-            ) {
+            )
+            .or_else(|| {
+                una_interp::concurrency::run_chain_refused(
+                    options.max_depth,
+                    analysis.program.run_chain,
+                )
+            }) {
                 writeln!(stderr, "error: {message}")?;
                 return Ok(ExitStatus::Usage);
             }
@@ -1655,7 +1667,12 @@ pub(crate) fn test_command(
     };
     let mut analysis = on_large_stack(|| analyze(&package, None));
     if analysis.diagnostics.is_empty() {
-        let found = tier_one(&package, &analysis.program, &options.solving);
+        let found = tier_one(
+            &package,
+            &analysis.program,
+            &analysis.pending,
+            &options.solving,
+        );
         analysis.diagnostics = found.diagnostics;
     }
     if !analysis.diagnostics.is_empty() {

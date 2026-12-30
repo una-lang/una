@@ -1,0 +1,39 @@
+-- test: the accepted twin of `security/task_depth_value_items`: the items of the list literal and the value of `Some` are `public`
+-- spec: spec/27 §8
+-- expect: ok
+module order
+
+kind Held
+  run: fn(Option[Int]) -> Int
+
+down(n: Int) -> Int
+=
+  if n <= 0
+    0
+  else
+    1 + down(n - 1)
+
+size(xs: List[Int]) -> Int = 1
+
+steps(x: Option[Int]) -> Int = down(3)
+
+hand(f: fn(List[Int]) -> Int, key: Int) -> Unit
+  uses of f
+  uses @console: Console[print]
+=
+  const n = f([key])
+  @console.print("hand")
+
+held(h: Held, key: Int) -> Unit
+  uses @console: Console[print]
+=
+  const n = h.run(Some(key))
+  @console.print("held")
+
+pub main() -> Unit
+  uses @console: Console[print]
+=
+  const key: Int = 90
+  tasks
+    start hand(size, key: key)
+    start held(Held(run: steps), key: key)

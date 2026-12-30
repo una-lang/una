@@ -1,0 +1,47 @@
+-- test: a method that updates a collection in place gives the collection a new value, so the refinement of its kind is proved at the call, for a binding, a field and a collection whose items are refined too
+-- spec: spec/17 §5
+-- expect: ok
+module edit_refined
+
+pub kind Shelf = Map[Int, Int] where it.len <= 9
+
+pub to_shelf(edit p: Shelf, x: Int) -> Bool
+=
+  if p.len < 9
+    edit p.set(key: x, value: x)
+    true
+  else
+    false
+
+pub kind Rest = Map[Int, Int] where it.len >= 1
+
+pub to_rest(edit p: Rest, x: Int) -> Bool
+=
+  if p.len > 1
+    edit p.remove(key: x)
+    true
+  else
+    false
+
+pub kind Desk
+  shelf: Shelf
+
+pub in_field(edit d: Desk, x: Int) -> Bool
+=
+  if d.shelf.len < 9
+    edit d.shelf.set(key: x, value: x)
+    true
+  else
+    false
+
+pub kind Pos = Int where it > 0
+
+pub kind Few = Map[Int, Pos] where it.len <= 9
+
+pub both(edit p: Few, x: Pos) -> Bool
+=
+  if p.len < 9
+    edit p.set(key: 1, value: x)
+    true
+  else
+    false

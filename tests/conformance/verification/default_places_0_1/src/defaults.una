@@ -1,0 +1,82 @@
+-- test: the value of a call and each of its `use` defaults enter a function type that takes fewer numbers, where the statement is returned, bound or in a branch (edition 0.1)
+-- spec: spec/12 §3
+-- expect: ok
+module defaults
+
+pub kind Pos = Int where it > 0
+
+pub kind Big = Int where it > 10
+
+pub kind Boom = | Bang
+
+pub call(c: Bool, v: fn(Int) -> Int) -> fn(Int) -> Int
+  fails Boom
+=
+  if c then fail Bang else v
+
+pub calls(c: Bool, v: fn(Pos) -> Int) -> fn(Pos) -> Int
+  fails Boom
+=
+  if c then fail Bang else v
+
+pub maybe(c: Bool, v: fn(Pos) -> Int) -> Option[fn(Pos) -> Int] = if c then None else Some(v)
+
+pub block_plain(c: Bool, d: fn(Pos) -> Int, o: fn(Big) -> Int) -> Int
+=
+  let r: fn(Big) -> Int = if c
+    d
+  else
+    o
+  1
+
+pub returned_plain(c: Bool, d: fn(Pos) -> Int, o: fn(Big) -> Int) -> fn(Big) -> Int
+=
+  if c
+    d
+  else
+    o
+
+pub bound(c: Bool, v: fn(Int) -> Int, d: fn(Pos) -> Int) -> Int
+=
+  let r: fn(Big) -> Int = call(c, v)
+    if error use d
+  1
+
+pub bound_own(c: Bool, v: fn(Pos) -> Int, d: fn(Pos) -> Int) -> Int
+=
+  let r: fn(Big) -> Int = calls(c, v)
+    if error use d
+  1
+
+pub returned(c: Bool, v: fn(Int) -> Int, d: fn(Pos) -> Int) -> fn(Big) -> Int
+=
+  call(c, v)
+    if error use d
+
+pub returned_own(c: Bool, v: fn(Pos) -> Int, d: fn(Int) -> Int) -> fn(Big) -> Int
+=
+  calls(c, v)
+    if error use d
+
+pub returned_none(c: Bool, v: fn(Pos) -> Int, d: fn(Pos) -> Int) -> fn(Big) -> Int
+=
+  maybe(c, v)
+    if none use d
+
+pub branch_returned(c: Bool, v: fn(Int) -> Int, d: fn(Pos) -> Int, o: fn(Big) -> Int) -> fn(Big) -> Int
+=
+  if c
+    call(c, v)
+      if error use d
+  else
+    o
+
+pub branches(c: Bool, v: fn(Int) -> Int, d: fn(Pos) -> Int, o: fn(Int) -> Int) -> fn(Big) -> Int
+=
+  call(c, v)
+    if error use if c then d else o
+
+pub grouped(c: Bool, v: fn(Int) -> Int, d: fn(Pos) -> Int) -> fn(Big) -> Int
+=
+  call(c, v)
+    if error use (d)

@@ -1,0 +1,8 @@
+-- test: a race in the `via` of a policy measures another policy, called through a function of a third module, which holds a `secret` constant that the first does not say it releases
+-- spec: spec/07 §5
+-- expect: error U4001 at src/release.una:21:3
+module app
+
+import release (waits)
+
+pub ask(n: Int) -> Int = waits(n)

@@ -1,14 +1,14 @@
--- test: the residual of #1708 for a policy call (#2214), the twin of `task_switch_policy_via` with an `internal` key: the rule's bound is `internal` (spec/27 §8 rule 5), so it is accepted, the report lists the call as a `task switch` at `internal` (spec/13 §6), and the prints follow the key's bits, as the other `internal` twins' do
+-- test: the call of a policy is one step for the other tasks (spec/27 §8 rule 2): each task calls a policy whose `via` loops 3,000 times or never, as a bit of an `internal` key says, and then prints; the prints come in the order of the `start`s for every key, since the check points of the `via` do not count toward the turn, so the report lists no `task switch` (spec/13 §6)
 -- spec: spec/27 §8
 -- grant: console
 -- expect: run-output "0"
--- expect: run-output "2"
--- expect: run-output "5"
--- expect: run-output "7"
 -- expect: run-output "1"
+-- expect: run-output "2"
 -- expect: run-output "3"
 -- expect: run-output "4"
+-- expect: run-output "5"
 -- expect: run-output "6"
+-- expect: run-output "7"
 module leak
 
 import release (bucket)

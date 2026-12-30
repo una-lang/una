@@ -1,0 +1,37 @@
+-- test: the body of a lambda in a lambda, both given for `of` parameters, runs under what decides the inner call, also when the outer call is decided by `public` data: reject
+-- spec: spec/07 §7
+-- expect: error U4002 at src/m.una:25:35
+-- expect: error U4002 at src/m.una:29:49
+-- expect: error U4002 at src/m.una:34:64
+trusted module m
+
+pub policy opened
+  from secret Int
+  to Int
+  via open_it
+  purpose "release one number"
+  owner privacy
+
+open_it(n: secret Int) -> Int = n
+
+--- Asks `g` for a value, then tells `f` whether `a` is above it.
+pick[T: Ord, U](a: T, f: fn(Bool) -> U, g: fn() -> T) -> U
+  uses of f
+=
+  const b = g()
+  f(a > b)
+
+pub late(s: secret Int, d: secret Int) -> secret Int = pick(0,
+  f: fn(x) -> pick(1, f: fn(y) -> opened(s), g: fn() -> d), g: fn() -> 2
+)
+
+pub early(s: secret Int, d: secret Int) -> secret Int = pick(0, g: fn() -> 2,
+  f: fn(x) -> pick(1, g: fn() -> d, f: fn(y) -> opened(s))
+)
+
+pub in_a_predicate(xs: List[Int], s: secret Int, d: secret Int) -> Int
+=
+  const r = pick(0, f: fn(x) -> [xs.first_where(keep: fn(y) -> opened(s) + y > d)].len,
+    g: fn() -> 2
+  )
+  1

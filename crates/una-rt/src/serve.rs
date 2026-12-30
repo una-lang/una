@@ -44,7 +44,6 @@ use una_http::serve::program::{Look, Port, Waited, peer_text};
 use una_http::serve::rights::{Rights, Task, Word};
 use una_http::serve::run::{Exchange, Next, Sent};
 use una_http::serve::trace::TraceKey;
-use una_interp::{Event, EventOutcome};
 
 use crate::runtime::{Cancel, with_state};
 use crate::sched::TaskKey;
@@ -310,34 +309,15 @@ pub(crate) fn answer_left(task: Task) {
 }
 
 /// The end of the task that runs, with the status of its auto-answers (rule 4.5): each right it
-/// still holds, in the order it received them, is answered by the host, once, and appends its
-/// `unanswered` event, even when another transition of rule 4.7 ended the exchange first, so
-/// the trace does not depend on timing. Quiet code appends no event, as for its operations
-/// (S-42, `spec/26 §6` rule 4). O(rights held).
+/// still holds, in the order it received them, is answered by the host, once. The answer appends
+/// no event: whether a task answered can follow data above `public`, and the trace is `public`.
+/// O(rights held).
 pub(crate) fn answer_held(status: u16) {
     let Some(serving) = serving() else {
         return;
     };
-    let ended = serving.rights.end(holder());
-    for (_, mut exchange) in ended {
+    for (_, mut exchange) in serving.rights.end(holder()) {
         exchange.answer(status);
-        with_state(|state| {
-            if state.hushed > 0 {
-                return;
-            }
-            let task = state.path.clone();
-            if let Some(trace) = state.trace.as_mut() {
-                trace.push(Event {
-                    seq: trace.len() + 1,
-                    task,
-                    instance: String::new(),
-                    capability: String::new(),
-                    op: String::new(),
-                    args: Vec::new(),
-                    outcome: EventOutcome::Unanswered(status),
-                });
-            }
-        });
     }
     with_state(crate::runtime::State::flush);
 }

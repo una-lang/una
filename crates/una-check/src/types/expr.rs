@@ -20,7 +20,9 @@ use super::env::{Constraint, Entity, FnKind, KindDef};
 use super::fixed;
 use super::granting::Granting;
 use super::label::Label;
+use super::pc::Pc;
 use super::records::Res;
+use super::stmt::unparenthesized;
 use super::ty::{Flagged, FnRefinements, FnTy, FnUse, KindId, Refinement, Shared, Ty};
 use super::unify::Origin;
 
@@ -92,10 +94,20 @@ impl<'a> Checker<'_, 'a, '_> {
         }
         self.at_return |= matches!(role, Role::Return(_) | Role::ReturnedPart);
         let ty = self.infer(expr, expected);
-        match expected {
+        let before = self.recorded().0;
+        let ty = match expected {
             Some(expected) if !self.unify_at(expr.span, expected, &ty, role) => expected.clone(),
             _ => ty,
+        };
+        // In parentheses such an expression has a flow of its own too, beside those of its paths.
+        if matches!(expr.kind, ExprKind::Paren(_))
+            && matches!(unparenthesized(expr).kind, ExprKind::IfLine { .. })
+        {
+            for flow in self.records.refined_flows.iter_mut().skip(before) {
+                flow.answer = super::records::FlowAnswer::Branches;
+            }
         }
+        ty
     }
 
     /// The type of `expr`, with `expected` as a hint for lambdas, lists, variants and branches;
@@ -153,6 +165,11 @@ impl<'a> Checker<'_, 'a, '_> {
         match &expr.kind {
             ExprKind::Literal(literal) => self.literal(literal, span, expected),
             ExprKind::Paren(inner) => {
+                // The standard modules' spans share file ids with the package's.
+                if self.module < self.env.prelude {
+                    let held = unparenthesized(inner).span;
+                    self.findings.parentheses.insert(span, held);
+                }
                 self.pass_site(site);
                 let ty = self.infer(inner, expected);
                 // The lambda that the parentheses hold, for the resolved graph of the depth
@@ -1221,8 +1238,13 @@ impl<'a> Checker<'_, 'a, '_> {
             self.flow_hints.insert(item.span);
             found.push(self.expr_as(item, Some(&element), returned_part(returned)));
         }
-        for ty in &found {
+        for (item, ty) in items.iter().zip(&found) {
+            let before = self.recorded().0;
             self.record_flow(span, &element, ty);
+            let by_branch = self.branch_joins.contains(&item.span);
+            for flow in self.records.refined_flows.iter_mut().skip(before) {
+                flow.by_branch = by_branch;
+            }
         }
         // ADR 0046 rule 3: each item flows into the element type, which keeps the labels of
         // the first item at an invariant parameter of a kind.
@@ -2364,9 +2386,7 @@ impl<'a> Checker<'_, 'a, '_> {
                         }
                         // A variable solved now is read here, since the parameter's type keeps its
                         // value; an unsolved one stays a variable, which nothing has read yet.
-                        let saved = self.vars.set_mode(super::unify::ReadMode::Bind);
-                        let assumed = self.labeled(&from_shape);
-                        self.vars.set_mode(saved);
+                        let assumed = self.labeled_keeping(&from_shape);
                         (assumed.clone(), assumed)
                     }
                 }
@@ -2497,8 +2517,7 @@ impl<'a> Checker<'_, 'a, '_> {
         let ctx = Ctx {
             fails: fails.clone(),
             top: true,
-            pc: Label::public(),
-            pc_from: None,
+            pc: Pc::public(),
             ..self.ctx.for_lambda()
         };
         // A lambda's body never runs before the place where it is written, so it starts under
@@ -2510,7 +2529,7 @@ impl<'a> Checker<'_, 'a, '_> {
             let found = checker.expr(body, result.as_ref());
             if let Some(result) = &result {
                 checker.flow(body.span, &found, result, "the result of this lambda");
-                checker.fn_flow(body.span, result, &found);
+                checker.fn_flow_body(body, result, &found);
             }
             found
         });
@@ -2649,6 +2668,7 @@ impl<'a> Checker<'_, 'a, '_> {
         let ctx = Ctx {
             it: Some(ty.clone()),
             rl: Rl::Clause,
+            runs: true,
             labels: false,
             // A clause, not the `via` body: a lambda here stays unchecked (D5.2).
             via_body: false,
