@@ -6274,9 +6274,8 @@ mod tests {
                 release(record);
             }
         }
-        // A field that is a handle is released at each edit, and a release may allocate its
-        // work list, of one word here since the text stays held. The storage of the two fields,
-        // two words or more, would pass that bound.
+        // A field that is a handle is released at each edit. The text stays held, so that
+        // release frees nothing and makes no work list (#3519): these edits allocate 0 bytes too.
         let text = text_word("held".to_owned());
         for edits in [8, 64, 512] {
             let record = data(0);
@@ -6288,10 +6287,10 @@ mod tests {
                 push(record, text);
                 push(record, n(1));
             }
-            let bytes = crate::ffi::thread_allocated() - allocated;
-            assert!(
-                bytes <= edits * size_of::<i64>(),
-                "{edits} edits of a record with a text allocated {bytes} bytes"
+            assert_eq!(
+                crate::ffi::thread_allocated() - allocated,
+                0,
+                "{edits} edits of a record with a text"
             );
             assert_eq!(items(record), vec![text, n(1)]);
             release(record);
