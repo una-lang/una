@@ -1,0 +1,3 @@
+- **Release gate `preview`: an added library function and the encoding of a lock** (#3596, #3367, #3051, ADR 0121 amendment of 2026-12-29). Two justifications for a preview edition. `added-library-function` names, once for an edition, the library functions that a release adds, which the Core export of every program lists; the gate takes out those signatures alone and compares everything else byte for byte. `lock-encoding` names a case whose lock changes only the name of the encoding; the gate compares the previous release on its lock with the candidate on its own, and every result must be the same. No language rule, check of a program or behavior of `una` changes.
+editions: none
+kind: none

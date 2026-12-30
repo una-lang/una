@@ -1514,7 +1514,10 @@ fn the_clone_release_tag_is_undone_and_only_in_the_clone() {
 /// it valid (#3528). The stable mode (ADR 0144 rule 19, #2888): a change of a stable edition
 /// passes only with the card, the review and the merged head of its fix, read from git; a
 /// `solver` entry only when every obligation keeps its status; and at the flip the report's
-/// `preview` values alone change.
+/// `preview` values alone change. A library function that the candidate adds, named by an entry, is
+/// the one difference of a Core export that it covers, and a lock that names the edition's new
+/// encoding passes when each release gives the same results on its own lock (ADR 0121 amendment of
+/// 2026-12-29).
 #[test]
 fn the_preview_gate_passes_its_self_test() {
     let output = Command::new("python3")
@@ -1532,7 +1535,7 @@ fn the_preview_gate_passes_its_self_test() {
         String::from_utf8_lossy(&output.stderr)
     );
     assert!(
-        stdout.contains("preview gate self-test: 765 of 765 passed"),
+        stdout.contains("preview gate self-test: 870 of 870 passed"),
         "{stdout}"
     );
 }

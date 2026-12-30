@@ -62,6 +62,7 @@ import tempfile
 import time
 
 import internal_error
+import library
 import manifest
 import previous_error
 import servers
@@ -359,8 +360,10 @@ def first_difference(a, b, path=""):
     return None if a == b else (path or "/")
 
 
-def compare_program(program, base_una, cand_una, rules, work, blobs):
-    """Returns ("same" | "differ" | "incomplete", detail)."""
+def compare_program(program, base_una, cand_una, rules, work, blobs, functions=(), keep=False):
+    """Returns ("same" | "differ" | "added" | "incomplete", detail). `functions` are those that an entry of
+    `library.py` names for the edition, and "added" is a program that differs in them alone. With `keep`,
+    the detail also has, as `whole`, the outputs of both binaries and the places of their errors."""
     if program.previous is not None:
         why, base, cand = previous_error.judge(
             program, lambda which, p, read: outputs(base_una if which == "previous" else cand_una, p, work, blobs, read),
@@ -384,14 +387,19 @@ def compare_program(program, base_una, cand_una, rules, work, blobs):
     b = {c: normalize(c, cand[c], rules) for c in program.commands}
     errors = {"base": error_codes(base["check"][1]), "candidate": error_codes(cand["check"][1])}
     places = {"base": error_places(base["check"][1]), "candidate": error_places(cand["check"][1])}
+    whole = {"whole": {"base": a, "candidate": b, "places": places}} if keep else {}
+    core, taken = library.take_out(a.get("core"), b.get("core"), functions)
+    if taken:
+        b = dict(b, core=core)
+    whole["taken"] = taken
     for command in program.commands:
         if json.dumps(a[command]) != json.dumps(b[command]):
             where = first_difference(a[command], b[command]) or "/"
             return "differ", {"command": command, "at": where, "base": a, "candidate": b, "errors": errors,
-                              "places": places, "internal": internal}
+                              "places": places, "internal": internal, **whole}
     if program.unrun and (base["check"][0] == 0 or cand["check"][0] == 0):
         return "incomplete", program.unrun
-    return "same", {"internal": internal}
+    return "added" if taken else "same", {"internal": internal, **whole}
 
 
 def commands_for(source, expect):
@@ -538,9 +546,12 @@ def corpus(base, cand, scope, cases, manifest_edition, excluded, previous=None):
 
 
 def run_differential(base, cand, scope, cases, manifest_edition, base_una, cand_una, jobs, log,
-                     volatile=VOLATILE, extra=((), {}), previous=None):
+                     volatile=VOLATILE, extra=((), {}), previous=None, functions=None, versions=None, taken=None):
     """Runs the differential on the corpus of the two revisions and on `extra`, programs made
     otherwise and the bytes of their files by id (`hunt_slice.py`); `previous` is that of `corpus`.
+    `functions` maps an edition to those of its entry of `library.py`, and `taken` counts there, by edition,
+    the programs by whether they differ in that alone and by what the entry took out. `versions` maps the (path, edition) of each case with an entry of
+    `encoding.py` to a dict, which gets the outputs on each of its versions, by revision.
     Returns (differences,
     incomplete, counts), where differences and incomplete are lists of (program, detail) and
     counts maps an edition to its number of programs."""
@@ -577,7 +588,9 @@ def run_differential(base, cand, scope, cases, manifest_edition, base_una, cand_
     differences, incomplete, internal = [], list(excluded), []
     with tempfile.TemporaryDirectory(prefix="preview-differential-") as work:
         with concurrent.futures.ThreadPoolExecutor(max_workers=max(1, jobs)) as pool:
-            futures = {pool.submit(compare_program, p, base_una, cand_una, rules, work, blobs): p
+            functions, versions, taken = functions or {}, versions or {}, {} if taken is None else taken
+            futures = {pool.submit(compare_program, p, base_una, cand_una, rules, work, blobs,
+                                   functions.get(p.edition, ()), (p.path, p.edition) in versions): p
                        for p in programs}
             started, done = time.monotonic(), 0
             for future in concurrent.futures.as_completed(futures):
@@ -589,6 +602,10 @@ def run_differential(base, cand, scope, cases, manifest_edition, base_una, cand_
                 verdict, detail = future.result()
                 if verdict != "incomplete" and detail["internal"]:
                     internal.append(f"{program.path} ({program.revision})")
+                if verdict != "incomplete" and detail["taken"]:
+                    taken.setdefault(program.edition, collections.Counter())[(verdict == "added", detail["taken"])] += 1
+                if verdict != "incomplete" and "whole" in detail:
+                    versions[(program.path, program.edition)][program.revision] = detail["whole"]
                 if verdict == "differ":
                     differences.append((program, detail))
                 elif verdict == "incomplete":
