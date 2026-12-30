@@ -355,6 +355,7 @@ mod tests {
             i64::MAX,
         ];
         let int = Descriptor::Int.word();
+        let fixed = Descriptor::Fixed(IntType::I64).word();
         let before = values::faults();
         for (a, x) in values.iter().zip(ints(&values)) {
             for (b, y) in values.iter().zip(ints(&values)) {
@@ -365,6 +366,16 @@ mod tests {
                     CONVERTED.with(std::cell::Cell::get) - count,
                     if tagged { 0 } else { 2 },
                     "{a} and {b}"
+                );
+                // As `I64`, which holds every value here: the range test converts each handle
+                // once more, and no tagged word.
+                let count = CONVERTED.with(std::cell::Cell::get);
+                assert_eq!(compare(fixed, x, y), ordering(a.cmp(b)), "{a} and {b}");
+                let handles = [x, y].iter().filter(|word| **word & 1 == 0).count();
+                assert_eq!(
+                    CONVERTED.with(std::cell::Cell::get) - count,
+                    if tagged { 0 } else { 2 + handles },
+                    "{a} and {b} as I64"
                 );
                 assert_eq!(int_value(min(int, x, y)), BigInt::from(*a.min(b)));
                 assert_eq!(int_value(max(int, x, y)), BigInt::from(*a.max(b)));
