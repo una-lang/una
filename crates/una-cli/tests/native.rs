@@ -7551,7 +7551,7 @@ fn a_started_task_past_task_depth_ends_alone_in_both_engines() {
 }
 
 #[test]
-fn the_default_chain_bound_is_the_default_task_depth() {
+fn the_default_chain_bounds_are_the_default_depths() {
     // ADR 0117 amendment of 2026-12-11 (C): the checker turns a chain longer than the default
     // `--task-depth` into an unbounded one, so the two must be the same number, within the
     // default `--max-depth`.
@@ -7560,6 +7560,98 @@ fn the_default_chain_bound_is_the_default_task_depth() {
         una_interp::concurrency::DEFAULT_TASK_DEPTH
     );
     const { assert!(una_check::types::DEFAULT_TASK_CHAIN <= una_interp::DEFAULT_MAX_DEPTH) };
+    // The same for a chain counted from the start of the run and the default `--max-depth`.
+    assert_eq!(
+        una_check::types::DEFAULT_RUN_CHAIN,
+        una_interp::DEFAULT_MAX_DEPTH
+    );
+}
+
+#[test]
+fn a_max_depth_below_the_chain_from_the_start_of_the_run_is_refused_in_both_engines() {
+    // `outer` and `inner` stand above the `start` of `work`, whose longest chain is `work`,
+    // `three`, `two` and `one`: `D` is 4 frames and `E`, counted from the start of the run, is 6;
+    // `main` adds none. A `--max-depth` from 4 to 5 is a usage error, exit code 2, before `main`
+    // starts, with the same message in `una run` and in the executable. At 6 the longest chain ends.
+    let program = "module below
+
+one(n: Int) -> Int = n + 1
+
+two(n: Int) -> Int = one(n) + 1
+
+three(n: Int) -> Int = two(n) + 1
+
+work(n: Int) -> Unit
+  uses @console: Console[print]
+=
+  let d = three(n)
+  @console.print(\"worked\")
+
+inner() -> Unit
+  uses @console: Console[print]
+=
+  tasks
+    start work(1)
+
+outer() -> Unit
+  uses @console: Console[print]
+=
+  inner()
+
+pub main() -> Unit
+  uses @console: Console[print]
+=
+  outer()
+  @console.print(\"done\")
+";
+    let dir = within_package("below", "below", program);
+    let exe = dir.join("target/una/below");
+    for (args, refused) in [
+        (
+            &["--max-depth", "3"][..],
+            Some(
+                "error: --task-depth 3 is below 4, the deepest chain of calls a started task of this program can make\n",
+            ),
+        ),
+        (
+            &["--max-depth", "4"],
+            Some(
+                "error: --max-depth 4 is below 6, the deepest chain of calls that a started task of this program can make, counted from the start of the run\n",
+            ),
+        ),
+        (
+            &["--max-depth", "5"],
+            Some(
+                "error: --max-depth 5 is below 6, the deepest chain of calls that a started task of this program can make, counted from the start of the run\n",
+            ),
+        ),
+        (&["--max-depth", "6"], None),
+        (&["--max-depth", "6", "--task-depth", "4"], None),
+        (&[], None),
+    ] {
+        let mut run = vec!["run", "."];
+        run.extend_from_slice(args);
+        let interpreted = una(&dir, &run);
+        let native = Command::new(&exe)
+            .args(args)
+            .current_dir(&dir)
+            .output()
+            .unwrap();
+        for output in [&interpreted, &native] {
+            let (code, printed) = match refused {
+                Some(_) => (2, ""),
+                None => (0, "worked\ndone\n"),
+            };
+            assert_eq!(output.status.code(), Some(code), "{args:?}: {output:?}");
+            assert_eq!(String::from_utf8_lossy(&output.stdout), printed, "{args:?}");
+            assert_eq!(
+                String::from_utf8_lossy(&output.stderr),
+                refused.unwrap_or(""),
+                "{args:?}"
+            );
+        }
+    }
+    let _ = std::fs::remove_dir_all(&dir);
 }
 
 #[test]
@@ -11896,9 +11988,8 @@ fn both_engines(dir: &Path, name: &str) -> (Value, Value, Value, Value) {
 fn policy_2214_a_via_that_secret_data_drive_is_refused_by_run_and_by_build() {
     // #2214, review H1 of PR #2212, `spec/27 §8` rule 5: a policy call runs its `via`, whose
     // code the label rules do not check, so the deep label of its argument decides its check
-    // points. The probe's `via` loops as a `secret` bit says, which ordered the started tasks'
-    // prints by the key in both engines; both commands now check first and refuse the call
-    // with U4002, so neither engine runs it.
+    // points and how deep it calls. The probe's `via` loops as a `secret` bit says; both
+    // commands check first and refuse the call with U4002, so neither engine runs it.
     let dir = policy_case("task_switch_policy_via", 90, "p2214secret");
     for command in ["run", "build"] {
         let output = una(&dir, &[command, "."]);
@@ -11919,12 +12010,13 @@ fn policy_2214_a_via_that_secret_data_drive_is_refused_by_run_and_by_build() {
 }
 
 #[test]
-fn policy_2214_an_internal_via_is_the_residual_of_1708_alike_in_both_engines_and_listed() {
-    // #2214: the `internal` twin is accepted under today's bound of rule 5 (`internal`, #1708),
-    // so its prints still follow the key's bits, the same natively under `--virtual-time` as
-    // in the interpreter, trace included; the report lists the policy call as a `task switch`
-    // at `internal` (`spec/13 §6`).
-    for (key, order) in [(90, "0 2 5 7 1 3 4 6"), (165, "1 3 4 6 0 2 5 7")] {
+fn policy_2214_an_internal_via_orders_no_print_in_either_engine_and_is_not_listed() {
+    // #2214: the `internal` twin is accepted, and the call of its policy is one step for the
+    // other tasks (`spec/27 §8` rule 2): the prints come in the order of the `start`s for every
+    // key, the same natively under `--virtual-time` as in the interpreter, trace included; the
+    // report lists no `task switch` (`spec/13 §6`).
+    let order = "0 1 2 3 4 5 6 7";
+    for key in [90, 165] {
         let name = format!("p2214internal{key}");
         let dir = policy_case("task_switch_internal_policy_via", key, &name);
         let (output, trace, native, native_trace) = both_engines(&dir, &name);
@@ -11935,20 +12027,10 @@ fn policy_2214_an_internal_via_is_the_residual_of_1708_alike_in_both_engines_and
         let report = una(&dir, &["--json", "report", "."]);
         assert_eq!(report.status.code(), Some(0), "{report:?}");
         let report: Value = serde_json::from_slice(&report.stdout).unwrap();
-        // The key for a place is spelled with an escape, as in the test of #1708 above.
-        let mut entry = serde_json::json!({
-            "construct": "task switch",
-            "function": "leak.worker",
-            "label": "internal",
-        });
-        entry["s\u{69}te"] = serde_json::json!({
-            "file": "src/leak.una",
-            "start": {"line": 26, "col": 11},
-        });
-        assert_eq!(
-            report["information"]["timing"],
-            serde_json::json!([entry]),
-            "{key}"
+        assert!(
+            report["information"]["timing"].is_null(),
+            "{key}: {}",
+            report["information"]["timing"]
         );
         let _ = std::fs::remove_dir_all(&dir);
     }
@@ -11958,7 +12040,8 @@ fn policy_2214_an_internal_via_is_the_residual_of_1708_alike_in_both_engines_and
 fn policy_2214_a_public_release_in_started_tasks_is_alike_across_secrets_in_both_engines() {
     // #2214, the negative side: a policy call whose argument is `public` passes check points
     // that only `public` data decide, so the program stays accepted, though every task holds
-    // a `secret` key. Its output and its whole trace are the same for every key, in the
+    // a `secret` key. The call is one step for the other tasks (`spec/27 §8` rule 2), so the
+    // prints come in the order of the `start`s. Its output and its whole trace are the same for every key, in the
     // interpreter and natively under `--virtual-time` (`spec/27 §8` rules 3 and 5).
     let mut seen: Option<(Value, Value)> = None;
     for key in [0, 90, 165] {
@@ -11967,7 +12050,7 @@ fn policy_2214_a_public_release_in_started_tasks_is_alike_across_secrets_in_both
         let (output, trace, native, native_trace) = both_engines(&dir, &name);
         assert_eq!(
             output,
-            serde_json::json!(["0", "2", "4", "6", "1", "3", "5", "7"]),
+            serde_json::json!(["0", "1", "2", "3", "4", "5", "6", "7"]),
             "{key}"
         );
         assert_eq!(native, output, "{key}: native");

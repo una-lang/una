@@ -1,0 +1,19 @@
+trusted module release
+
+const held: secret Int = 9
+
+pub kind Halt = | Big
+
+pub policy tried
+  from Int
+  to Int
+  via halts
+  purpose "a test"
+  owner tests
+
+halts(k: Int) -> Int
+  fails Halt
+=
+  if k > held
+    fail Big
+  0

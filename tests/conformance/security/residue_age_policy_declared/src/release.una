@@ -1,0 +1,17 @@
+trusted module release
+
+pub policy spent
+  from secret Int
+  to Int
+  via works
+  purpose "a test"
+  owner tests
+
+count(n: Int) -> Int
+=
+  var t = 0
+  for i in 0..<n
+    t = if t > 1000 then 0 else t + 1
+  t
+
+works(k: secret Int) -> Int = count(9)

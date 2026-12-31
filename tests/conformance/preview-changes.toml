@@ -5286,3 +5286,792 @@ edition = "0.5"
 kind = "lock-encoding"
 ref = "spec/12 §9"
 issue = 3051
+
+# The security fixes of v0.6.1 (#3595): `v0.6.0` accepts a program that the candidate refuses, reports
+# fewer of its errors, or gives another label, report or order of lines.
+
+# The label of a deadline or a race: the code since a request, and what decides a time limit in a
+# policy (UNA-SA-083).
+
+[[change]]
+case = "security/residue_age"
+edition = "0.5"
+kind = "fix"
+ref = "-"
+issue = 3595
+
+[[change]]
+case = "security/residue_age_before_call"
+edition = "0.5"
+kind = "fix"
+ref = "-"
+issue = 3595
+
+[[change]]
+case = "security/residue_age_beside_site"
+edition = "0.5"
+kind = "fix"
+ref = "-"
+issue = 3595
+
+[[change]]
+case = "security/residue_age_call_twice_after_source"
+edition = "0.5"
+kind = "fix"
+ref = "-"
+issue = 3595
+
+[[change]]
+case = "security/residue_age_call_twice_before_site"
+edition = "0.5"
+kind = "fix"
+ref = "-"
+issue = 3595
+
+[[change]]
+case = "security/residue_age_call_works_after_source"
+edition = "0.5"
+kind = "fix"
+ref = "-"
+issue = 3595
+
+[[change]]
+case = "security/residue_age_call_works_before_site"
+edition = "0.5"
+kind = "fix"
+ref = "-"
+issue = 3595
+
+[[change]]
+case = "security/residue_age_do_line"
+edition = "0.5"
+kind = "fix"
+ref = "-"
+issue = 3595
+
+[[change]]
+case = "security/residue_age_drive"
+edition = "0.5"
+kind = "fix"
+ref = "-"
+issue = 3595
+
+[[change]]
+case = "security/residue_age_drive_on_stop"
+edition = "0.5"
+kind = "fix"
+ref = "-"
+issue = 3595
+
+[[change]]
+case = "security/residue_age_duration"
+edition = "0.5"
+kind = "fix"
+ref = "-"
+issue = 3595
+
+[[change]]
+case = "security/residue_age_ever"
+edition = "0.5"
+kind = "fix"
+ref = "-"
+issue = 3595
+
+[[change]]
+case = "security/residue_age_ever_within"
+edition = "0.5"
+kind = "fix"
+ref = "-"
+issue = 3595
+
+[[change]]
+case = "security/residue_age_failure"
+edition = "0.5"
+kind = "fix"
+ref = "-"
+issue = 3595
+
+[[change]]
+case = "security/residue_age_first_source"
+edition = "0.5"
+kind = "fix"
+ref = "-"
+issue = 3595
+
+[[change]]
+case = "security/residue_age_function_value"
+edition = "0.5"
+kind = "fix"
+ref = "-"
+issue = 3595
+
+[[change]]
+case = "security/residue_age_generic_circle"
+edition = "0.5"
+kind = "fix"
+ref = "-"
+issue = 3595
+
+[[change]]
+case = "security/residue_age_generic_recursion"
+edition = "0.5"
+kind = "fix"
+ref = "-"
+issue = 3595
+
+[[change]]
+case = "security/residue_age_generic_recursion_after"
+edition = "0.5"
+kind = "fix"
+ref = "-"
+issue = 3595
+
+[[change]]
+case = "security/residue_age_generic_recursion_before"
+edition = "0.5"
+kind = "fix"
+ref = "-"
+issue = 3595
+
+[[change]]
+case = "security/residue_age_generic_recursion_in_call"
+edition = "0.5"
+kind = "fix"
+ref = "-"
+issue = 3595
+
+[[change]]
+case = "security/residue_age_generic_recursion_lambda"
+edition = "0.5"
+kind = "fix"
+ref = "-"
+issue = 3595
+
+[[change]]
+case = "security/residue_age_generic_recursion_operation"
+edition = "0.5"
+kind = "fix"
+ref = "-"
+issue = 3595
+
+[[change]]
+case = "security/residue_age_generic_recursion_races"
+edition = "0.5"
+kind = "fix"
+ref = "-"
+issue = 3595
+
+[[change]]
+case = "security/residue_age_handler"
+edition = "0.5"
+kind = "fix"
+ref = "-"
+issue = 3595
+
+[[change]]
+case = "security/residue_age_in_call"
+edition = "0.5"
+kind = "fix"
+ref = "-"
+issue = 3595
+
+[[change]]
+case = "security/residue_age_inline"
+edition = "0.5"
+kind = "fix"
+ref = "-"
+issue = 3595
+
+[[change]]
+case = "security/residue_age_lambda"
+edition = "0.5"
+kind = "fix"
+ref = "-"
+issue = 3595
+
+[[change]]
+case = "security/residue_age_lambda_call"
+edition = "0.5"
+kind = "fix"
+ref = "-"
+issue = 3595
+
+[[change]]
+case = "security/residue_age_last_site"
+edition = "0.5"
+kind = "fix"
+ref = "-"
+issue = 3595
+
+[[change]]
+case = "security/residue_age_later_race"
+edition = "0.5"
+kind = "fix"
+ref = "-"
+issue = 3595
+
+[[change]]
+case = "security/residue_age_later_type"
+edition = "0.5"
+kind = "fix"
+ref = "-"
+issue = 3595
+
+[[change]]
+case = "security/residue_age_limiter"
+edition = "0.5"
+kind = "fix"
+ref = "-"
+issue = 3595
+
+[[change]]
+case = "security/residue_age_loop"
+edition = "0.5"
+kind = "fix"
+ref = "-"
+issue = 3595
+
+[[change]]
+case = "security/residue_age_loop_after"
+edition = "0.5"
+kind = "fix"
+ref = "-"
+issue = 3595
+
+[[change]]
+case = "security/residue_age_loop_before"
+edition = "0.5"
+kind = "fix"
+ref = "-"
+issue = 3595
+
+[[change]]
+case = "security/residue_age_loop_call"
+edition = "0.5"
+kind = "fix"
+ref = "-"
+issue = 3595
+
+[[change]]
+case = "security/residue_age_loop_race"
+edition = "0.5"
+kind = "fix"
+ref = "-"
+issue = 3595
+
+[[change]]
+case = "security/residue_age_named_filter"
+edition = "0.5"
+kind = "fix"
+ref = "-"
+issue = 3595
+
+[[change]]
+case = "security/residue_age_nested_loop"
+edition = "0.5"
+kind = "fix"
+ref = "-"
+issue = 3595
+
+[[change]]
+case = "security/residue_age_operation_after_source"
+edition = "0.5"
+kind = "fix"
+ref = "-"
+issue = 3595
+
+[[change]]
+case = "security/residue_age_operation_after_source_second"
+edition = "0.5"
+kind = "fix"
+ref = "-"
+issue = 3595
+
+[[change]]
+case = "security/residue_age_operation_before_site"
+edition = "0.5"
+kind = "fix"
+ref = "-"
+issue = 3595
+
+[[change]]
+case = "security/residue_age_operation_before_site_second"
+edition = "0.5"
+kind = "fix"
+ref = "-"
+issue = 3595
+
+[[change]]
+case = "security/residue_age_operation_circle"
+edition = "0.5"
+kind = "fix"
+ref = "-"
+issue = 3595
+
+[[change]]
+case = "security/residue_age_policy"
+edition = "0.5"
+kind = "fix"
+ref = "-"
+issue = 3595
+
+[[change]]
+case = "security/residue_age_policy_declared"
+edition = "0.5"
+kind = "fix"
+ref = "-"
+issue = 3595
+
+[[change]]
+case = "security/residue_age_race_one_deadline"
+edition = "0.5"
+kind = "fix"
+ref = "-"
+issue = 3595
+
+[[change]]
+case = "security/residue_age_race_parts"
+edition = "0.5"
+kind = "fix"
+ref = "-"
+issue = 3595
+
+[[change]]
+case = "security/residue_age_recursion"
+edition = "0.5"
+kind = "fix"
+ref = "-"
+issue = 3595
+
+[[change]]
+case = "security/residue_age_recursion_after"
+edition = "0.5"
+kind = "fix"
+ref = "-"
+issue = 3595
+
+[[change]]
+case = "security/residue_age_recursion_before"
+edition = "0.5"
+kind = "fix"
+ref = "-"
+issue = 3595
+
+[[change]]
+case = "security/residue_age_statement"
+edition = "0.5"
+kind = "fix"
+ref = "-"
+issue = 3595
+
+[[change]]
+case = "security/residue_age_tasks"
+edition = "0.5"
+kind = "fix"
+ref = "-"
+issue = 3595
+
+[[change]]
+case = "security/residue_age_together"
+edition = "0.5"
+kind = "fix"
+ref = "-"
+issue = 3595
+
+[[change]]
+case = "security/residue_age_together_for"
+edition = "0.5"
+kind = "fix"
+ref = "-"
+issue = 3595
+
+[[change]]
+case = "security/residue_age_two_bodies"
+edition = "0.5"
+kind = "fix"
+ref = "-"
+issue = 3595
+
+[[change]]
+case = "security/residue_age_two_sites"
+edition = "0.5"
+kind = "fix"
+ref = "-"
+issue = 3595
+
+[[change]]
+case = "security/residue_age_type_parameter"
+edition = "0.5"
+kind = "fix"
+ref = "-"
+issue = 3595
+
+[[change]]
+case = "security/residue_age_unknown_call"
+edition = "0.5"
+kind = "fix"
+ref = "-"
+issue = 3595
+
+[[change]]
+case = "security/residue_age_unknown_map"
+edition = "0.5"
+kind = "fix"
+ref = "-"
+issue = 3595
+
+[[change]]
+case = "security/residue_age_until"
+edition = "0.5"
+kind = "fix"
+ref = "-"
+issue = 3595
+
+[[change]]
+case = "security/residue_age_work_twice"
+edition = "0.5"
+kind = "fix"
+ref = "-"
+issue = 3595
+
+[[change]]
+case = "security/via_site_after_race"
+edition = "0.5"
+kind = "fix"
+ref = "-"
+issue = 3595
+
+[[change]]
+case = "security/via_site_after_request"
+edition = "0.5"
+kind = "fix"
+ref = "-"
+issue = 3595
+
+[[change]]
+case = "security/via_site_beside"
+edition = "0.5"
+kind = "fix"
+ref = "-"
+issue = 3595
+
+[[change]]
+case = "security/via_site_drive"
+edition = "0.5"
+kind = "fix"
+ref = "-"
+issue = 3595
+
+[[change]]
+case = "security/via_site_loop"
+edition = "0.5"
+kind = "fix"
+ref = "-"
+issue = 3595
+
+[[change]]
+case = "security/via_site_loop_call"
+edition = "0.5"
+kind = "fix"
+ref = "-"
+issue = 3595
+
+[[change]]
+case = "security/via_site_module"
+edition = "0.5"
+kind = "fix"
+ref = "-"
+issue = 3595
+
+[[change]]
+case = "security/via_site_policy"
+edition = "0.5"
+kind = "fix"
+ref = "-"
+issue = 3595
+
+[[change]]
+case = "security/via_site_policy_from"
+edition = "0.5"
+kind = "fix"
+ref = "-"
+issue = 3595
+
+[[change]]
+case = "security/via_site_policy_race"
+edition = "0.5"
+kind = "fix"
+ref = "-"
+issue = 3595
+
+# The labels of the arguments of a library call, and of operands with units (UNA-SA-082).
+
+[[change]]
+case = "security/computed_dense_operand"
+edition = "0.5"
+kind = "fix"
+ref = "-"
+issue = 3595
+
+[[change]]
+case = "security/computed_dense_shape"
+edition = "0.5"
+kind = "fix"
+ref = "-"
+issue = 3595
+
+[[change]]
+case = "security/computed_dense_shape_accepted"
+edition = "0.5"
+kind = "fix"
+ref = "-"
+issue = 3595
+
+[[change]]
+case = "security/dense_unit_elements_label"
+edition = "0.5"
+kind = "fix"
+ref = "-"
+issue = 3595
+
+[[change]]
+case = "security/dense_unit_elements_label_accepted"
+edition = "0.5"
+kind = "fix"
+ref = "-"
+issue = 3595
+
+[[change]]
+case = "security/dense_unit_operand_sources"
+edition = "0.5"
+kind = "fix"
+ref = "-"
+issue = 3595
+
+[[change]]
+case = "security/dense_unit_operand_sources_accepted"
+edition = "0.5"
+kind = "fix"
+ref = "-"
+issue = 3595
+
+[[change]]
+case = "security/dense_unit_product_printed"
+edition = "0.5"
+kind = "fix"
+ref = "-"
+issue = 3595
+
+[[change]]
+case = "security/dense_unit_product_released"
+edition = "0.5"
+kind = "fix"
+ref = "-"
+issue = 3595
+
+[[change]]
+case = "security/dense_unit_update_label"
+edition = "0.5"
+kind = "fix"
+ref = "-"
+issue = 3595
+
+[[change]]
+case = "security/hash_map_entry_label"
+edition = "0.5"
+kind = "fix"
+ref = "-"
+issue = 3595
+
+[[change]]
+case = "security/hash_map_entry_label_accepted"
+edition = "0.5"
+kind = "fix"
+ref = "-"
+issue = 3595
+
+[[change]]
+case = "security/library_argument_invariant"
+edition = "0.5"
+kind = "fix"
+ref = "-"
+issue = 3595
+
+[[change]]
+case = "security/library_argument_invariant_0_4"
+edition = "0.4"
+kind = "fix"
+ref = "-"
+issue = 3595
+
+[[change]]
+case = "security/library_argument_order"
+edition = "0.5"
+kind = "fix"
+ref = "-"
+issue = 3595
+
+[[change]]
+case = "security/library_argument_order_0_4"
+edition = "0.4"
+kind = "fix"
+ref = "-"
+issue = 3595
+
+[[change]]
+case = "security/or_else_default_invariant"
+edition = "0.5"
+kind = "fix"
+ref = "-"
+issue = 3595
+
+# The body of a lambda for an `of` parameter is checked under the final program counter of the call.
+
+[[change]]
+case = "security/of_raise_final_attempt"
+edition = "0.5"
+kind = "fix"
+ref = "-"
+issue = 3595
+
+[[change]]
+case = "security/of_raise_final_attempt_0_3"
+edition = "0.3"
+kind = "fix"
+ref = "-"
+issue = 3595
+
+[[change]]
+case = "security/of_raise_final_given"
+edition = "0.5"
+kind = "fix"
+ref = "-"
+issue = 3595
+
+[[change]]
+case = "security/of_raise_final_given_0_4"
+edition = "0.4"
+kind = "fix"
+ref = "-"
+issue = 3595
+
+[[change]]
+case = "security/of_raise_final_inner"
+edition = "0.5"
+kind = "fix"
+ref = "-"
+issue = 3595
+
+[[change]]
+case = "security/of_raise_final_inner_0_3"
+edition = "0.3"
+kind = "fix"
+ref = "-"
+issue = 3595
+
+[[change]]
+case = "security/of_raise_final_nested"
+edition = "0.5"
+kind = "fix"
+ref = "-"
+issue = 3595
+
+[[change]]
+case = "security/of_raise_final_nested_0_3"
+edition = "0.3"
+kind = "fix"
+ref = "-"
+issue = 3595
+
+[[change]]
+case = "security/of_raise_final_policy"
+edition = "0.5"
+kind = "fix"
+ref = "-"
+issue = 3595
+
+[[change]]
+case = "security/of_raise_final_policy_0_3"
+edition = "0.3"
+kind = "fix"
+ref = "-"
+issue = 3595
+
+[[change]]
+case = "security/of_raise_final_policy_0_4"
+edition = "0.4"
+kind = "fix"
+ref = "-"
+issue = 3595
+
+[[change]]
+case = "security/of_raise_final_policy_0_6"
+edition = "0.6"
+kind = "fix"
+ref = "-"
+issue = 3595
+
+[[change]]
+case = "security/of_raise_final_within"
+edition = "0.5"
+kind = "fix"
+ref = "-"
+issue = 3595
+
+[[change]]
+case = "security/of_raise_final_within_0_4"
+edition = "0.4"
+kind = "fix"
+ref = "-"
+issue = 3595
+
+[[change]]
+case = "security/of_raise_result_policy"
+edition = "0.5"
+kind = "fix"
+ref = "-"
+issue = 3595
+
+[[change]]
+case = "security/of_raise_result_policy_0_3"
+edition = "0.3"
+kind = "fix"
+ref = "-"
+issue = 3595
+
+# The call of a policy is one step of the schedule (UNA-SA-084).
+
+[[change]]
+case = "runtime/limiter_tasks"
+edition = "0.4"
+kind = "fix"
+ref = "-"
+issue = 3595
+
+[[change]]
+case = "runtime/within_shielded_start_acquire"
+edition = "0.5"
+kind = "fix"
+ref = "-"
+issue = 3595
+
+[[change]]
+case = "security/serve_section_depth_via_digits"
+edition = "0.5"
+kind = "fix"
+ref = "-"
+issue = 3595
+
+[[change]]
+case = "security/task_switch_internal_policy_via"
+edition = "0.4"
+kind = "fix"
+ref = "-"
+issue = 3595
+
+[[change]]
+case = "security/task_switch_policy_via_public"
+edition = "0.4"
+kind = "fix"
+ref = "-"
+issue = 3595

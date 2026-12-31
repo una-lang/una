@@ -1,0 +1,501 @@
+-- test: a value that needs a proof is accepted at every position that takes it: a binder, a place, a result, a branch of either, a `use` default, a task, the list of tasks, an argument, and any of them in parentheses; a join that nothing gives a type asks nothing of its branches
+-- spec: spec/12 §3
+-- expect: ok
+module flow_places
+
+pub kind Pos = Int where it > 0
+
+pub kind Big = Int where it > 10
+
+pub kind Boom = | Bang
+
+pub kind Pick = One | Two
+
+pub call(c: Bool, v: fn(Int) -> Int) -> fn(Int) -> Int
+  fails Boom
+=
+  if c
+    fail Bang
+  v
+
+pub calls(c: Bool, v: fn(Pos) -> Int) -> fn(Pos) -> Int
+  fails Boom
+=
+  if c
+    fail Bang
+  v
+
+pub calln(c: Bool, v: fn(Pos) -> Int) -> Option[fn(Pos) -> Int] = if c then None else Some(v)
+
+pub upd(edit n: Int, c: Bool, v: fn(Int) -> Int) -> fn(Int) -> Int
+  fails Boom
+=
+  n = 1
+  if c
+    fail Bang
+  v
+
+pub block_plain(c: Bool, d: fn(Pos) -> Int, o: fn(Big) -> Int) -> Int
+=
+  const r: fn(Big) -> Int = if c
+    d
+  else
+    o
+  1
+
+pub when_plain(p: Pick, d: fn(Pos) -> Int, o: fn(Big) -> Int) -> Int
+=
+  const r: fn(Big) -> Int = when p
+    is One -> d
+    is Two -> o
+  1
+
+pub line_plain(c: Bool, d: fn(Pos) -> Int, o: fn(Big) -> Int) -> Int
+=
+  const r: fn(Big) -> Int = if c then d else o
+  1
+
+pub returned_plain(c: Bool, d: fn(Pos) -> Int, o: fn(Big) -> Int) -> fn(Big) -> Int
+=
+  if c
+    d
+  else
+    o
+
+pub assigned_plain(c: Bool, d: fn(Pos) -> Int, o: fn(Big) -> Int) -> Int
+=
+  var r: fn(Big) -> Int = o
+  r = if c
+    d
+  else
+    o
+  1
+
+pub updates_plain(c: Bool, d: fn(Pos) -> Int, o: fn(Big) -> Int) -> Int
+=
+  var n = 0
+  const r: fn(Big) -> Int = if c
+    n = 1
+    d
+  else
+    o
+  n
+
+pub bound(c: Bool, v: fn(Int) -> Int, d: fn(Pos) -> Int) -> Int
+=
+  const r: fn(Big) -> Int = call(c, v)
+    if error use d
+  1
+
+pub bound_own(c: Bool, v: fn(Pos) -> Int, d: fn(Pos) -> Int) -> Int
+=
+  const r: fn(Big) -> Int = calls(c, v)
+    if error use d
+  1
+
+pub returned(c: Bool, v: fn(Int) -> Int, d: fn(Pos) -> Int) -> fn(Big) -> Int
+=
+  call(c, v)
+    if error use d
+
+pub returned_none(c: Bool, v: fn(Pos) -> Int, d: fn(Pos) -> Int) -> fn(Big) -> Int
+=
+  calln(c, v)
+    if none use d
+
+pub returned_own(c: Bool, v: fn(Pos) -> Int, d: fn(Int) -> Int) -> fn(Big) -> Int
+=
+  calls(c, v)
+    if error use d
+
+pub branch_returned(c: Bool, v: fn(Int) -> Int, d: fn(Pos) -> Int,
+  o: fn(Big) -> Int
+) -> fn(Big) -> Int
+=
+  if c
+    call(c, v)
+      if error use d
+  else
+    o
+
+pub branch_bound(c: Bool, v: fn(Int) -> Int, d: fn(Pos) -> Int, o: fn(Big) -> Int) -> Int
+=
+  const r: fn(Big) -> Int = if c
+    call(c, v)
+      if error use d
+  else
+    o
+  1
+
+pub branch_updates(c: Bool, v: fn(Int) -> Int, d: fn(Pos) -> Int, o: fn(Big) -> Int) -> Int
+=
+  var n = 0
+  const r: fn(Big) -> Int = if c
+    n = 1
+    call(c, v)
+      if error use d
+  else
+    o
+  n
+
+pub edits(edit n: Int, c: Bool, v: fn(Int) -> Int, d: fn(Pos) -> Int) -> fn(Big) -> Int
+=
+  n = 2
+  call(c, v)
+    if error use d
+
+pub edits_plain(edit n: Int, c: Bool, d: fn(Pos) -> Int, o: fn(Big) -> Int) -> fn(Big) -> Int
+=
+  n = 2
+  if c
+    d
+  else
+    o
+
+pub marked_returned(c: Bool, v: fn(Int) -> Int, d: fn(Int) -> Int) -> fn(Big) -> Int
+=
+  var n = 0
+  upd(edit n, c, v)
+    if error use d
+
+pub tasks(xs: List[Int], c: Bool, v: fn(Int) -> Int, d: fn(Pos) -> Int) -> List[fn(Big) -> Int]
+=
+  together for x in xs
+    call(c, v)
+      if error use d
+
+pub race(c: Bool, v: fn(Int) -> Int, d: fn(Pos) -> Int, o: fn(Big) -> Int) -> Int
+=
+  const r: fn(Big) -> Int = first of
+    call(c, v)
+      if error use d
+    o
+  1
+
+pub returned_updates(c: Bool, d: fn(Pos) -> Int, o: fn(Big) -> Int) -> fn(Big) -> Int
+=
+  var n = 0
+  if c
+    n = 1
+    d
+  else
+    n = 2
+    o
+
+pub returned_inner(c: Bool, d: fn(Pos) -> Int, o: fn(Big) -> Int) -> fn(Big) -> Int
+=
+  if c
+    var n = 0
+    if n == 0
+      n = 1
+      d
+    else
+      o
+  else
+    o
+
+pub nested_bound(c: Bool, d: fn(Pos) -> Int, o: fn(Big) -> Int) -> Int
+=
+  const r: fn(Big) -> Int = if c
+    if 1 > 0
+      d
+    else
+      o
+  else
+    if 1 > 0 then d else o
+  1
+
+pub task_bound(xs: List[Int], d: fn(Pos) -> Int) -> Int
+=
+  const r: List[fn(Big) -> Int] = together for x in xs
+    d
+  1
+
+pub kept(c: Bool, d: fn(Pos) -> Int, o: fn(Big) -> Int) -> Int
+=
+  const r: fn(Big) -> Int = if c
+    const k = d
+    k
+  else
+    o
+  1
+
+pub wrapped(c: Bool, d: fn(Pos) -> Int,
+  o: fn(Big) -> Int
+) -> Option[fn(Big) -> Int] = if c then Some(d) else Some(o)
+
+pub wrapped_bound(c: Bool, d: Option[fn(Pos) -> Int], o: Option[fn(Big) -> Int]) -> Int
+=
+  const r: Option[fn(Big) -> Int] = if c
+    d
+  else
+    o
+  1
+
+pub argument(c: Bool, d: fn(Pos) -> Int, o: fn(Big) -> Int) -> Int = takes(if c then d else o)
+
+takes(f: fn(Big) -> Int) -> Int = 1
+
+pub lines(c: Bool, d: fn(Pos) -> Int, o: fn(Big) -> Int) -> Int
+=
+  const r: fn(Big) -> Int = when c
+    is true -> if c then d else o
+    else -> o
+  1
+
+pub top_bound(c: Bool, x: Big, y: Big) -> Int
+=
+  const r: Pos = if c
+    x
+  else
+    y
+  100 / r
+
+pub top_returned(c: Bool, x: Big, y: Big) -> Pos
+=
+  if c
+    x
+  else
+    y
+
+pub top_updates(c: Bool, x: Big, y: Big) -> Pos
+=
+  var n = 0
+  if c
+    n = 1
+    x
+  else
+    y
+
+pub items_bound(c: Bool, d: List[Big], o: List[Pos]) -> Int
+=
+  const r: List[Pos] = if c
+    d
+  else
+    o
+  r.len
+
+pub items_task(xs: List[List[Big]]) -> List[List[Pos]]
+=
+  together for x in xs
+    x
+
+pub grouped(c: Bool, d: List[Big], o: List[Big]) -> Int
+=
+  const r: List[Pos] = (if c then d else o)
+  r.len
+
+pub grouped_function(c: Bool, d: fn(Pos) -> Int, o: fn(Pos) -> Int) -> Int
+=
+  const r: fn(Big) -> Int = (if c then (d) else o)
+  1
+
+pub grouped_top(c: Bool, x: Big, y: Big) -> Int
+=
+  const r: Pos = (if c then (x) else y)
+  100 / r
+
+pub grouped_assigned(c: Bool, d: List[Big]) -> Int
+=
+  var r: List[Pos] = []
+  r = (if c then d else d)
+  r.len
+
+pub grouped_argument(c: Bool, d: List[Big], o: List[Big]) -> Int = size((if c then d else o))
+
+size(items: List[Pos]) -> Int = items.len
+
+pub grouped_items(c: Bool, d: List[Big]) -> List[List[Pos]] = [(d), (if c then d else d)]
+
+pub both(c: Bool, d: fn(Pos) -> Int, o: List[Big]) -> Int
+=
+  together
+    const a: fn(Big) -> Int = if c then d else d
+    const b: List[Pos] = o
+  b.len
+
+pub kind Sink[T]
+  put: fn(T) -> Int
+
+pub sinks(c: Bool, a: Sink[Big], b: Sink[Big]) -> Sink[Big]
+  fails Boom
+=
+  if c
+    fail Bang
+  if c then a else b
+
+wide(c: Bool) -> Sink[Pos]
+  fails Boom
+=
+  if c
+    fail Bang
+  Sink(put: fn(n) -> n)
+
+narrow() -> Sink[Big] = Sink(put: fn(n) -> n)
+
+yes(c: Bool) -> Bool = c
+
+test "a line of two kinds of sink that no expectation reads"
+  do if yes(true) then wide(true) else narrow()
+  expect fails Bang
+
+pub items_task_top(xs: List[Big]) -> List[Pos]
+=
+  together for x in xs
+    x
+
+pub items_task_block(xs: List[List[Big]], ys: List[Big]) -> List[List[Pos]]
+=
+  together for x in xs
+    const n = x.len
+    if n > 1
+      x
+    else
+      ys
+
+pub items_task_bound(xs: List[List[Big]], ys: List[Pos]) -> Int
+=
+  const r: List[List[Pos]] = together for x in xs
+    if x.len > 1
+      x
+    else
+      ys
+  r.len
+
+pub items_task_assigned(xs: List[List[Big]]) -> Int
+=
+  var r: List[List[Pos]] = []
+  r = together for x in xs
+    x
+  r.len
+
+pub items_task_branch(c: Bool, xs: List[List[Big]], ys: List[List[Pos]]) -> List[List[Pos]]
+=
+  if c
+    together for x in xs
+      x
+  else
+    ys
+
+pub items_task_updates(c: Bool, xs: List[List[Big]], ys: List[List[Big]]) -> List[List[Pos]]
+=
+  var n = 0
+  if c
+    n = 1
+    together for x in xs
+      x
+  else
+    ys
+
+pub items_task_edits(edit n: Int, xs: List[List[Big]]) -> List[List[Pos]]
+=
+  n = 2
+  together for x in xs
+    x
+
+pub items_task_nested(xs: List[List[List[Big]]]) -> List[List[List[Pos]]]
+=
+  together for x in xs
+    together for y in x
+      y
+
+pub items_call(c: Bool, v: List[Big]) -> List[Big]
+  fails Boom
+=
+  if c
+    fail Bang
+  v
+
+pub items_task_default(c: Bool, xs: List[List[Big]]) -> List[List[Pos]]
+=
+  together for x in xs
+    if c
+      const n = 1
+      items_call(c, v: x)
+        if error use x
+    else
+      x
+
+pub items_task_race(c: Bool, xs: List[List[Big]]) -> List[List[Pos]]
+=
+  together for x in xs
+    first of
+      items_call(c, v: x)
+        if error use x
+      x
+
+pub items_race(a: List[Big], b: List[Big]) -> List[Pos]
+=
+  first of
+    a
+    b
+
+pub items_both(a: List[Big], b: List[List[Big]]) -> List[List[Pos]]
+=
+  together
+    const c: List[Pos] = a
+    const d = b
+  if c.len > 1
+    d
+  else
+    [c]
+
+pub hinted_if(c: Bool, d: List[Pos], o: List[Int]) -> Int
+=
+  const r = if c
+    d
+  else
+    o
+  r.len
+
+pub hinted_when(p: Pick, d: List[Pos], o: List[Int]) -> Int
+=
+  const r = when p
+    is One -> d
+    is Two -> o
+  r.len
+
+pub hinted_race(d: List[Pos], o: List[Int]) -> Int
+=
+  const r = first of
+    d
+    o
+  r.len
+
+pub hinted_function(c: Bool, d: fn(Int) -> Int, o: fn(Pos) -> Int) -> Int
+=
+  const r = if c
+    d
+  else
+    o
+  1
+
+pub hinted_inner(c: Bool, d: List[Pos], o: List[Int]) -> Int
+=
+  const r = if c
+    d
+  else
+    if d.len > 1
+      const k = o
+      k
+    else
+      if c then o else d
+  r.len
+
+pub hinted_default(c: Bool, d: List[Pos], o: List[Big]) -> Int
+=
+  const r = if c
+    d
+  else
+    items_call(c, v: o)
+      if error use o
+  r.len
+
+pub hinted_task(c: Bool, d: List[List[Pos]], o: List[List[Int]]) -> Int
+=
+  const r = if c
+    d
+  else
+    together for x in o
+      x
+  r.len

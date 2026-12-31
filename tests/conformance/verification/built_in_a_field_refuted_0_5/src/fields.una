@@ -1,0 +1,54 @@
+-- test: an argument of a constructor set into a field is refused at its own place, and a value inside a whole is refused there though another one of the whole is proved (edition 0.5)
+-- spec: spec/12 §3
+-- expect: error U5001 at src/fields.una:33:17
+-- expect: error U5001 at src/fields.una:34:18
+-- expect: error U5001 at src/fields.una:35:22
+-- expect: error U5001 at src/fields.una:40:22
+-- expect: error U5001 at src/fields.una:45:23
+-- expect: error U5001 at src/fields.una:45:30
+-- expect: error U5001 at src/fields.una:46:12
+-- expect: error U5001 at src/fields.una:49:39
+-- expect: error U5001 at src/fields.una:53:66
+module fields
+
+pub kind Pos = Int where it > 0
+
+pub kind Big = Int where it > 10
+
+pub kind Box[T]
+  item: T
+
+pub kind Tag[T]
+  item: T
+  n: Int
+
+pub kind Held = Tag[Option[fn(Pos) -> Int]] where it.n > 0
+
+pub kind Two[T, U]
+  a: T
+  b: U
+
+pub set(edit b: Box[Option[fn(Pos) -> Int]], c: Bool, f: fn(Big) -> Int, g: fn(Big) -> Int) -> Int
+=
+  b.item = Some(f)
+  b.item = (Some(if c then f else g))
+  b.item = if c then Some(f) else None
+  1
+
+pub deep(edit b: Box[Box[List[fn(Pos) -> Int]]], f: fn(Big) -> Int) -> Int
+=
+  b.item = Box(item: [f])
+  1
+
+pub lists(edit b: Box[List[List[Pos]]], c: Bool, x: List[Int], y: List[Int]) -> Int
+=
+  b.item = [if c then x else y]
+  b.item = [[1], y]
+  1
+
+pub held(f: fn(Big) -> Int) -> Held = Tag(item: Some(f), n: 1)
+
+pub both(g: fn(Pos) -> Int, w: fn(Big) -> Int) -> Int
+=
+  const r: Two[Option[fn(Big) -> Int], Option[fn(Pos) -> Int]] = Two(a: Some(g), b: Some(w))
+  1

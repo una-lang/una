@@ -1,0 +1,60 @@
+-- test: the body of a lambda given for an `of` parameter runs under the final label of the type variable that decides its condition, whichever argument raises it: a policy call in it: reject
+-- spec: spec/07 §7
+-- expect: error U4002 at src/m.una:38:61
+-- expect: error U4002 at src/m.una:40:77
+-- expect: error U4002 at src/m.una:44:77
+-- expect: error U4002 at src/m.una:48:76
+-- expect: error U4002 at src/m.una:51:16
+-- expect: error U4002 at src/m.una:54:63
+-- expect: error U4002 at src/m.una:56:78
+-- expect: error U4002 at src/m.una:60:68
+trusted module m
+
+pub policy opened
+  from secret Int
+  to Int
+  via open_it
+  purpose "release one number"
+  owner privacy
+
+open_it(n: secret Int) -> Int = n
+
+pub policy lowered
+  from secret Int
+  to internal Int
+  via lower_it
+  purpose "lower one number"
+  owner privacy
+
+lower_it(n: secret Int) -> internal Int = n
+
+--- Asks `g` for a value, then tells `f` whether `a` is above it.
+pick[T: Ord, U](a: T, f: fn(Bool) -> U, g: fn() -> T) -> U
+  uses of f
+=
+  let b = g()
+  f(a > b)
+
+pub late(s: secret Int) -> secret Int = pick(0, f: fn(x) -> opened(s), g: fn() -> s)
+
+pub late_in_parentheses(s: secret Int) -> secret Int = pick(0, f: (fn(x) -> opened(s)),
+  g: fn() -> s
+)
+
+pub both_in_parentheses(s: secret Int) -> secret Int = pick(0, f: (fn(x) -> opened(s)),
+  g: (fn() -> s)
+)
+
+pub early(s: secret Int) -> secret Int = pick(0, g: fn() -> s, f: fn(x) -> opened(s))
+
+pub early_in_parentheses(s: secret Int) -> secret Int = pick(0, g: (fn() -> s),
+  f: (fn(x) -> opened(s))
+)
+
+pub method(s: secret Int) -> secret Int = pick(0, f: fn(x) -> s.opened(), g: fn() -> s)
+
+pub in_a_branch(s: secret Int) -> secret Int = pick(0, f: fn(x) -> if x then opened(s) else 0,
+  g: fn() -> s
+)
+
+pub to_internal(s: secret Int) -> secret Int = pick(0, f: fn(x) -> lowered(s), g: fn() -> s)

@@ -16,8 +16,8 @@ mod written;
 
 pub use cache::{KEY_DOMAIN, ProofCache};
 pub use generate::{
-    Effect, EffectAt, Obligation, Site, SourceLayout, Within, obligations, obligations_while,
-    trivial_ensures, unwrap_layout,
+    Effect, EffectAt, Generated, Obligation, Site, SourceLayout, Within, generated,
+    generated_while, obligations, obligations_while, trivial_ensures, unwrap_layout,
 };
 pub use report::diagnostics;
 pub use run::{Lock, Outcome, Problem, Settings, queries, verify};

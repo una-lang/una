@@ -1,0 +1,14 @@
+-- test: a lambda parameter without an annotation whose type is known in part when the body reads it, and in full later, is held to the labels of the final type, which are those it read: accept
+-- spec: spec/07 §7
+-- expect: ok
+module m
+
+seeded[T](start: T, f: fn(T) -> Int, next: fn(Int) -> T) -> Int = f(next(0)) + f(start)
+
+mapped[T, U](a: T, f: fn(T) -> U) -> U = f(a)
+
+element_after_the_read(k: Int) -> Int = seeded([], f: fn(xs) -> xs.len, next: fn(n) -> [n + k])
+
+element_in_the_body(k: secret Int) -> List[secret Int] = mapped([], f: fn(xs) -> xs.append(item: k))
+
+solved_before(k: secret Int) -> secret Int = mapped(k, f: fn(x) -> x + 1)

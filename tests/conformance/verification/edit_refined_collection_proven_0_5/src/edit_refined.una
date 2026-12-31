@@ -1,0 +1,171 @@
+-- test: a method that updates a collection in place gives the collection a new value, so the refinement of its kind is proved at the call, for a binding, a field and a collection whose items are refined too
+-- spec: spec/17 §5
+-- expect: ok
+module edit_refined
+
+import std.collections (BitSet, HashMap, HashSet, PriorityQueue, Queue, Set, Stack)
+
+pub kind Pile = Stack[Int] where it.len <= 9
+
+pub to_pile(edit p: Pile, x: Int) -> Bool
+=
+  if p.len < 9
+    edit p.push(item: x)
+    true
+  else
+    false
+
+pub kind Line = Queue[Int] where it.len <= 9
+
+pub to_line(edit p: Line, x: Int) -> Bool
+=
+  if p.len < 9
+    edit p.push(item: x)
+    true
+  else
+    false
+
+pub kind Front = Queue[Int] where it.len <= 9
+
+pub to_front(edit p: Front, x: Int) -> Bool
+=
+  if p.len < 9
+    edit p.push_front(item: x)
+    true
+  else
+    false
+
+pub kind Names = Set[Int] where it.len <= 9
+
+pub to_names(edit p: Names, x: Int) -> Bool
+=
+  if p.len < 9
+    edit p.add(item: x)
+    true
+  else
+    false
+
+pub kind Codes = HashSet[Int] where it.len <= 9
+
+pub to_codes(edit p: Codes, x: Int) -> Bool
+=
+  if p.len < 9
+    edit p.add(item: x)
+    true
+  else
+    false
+
+pub kind Stock = HashMap[Int, Int] where it.len <= 9
+
+pub to_stock(edit p: Stock, x: Int) -> Bool
+=
+  if p.len < 9
+    edit p.set(key: x, value: x)
+    true
+  else
+    false
+
+pub kind Shelf = Map[Int, Int] where it.len <= 9
+
+pub to_shelf(edit p: Shelf, x: Int) -> Bool
+=
+  if p.len < 9
+    edit p.set(key: x, value: x)
+    true
+  else
+    false
+
+pub kind Wait = PriorityQueue[Int, Int] where it.len <= 9
+
+pub to_wait(edit p: Wait, x: Int) -> Bool
+=
+  if p.len < 9
+    edit p.push(item: x, priority: 1)
+    true
+  else
+    false
+
+pub kind Kept = Set[Int] where it.len >= 1
+
+pub to_kept(edit p: Kept, x: Int) -> Bool
+=
+  if p.len > 1
+    edit p.remove(item: x)
+    true
+  else
+    false
+
+pub kind Left = HashSet[Int] where it.len >= 1
+
+pub to_left(edit p: Left, x: Int) -> Bool
+=
+  if p.len > 1
+    edit p.remove(item: x)
+    true
+  else
+    false
+
+pub kind Rest = Map[Int, Int] where it.len >= 1
+
+pub to_rest(edit p: Rest, x: Int) -> Bool
+=
+  if p.len > 1
+    edit p.remove(key: x)
+    true
+  else
+    false
+
+pub kind Gone = HashMap[Int, Int] where it.len >= 1
+
+pub to_gone(edit p: Gone, x: Int) -> Bool
+=
+  if p.len > 1
+    edit p.remove(key: x)
+    true
+  else
+    false
+
+pub kind Desk
+  pile: Pile
+  shelf: Shelf
+
+pub in_field(edit d: Desk, x: Int) -> Bool
+=
+  if d.pile.len < 9 and d.shelf.len < 9
+    edit d.pile.push(item: x)
+    edit d.shelf.set(key: x, value: x)
+    true
+  else
+    false
+
+pub kind Pos = Int where it > 0
+
+pub kind Few = Stack[Pos] where it.len <= 9
+
+pub both(edit p: Few, x: Pos) -> Bool
+=
+  if p.len < 9
+    edit p.push(item: x)
+    true
+  else
+    false
+
+pub lent(edit p: Pile, x: Int) -> Unit
+  requires p.len < 9
+=
+  edit p.push(item: x)
+
+pub filled(first: Pile, count: Int) -> Pile
+=
+  var p: Pile = first
+  for i in 0..<count
+    if p.len < 9
+      edit p.push(item: i)
+  p
+
+pub kind Flags = BitSet where it.size == 8
+
+pub flagged(edit p: Flags) -> Unit
+=
+  edit p.add(item: 3)
+  edit p.remove(item: 2)

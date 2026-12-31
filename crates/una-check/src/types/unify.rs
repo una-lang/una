@@ -8,6 +8,7 @@ use std::rc::Rc;
 use una_syntax::Span;
 
 use super::label::Label;
+use super::reader::LabelReader;
 use super::ty::{
     Flagged, FnTy, FnUse, KindLabels, Shared, Ty, map_args, map_function, map_same, mix_nested,
     reuse,
@@ -44,7 +45,7 @@ type Erased<T> = HashMap<*const (), (Shared<T>, Shared<T>)>;
 /// Whether resolving a type with its labels counts as reading the labels of the watched
 /// variables it meets (#3101, `spec/07 §7` rule 2).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub(crate) enum ReadMode {
+enum ReadMode {
     /// Every resolution with labels is a read: a solved variable replaced by its value, and,
     /// through [`Vars::note_unsolved`], an unsolved one left for the code to read as `public`.
     #[default]
@@ -106,6 +107,9 @@ pub(crate) struct Vars {
     mode: Cell<ReadMode>,
     /// Whether the declaration is typed and its final labels are being read ([`Vars::seal`]).
     sealed: bool,
+    /// Whether a label was read from a type whose variables were not replaced, or a variable
+    /// was solved after the final labels were read ([`Vars::misread`]).
+    misread: Cell<bool>,
 }
 
 impl Vars {
@@ -124,12 +128,86 @@ impl Vars {
             reads: RefCell::new(BTreeMap::new()),
             mode: Cell::new(ReadMode::Read),
             sealed: false,
+            misread: Cell::new(false),
         }
     }
 
-    /// Sets whether a resolution with labels is a read, and returns the mode it replaces.
-    pub(crate) fn set_mode(&self, mode: ReadMode) -> ReadMode {
-        self.mode.replace(mode)
+    /// What `resolve` gives while a resolution with labels is a read as `mode` says. Private: the
+    /// callers of this module resolve through the functions below, each of which says what
+    /// checks the labels it gives.
+    fn in_mode<T>(&self, mode: ReadMode, resolve: impl FnOnce() -> T) -> T {
+        let saved = self.mode.replace(mode);
+        let resolved = resolve();
+        self.mode.set(saved);
+        resolved
+    }
+
+    /// Ends the reads of the declaration (#3101): it is typed, so what is resolved from here on
+    /// has the final labels of its variables, and is no read of what the code assumed.
+    pub(crate) fn end_reads(&self) {
+        self.mode.set(ReadMode::Off);
+    }
+
+    /// The reader of the labels of a type that code computes with, a type resolved with its
+    /// labels ([`Vars::resolve_labeled`]).
+    pub(crate) fn reader(&self) -> LabelReader<'_> {
+        LabelReader::Code(self)
+    }
+
+    /// Reads the label at a position that is the variable `var` itself: `public`, since the
+    /// position has none. Where `var` is watched and unsolved, this is a read of it when `counts`
+    /// (#3101). A watched variable that is solved was not replaced by its value, whose labels are
+    /// then missing here: the declaration is refused ([`Vars::misread`]). O(1).
+    pub(super) fn read_variable(&self, var: usize, counts: bool) -> Label {
+        if self.watching && !self.watchers(var).is_empty() {
+            let solved = self.slots.get(var).is_some_and(|slot| slot.value.is_some());
+            if solved {
+                self.misread.set(true);
+            } else if counts && self.mode.get() != ReadMode::Off {
+                self.note(var, None);
+            }
+        }
+        Label::public()
+    }
+
+    /// Whether a label was read where [`Vars::read_variable`] refuses it, or a variable was
+    /// solved after [`Vars::seal`]: an internal error, never an accepted declaration.
+    pub(crate) fn misread(&self) -> bool {
+        self.misread.get()
+    }
+
+    /// The top label of `ty`, its solved variables replaced, reading only the variables that
+    /// decide it (#3101). O(S) for the resolution.
+    pub(crate) fn top_label(&self, ty: &Ty) -> Label {
+        let label = self
+            .in_mode(ReadMode::Off, || self.resolve_labeled(ty))
+            .kept_label();
+        self.note_top(ty);
+        label
+    }
+
+    /// [`Vars::resolve_labeled`] for a type that keeps the variables still unsolved: a solved
+    /// watched variable is read, and an unsolved one is not ([`ReadMode::Bind`], #3101).
+    pub(crate) fn resolve_keeping(&self, ty: &Ty) -> Ty {
+        self.in_mode(ReadMode::Bind, || self.resolve_labeled(ty))
+    }
+
+    /// [`Vars::resolve_labeled`] for a flow that is checked again with the final labels
+    /// ([`super::flow::UnsettledFlow`]): no read (#3101).
+    pub(crate) fn resolve_again(&self, ty: &Ty) -> Ty {
+        self.in_mode(ReadMode::Off, || self.resolve_labeled(ty))
+    }
+
+    /// The deep label of `ty` when it holds a watched variable, without reading it: the caller
+    /// records the label again once the declaration ends (#3101). `None` when it holds none.
+    /// O(S), and O(1) when no variable is watched.
+    #[must_use]
+    pub(crate) fn deferred_deep(&self, ty: &Ty, kinds: &KindLabels) -> Option<Label> {
+        self.holds_watched(ty).then(|| {
+            self.in_mode(ReadMode::Off, || {
+                self.resolve_labeled(ty).deep_label(kinds, self.reader())
+            })
+        })
     }
 
     /// The parameters that watch `var`, in the order they were bound; empty when none does.
@@ -231,7 +309,7 @@ impl Vars {
     /// Whether `ty` holds a watched variable, directly or through the values of solved
     /// variables (#3101). O(1) when none is watched; otherwise O(S) for the nodes of `ty` and of
     /// the values it reaches that hold a variable, each variable's value walked once.
-    pub(crate) fn holds_watched(&self, ty: &Ty) -> bool {
+    fn holds_watched(&self, ty: &Ty) -> bool {
         self.watching && self.holds_watched_in(ty, &mut std::collections::HashSet::new())
     }
 
@@ -278,7 +356,7 @@ impl Vars {
     /// lazy label `?v` there names, which [`Vars::resolve_labeled`] settles into the top label.
     /// The positions below the top are not read. O(1) per wrapper and variable of the chain,
     /// plus a resolution with labels when a lazy label is met.
-    pub(crate) fn note_top(&self, ty: &Ty) {
+    fn note_top(&self, ty: &Ty) {
         if !self.watching || self.mode.get() == ReadMode::Off {
             return;
         }
@@ -449,9 +527,7 @@ impl Vars {
     /// 0103 rule 5). Nested positions keep theirs.
     pub(crate) fn resolve_unlabeled(&self, ty: &Ty) -> Ty {
         // Without labels: no read (#3101).
-        let saved = self.set_mode(ReadMode::Off);
-        let shape = self.resolve_shape(ty);
-        self.set_mode(saved);
+        let shape = self.in_mode(ReadMode::Off, || self.resolve_shape(ty));
         match self.erase(&shape) {
             Ty::Refined(_, inner) => (*inner).clone(),
             other => other,
@@ -722,7 +798,7 @@ impl Vars {
             self.note_unsolved_in(&value, self.mode.get() != ReadMode::Off);
             visiting.push(var);
             let value = self.settle(&value, visiting, keep);
-            settled = settled.join(&value.deep_label(&self.kinds));
+            settled = settled.join(&value.deep_label(&self.kinds, self.reader()));
             visiting.pop();
         }
         settled
@@ -759,6 +835,7 @@ impl Vars {
             &self.resolve_shape(b),
             true,
             &self.kinds,
+            self.reader(),
         )
     }
 
@@ -788,6 +865,9 @@ impl Vars {
             !self.sealed,
             "a variable is solved after the declaration's final labels were read"
         );
+        if self.sealed {
+            self.misread.set(true);
+        }
         if ty.is_unknown() {
             self.saw_unknown = true;
         }
@@ -842,6 +922,39 @@ impl Vars {
         let unified = self.unify_in(expected, found, false);
         self.expected_wins = saved;
         unified
+    }
+
+    /// [`Vars::unify_expected`] of the operand of a dense kernel, whose units are the kernel's
+    /// own rule (ADR 0120 rule 64): `magnitude` and `found` are the types of the parameter and
+    /// of the operand, resolved and without their units. `expected` is the parameter's type as
+    /// the call instantiates it: the variables solved in it, which `magnitude` no longer names,
+    /// take the labels of `found` as [`Vars::unify`] gives them, and keep their units.
+    pub(crate) fn unify_magnitudes(&mut self, expected: &Ty, magnitude: &Ty, found: &Ty) -> bool {
+        if !self.unify_expected(magnitude, found) {
+            return false;
+        }
+        self.take_labels(expected, found);
+        true
+    }
+
+    /// Joins the labels of `found` into the solved variables of `ty`, of one shape with it but
+    /// for units: a variable keeps its unit and its refinements. The parameters of the dense
+    /// kernels are dense values and scalars of one type parameter, so no other type holds a
+    /// variable here.
+    fn take_labels(&mut self, ty: &Ty, found: &Ty) {
+        if !found.flags().label {
+            return;
+        }
+        if let Some(var) = self.solved_head(ty)
+            && let Some(value) = self.slots.get(var).and_then(|slot| slot.value.clone())
+        {
+            let joined = overlay(&self.join(&value, found), &self.resolve_shape(&value));
+            self.bind(var, joined);
+        } else if let (Ty::Dense(_, element), Ty::Dense(_, other)) =
+            (ty.unlabeled(), found.unlabeled())
+        {
+            self.take_labels(element, other);
+        }
     }
 
     /// [`Vars::unify`]; under an invariant parameter of a kind (`fixed`), a solved variable
@@ -1018,8 +1131,8 @@ impl Resolver<'_> {
 /// by position; function parameters take the other operation. An argument of an invariant
 /// parameter of a kind keeps the labels of `a` (ADR 0046 rule 2): a value of `b` flows into
 /// it only at equal labels, which the flow that follows checks (D-160).
-pub(super) fn combine(a: &Ty, b: &Ty, join: bool, kinds: &KindLabels) -> Ty {
-    let (la, lb) = (a.top_label(), b.top_label());
+pub(super) fn combine(a: &Ty, b: &Ty, join: bool, kinds: &KindLabels, by: LabelReader<'_>) -> Ty {
+    let (la, lb) = (a.kept_label(), b.kept_label());
     let label = if join { la.join(&lb) } else { la.meet(&lb) };
     // ADR 0103 rule 5: a join keeps the refinements both sides carry at this position, and a
     // meet those of either. Without any on either side, the paths below are as before.
@@ -1032,7 +1145,7 @@ pub(super) fn combine(a: &Ty, b: &Ty, join: bool, kinds: &KindLabels) -> Ty {
         }
         let refinements = mix_nested(a.refinements(), b.refinements(), join);
         let (bare_a, bare_b) = (a.unlabeled().clone(), b.unlabeled().clone());
-        let base = combine(&bare_a, &bare_b, join, kinds);
+        let base = combine(&bare_a, &bare_b, join, kinds, by);
         let base = base.unlabeled().clone();
         let inner = match refinements {
             Some(refinements) => Ty::Refined(refinements, Shared::new(base)),
@@ -1045,13 +1158,13 @@ pub(super) fn combine(a: &Ty, b: &Ty, join: bool, kinds: &KindLabels) -> Ty {
         (Ty::Error(_), _) | (_, Ty::Error(_)) => return Ty::error(),
         // A child that comes out as either side's child is that child's node: a join often
         // gives back `b`, as when `a` is `b` without its labels (ADR 0077 stage 3a, R-1).
-        (Ty::List(x), Ty::List(y)) => Ty::List(either(x, y, combine(x, y, join, kinds))),
+        (Ty::List(x), Ty::List(y)) => Ty::List(either(x, y, combine(x, y, join, kinds, by))),
         (Ty::Dense(a, x), Ty::Dense(b, y)) if a == b => {
-            Ty::Dense(*a, either(x, y, combine(x, y, join, kinds)))
+            Ty::Dense(*a, either(x, y, combine(x, y, join, kinds, by)))
         }
         (Ty::Map(xk, xv), Ty::Map(yk, yv)) => Ty::Map(
-            either(xk, yk, combine(xk, yk, join, kinds)),
-            either(xv, yv, combine(xv, yv, join, kinds)),
+            either(xk, yk, combine(xk, yk, join, kinds, by)),
+            either(xv, yv, combine(xv, yv, join, kinds, by)),
         ),
         (Ty::Kind(i, xs), Ty::Kind(j, ys)) if i == j && xs.len() == ys.len() => {
             let args: Vec<Ty> = xs
@@ -1062,7 +1175,7 @@ pub(super) fn combine(a: &Ty, b: &Ty, join: bool, kinds: &KindLabels) -> Ty {
                     if kinds.is_invariant(*i, index) {
                         x.clone()
                     } else {
-                        combine(x, y, join, kinds)
+                        combine(x, y, join, kinds, by)
                     }
                 })
                 .collect();
@@ -1079,7 +1192,7 @@ pub(super) fn combine(a: &Ty, b: &Ty, join: bool, kinds: &KindLabels) -> Ty {
             let args: Vec<Ty> = xs
                 .iter()
                 .zip(ys.iter())
-                .map(|(x, y)| combine(x, y, join, kinds))
+                .map(|(x, y)| combine(x, y, join, kinds, by))
                 .collect();
             let all = |side: &[Ty]| args.iter().zip(side).all(|(new, old)| new.same(old));
             if all(xs) {
@@ -1094,13 +1207,13 @@ pub(super) fn combine(a: &Ty, b: &Ty, join: bool, kinds: &KindLabels) -> Ty {
             let mut index = 0;
             let params = map_same(&f.params, |x| {
                 let combined = match g.params.get(index) {
-                    Some(y) => combine(x, y, !join, kinds),
+                    Some(y) => combine(x, y, !join, kinds, by),
                     None => x.clone(),
                 };
                 index += 1;
                 combined
             });
-            let result = combine(&f.result, &g.result, join, kinds);
+            let result = combine(&f.result, &g.result, join, kinds, by);
             if Shared::ptr_eq(f, g)
                 && params.is_none()
                 && result.same(&f.result)
@@ -1124,7 +1237,17 @@ pub(super) fn combine(a: &Ty, b: &Ty, join: bool, kinds: &KindLabels) -> Ty {
                 }))
             }
         }
-        (Ty::Var(_), other) if !matches!(other, Ty::Var(_)) => other.clone(),
+        // A variable that the result does not keep is read here, at no label.
+        (Ty::Var(var), other) if !matches!(other, Ty::Var(_)) => {
+            by.at_variable(*var);
+            other.clone()
+        }
+        (same, Ty::Var(var)) => {
+            if !matches!(same, Ty::Var(own) if own == var) {
+                by.at_variable(*var);
+            }
+            same.clone()
+        }
         (same, _) => same.clone(),
     };
     // `base.with_label(&label)`, or the side that is already that value.
@@ -1171,7 +1294,7 @@ fn overlay(ty: &Ty, from: &Ty) -> Ty {
         }
         _ => inner,
     };
-    inner.with_label(&ty.top_label())
+    inner.with_label(&ty.kept_label())
 }
 
 /// `new` as a child node: the node of `x` or of `y` when `new` is the same value as it.
@@ -1276,6 +1399,37 @@ mod tests {
             panic!("a function type resolves to a function type");
         };
         assert_eq!(resolved.fails, Some(Ty::Text.with_label(&secret)));
+    }
+
+    #[test]
+    fn a_kernel_parameter_takes_its_operands_labels_and_keeps_its_unit() {
+        use super::super::{ty::Dense, units::Unit};
+        use una_core::{Label, Level};
+        let secret = Label {
+            level: Level::Secret,
+            categories: una_core::Names::new(),
+            symbols: una_core::Names::new(),
+        };
+        let array = |element: Ty| Ty::Dense(Dense::Array, Shared::new(element));
+        let Some(thousand) = Unit::factor(1000) else {
+            panic!("a factor above zero is a unit");
+        };
+        let measured = Ty::measured(thousand, Ty::F64);
+        for solved in [Ty::F64, measured] {
+            let mut vars = Vars::default();
+            let t = vars.fresh(Origin::Element, span());
+            assert!(vars.unify(&t, &solved));
+            // The operand's elements have a label, and neither type its unit.
+            assert!(vars.unify_magnitudes(
+                &array(t.clone()),
+                &array(Ty::F64),
+                &array(Ty::F64.with_label(&secret)),
+            ));
+            assert_eq!(vars.resolve_labeled(&t), solved.clone().with_label(&secret));
+            // An operand without a label changes nothing, and a scalar joins at its top.
+            assert!(vars.unify_magnitudes(&t, &Ty::F64, &Ty::F64));
+            assert_eq!(vars.resolve_labeled(&t), solved.with_label(&secret));
+        }
     }
 
     #[test]

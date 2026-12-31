@@ -29,7 +29,7 @@ use una_http::serve::run::{Exchange, Next, Sent};
 use una_http::serve::trace::TraceKey;
 use una_syntax::Span;
 
-use super::{Abort, CANCEL, Event, EventOutcome, Flow, Machine, Stop, fault, prelude_ctor};
+use super::{Abort, CANCEL, Flow, Machine, Stop, fault, prelude_ctor};
 use crate::env::Env;
 use crate::value::{Elements, Value};
 
@@ -374,8 +374,8 @@ fn reply_of(value: Option<&Value<'_>>) -> una_http::reply::Reply {
 }
 
 /// Whether a task ended with `result` by the hard stop (ADR 0116 rule 16, ADR 0123 rule 18 item
-/// 6): its rights are answered `503` and append no `unanswered` event, as in native code, which
-/// ends the process at the hard stop without waiting for its tasks (`spec/31 §1` rule 3 item 5).
+/// 6): its rights are answered `503`, as in native code, which ends the process at the hard stop
+/// without waiting for its tasks (`spec/31 §1` rule 3 item 5).
 pub(crate) fn hard_stopped(result: &Flow<'_>) -> bool {
     matches!(result, Err(Stop::Abort(Abort::HostStop { .. })))
 }
@@ -704,41 +704,24 @@ impl<'p> Machine<'p, '_> {
 
     /// The end of the task that runs, which ended with `result`, `alone` for a started task,
     /// with the status of its auto-answers ([`status_of`], rule 4.5): each right it still holds,
-    /// in the order it received them, is answered by the host, once, and appends its
-    /// `unanswered` event, even when another transition of rule 4.7 ended the exchange first, so
-    /// the trace does not depend on timing. Quiet code appends no event, as for its operations
-    /// (S-42, `spec/26 §6` rule 4), and neither does a task that the hard stop ended
-    /// ([`hard_stopped`]): native code answers every right `503` and ends the process at once
-    /// there, and the interpreter writes what native code writes. O(rights held).
+    /// in the order it received them, is answered by the host, once. The answer appends no event:
+    /// whether a task answered can follow data above `public`, and the trace is `public`.
+    /// O(rights held).
     pub(super) fn answer_held(&mut self, result: &Flow<'p>, alone: bool) {
         let status = status_of(result, alone);
         let run = Rc::clone(&self.run);
         let Some(serving) = run.serve.as_ref() else {
             return;
         };
-        let hard = hard_stopped(result);
-        if hard {
+        if hard_stopped(result) {
             // The engine's hard stop, made by the watcher already and here again in case the
             // task got here first: from it on the engine discards the answers below, and its
             // serve threads answer the exchanges still open, these included, `503` (rule 18
             // item 6).
             serving.port.hard_stop();
         }
-        let ended = serving.rights.end(self.holder());
-        let hushed = (self.hushed > 0 && !self.run.quiet_events.get()) || hard;
-        for (_, mut exchange) in ended {
+        for (_, mut exchange) in serving.rights.end(self.holder()) {
             exchange.answer(status);
-            if !hushed {
-                self.emit(Event {
-                    seq: 0,
-                    task: self.task.join("."),
-                    instance: String::new(),
-                    capability: String::new(),
-                    op: String::new(),
-                    args: Vec::new(),
-                    outcome: EventOutcome::Unanswered(status),
-                });
-            }
         }
     }
 }

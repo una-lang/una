@@ -1,0 +1,56 @@
+-- test: the body of a lambda given for an `of` parameter runs under the final label of the type variable that decides its condition, the bodies of the lambdas written in it included: accepted when that label is `public`
+-- spec: spec/07 §7
+-- expect: ok
+trusted module m
+
+pub policy opened
+  from secret Int
+  to Int
+  via open_it
+  purpose "release one number"
+  owner privacy
+
+open_it(n: secret Int) -> Int = n
+
+kind Bad = Odd | Even
+
+risky(n: Int) -> Int
+  fails Bad
+=
+  if n == 5 then fail Odd else n
+
+--- Asks `g` for a value, then tells `f` whether `a` is above it.
+pick[T: Ord](a: T, f: fn(Bool) -> Int, g: fn() -> T) -> Int
+  uses of f
+=
+  const b = g()
+  f(a > b)
+
+--- Asks `g` for a value, then tells `f` whether `a` is above it.
+hold[T: Ord](a: T, f: fn(Bool) -> Result[Int, Bad], g: fn() -> T) -> Int
+  uses of f
+=
+  const b = g()
+  const r = f(a > b)
+  1
+
+--- Runs `f` once.
+once(f: fn(Int) -> Int) -> Int
+  fails Bad
+  fails of f
+=
+  const r = f(1)
+    if error pass
+  r
+
+pub in_map(s: secret Int, n: Int) -> Int = pick(0,
+  f: fn(x) -> [1].map(each: fn(y) -> opened(s)).len, g: fn() -> n
+)
+
+pub in_pick(s: secret Int, n: Int) -> Int = pick(0,
+  f: fn(x) -> pick(1, f: fn(y) -> opened(s), g: fn() -> 2), g: fn() -> n
+)
+
+pub in_attempt(n: Int) -> Int = hold(0,
+  f: fn(x) -> attempt once(fn(y) -> if y > 1 then fail Odd else y), g: fn() -> n
+)

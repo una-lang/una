@@ -1,0 +1,42 @@
+-- test: an update of a binding that starts as the value of a generic function compares its key, item or priority with the labels of the binding's type, U4001 at one above them
+-- spec: spec/28 §4
+-- expect: error U4001 at src/m.una:17:19
+-- expect: error U4001 at src/m.una:23:19
+-- expect: error U4001 at src/m.una:29:20
+-- expect: error U4001 at src/m.una:35:20
+-- expect: error U4001 at src/m.una:41:34
+module m
+
+import std.collections (HashMap, HashSet, PriorityQueue, Queue, Set, Stack)
+
+same[T](x: T) -> T = x
+
+map_set(m: Map[Int, Int], k: secret Int) -> Map[Int, Int]
+=
+  var b = same(m)
+  edit b.set(key: same(k), value: 1)
+  b
+
+hash_map_set(m: HashMap[Int, Int], k: secret Int) -> HashMap[Int, Int]
+=
+  var b = same(m)
+  edit b.set(key: same(k), value: 1)
+  b
+
+set_add(s: Set[Int], k: secret Int) -> Set[Int]
+=
+  var b = same(s)
+  edit b.add(item: same(k))
+  b
+
+hash_set_add(s: HashSet[Int], k: secret Int) -> HashSet[Int]
+=
+  var b = same(s)
+  edit b.add(item: same(k))
+  b
+
+queue_push(q: PriorityQueue[Int, Int], k: secret Int) -> PriorityQueue[Int, Int]
+=
+  var b = same(q)
+  edit b.push(item: 1, priority: same(k))
+  b

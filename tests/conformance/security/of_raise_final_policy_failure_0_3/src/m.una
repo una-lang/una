@@ -1,0 +1,38 @@
+-- test: a policy whose failure is labeled by the program counter alone, called in the body of a lambda given for an `of` parameter, is refused when that program counter ends at `internal`, in every order of the arguments, and the outcome of `attempt` carries the label where it is known first
+-- spec: spec/07 §5
+-- expect: error U4003 at src/m.una:33:14
+-- expect: error U4001 at src/m.una:38:37
+-- expect: error U4002 at src/m.una:38:45
+trusted module m
+
+pub policy key_of
+  from secret Text
+  to internal Hashed
+  via hash_it
+  purpose "a keyed hash of the text"
+  owner privacy
+
+hash_it(t: secret Text) -> internal Hashed
+  uses @keys: Keys[hmac]
+  fails KeyError
+=
+  @keys.hmac(key_name: "pepper", data: t)
+    if error pass
+
+--- Asks `g` for a value, then tells `f` whether `a` is above it.
+hold[T: Ord](a: T, f: fn(Bool) -> Result[internal Hashed, KeyError], g: fn() -> T) -> Int
+  uses of f
+=
+  let b = g()
+  let r = f(a > b)
+  1
+
+pub late(s: internal Int, t: secret Text) -> internal Int
+  uses @keys: Keys[hmac]
+=
+  hold(0, f: fn(x) -> attempt key_of(t), g: fn() -> s)
+
+pub early(s: internal Int, t: secret Text) -> internal Int
+  uses @keys: Keys[hmac]
+=
+  hold(0, g: fn() -> s, f: fn(x) -> attempt key_of(t))

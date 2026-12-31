@@ -1,0 +1,23 @@
+trusted module release
+
+import mid (asked)
+
+pub policy waits
+  from Int
+  to Int
+  via second
+  purpose "a test"
+  owner tests
+
+count(n: Int) -> Int
+=
+  var t = 0
+  for i in 0..<n
+    t = if t > 1000 then 0 else t + 1
+  t
+
+second(k: Int) -> Int
+=
+  first of
+    asked(k)
+    count(k)

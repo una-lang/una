@@ -1,0 +1,36 @@
+-- test: a policy whose failure is labeled by the program counter alone, called in the body of a lambda given for an `of` parameter that `public` data decide: its failure is `public`
+-- spec: spec/07 §5
+-- expect: ok
+trusted module m
+
+pub policy key_of
+  from secret Text
+  to internal Hashed
+  via hash_it
+  purpose "a keyed hash of the text"
+  owner privacy
+
+hash_it(t: secret Text) -> internal Hashed
+  uses @keys: Keys[hmac]
+  fails KeyError
+=
+  @keys.hmac(key_name: "pepper", data: t)
+    if error pass
+
+--- Asks `g` for a value, then tells `f` whether `a` is above it.
+hold[T: Ord](a: T, f: fn(Bool) -> Result[internal Hashed, KeyError], g: fn() -> T) -> Int
+  uses of f
+=
+  const b = g()
+  const r = f(a > b)
+  1
+
+pub late(s: Int, t: secret Text) -> Int
+  uses @keys: Keys[hmac]
+=
+  hold(0, f: fn(x) -> attempt key_of(t), g: fn() -> s)
+
+pub early(s: Int, t: secret Text) -> Int
+  uses @keys: Keys[hmac]
+=
+  hold(0, g: fn() -> s, f: fn(x) -> attempt key_of(t))

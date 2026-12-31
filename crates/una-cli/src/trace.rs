@@ -104,7 +104,12 @@ pub(crate) fn trace_command(
         writeln!(stderr, "error: the package has no requirement `{id}`")?;
         return Ok(ExitStatus::Usage);
     };
-    let found = tier_one(&package, &analysis.program, &options.solving);
+    let found = tier_one(
+        &package,
+        &analysis.program,
+        &analysis.pending,
+        &options.solving,
+    );
     let Some(verification) = found.verification else {
         return report_unverified(
             &found.diagnostics,

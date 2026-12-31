@@ -18,6 +18,10 @@
 //!   queue: its statement holds it, and the task that runs the statement runs it on its own
 //!   turn, at the front of the queue, with a turn count of its own ([`Sched::hold_turn`]), so
 //!   that whether quiet code started tasks never moves the turns of public ones.
+//! - **A policy call is one step** (`spec/27 §8` rule 2). The task that runs says at each check
+//!   point whether it is inside the call of a policy: such a check point neither counts toward
+//!   the turn nor ends it, and no held task runs at a park there. In a run that serves live
+//!   peers alone, the calls of one turn give way after a time ([`PolicyTime`]).
 //! - **`Http` off the thread.** In a run that serves live peers and has a `tasks` statement, a
 //!   task's `Http` request runs on a helper thread while the task parks ([`Offload`], #1730);
 //!   the driver puts the task back in the queue once its request has landed. Every other run
@@ -36,6 +40,7 @@ use una_sys::coroutine::{Coroutine, Resumed, Scope, Stack};
 use crate::clock::Clock;
 use crate::host::World;
 use crate::machine::{Abort, Event};
+use crate::policy_time::PolicyTime;
 
 /// The check points a task runs in one turn before the next ready task runs (ADR 0117 rules 11
 /// and 12).
@@ -106,6 +111,9 @@ pub(crate) struct Run<'p, 'w> {
     /// The `Http` requests in flight off the run's thread, in a run that serves live peers and
     /// has a `tasks` statement; `None` in every other run (#1730).
     pub(crate) offload: Option<Offload>,
+    /// How long the policy calls of a turn may take, in a run that serves live peers and has a
+    /// `tasks` statement; `None` in every other run, where each call finishes first.
+    pub(crate) policy_time: Option<PolicyTime>,
     /// The serve engine of a run that serves, and its reply rights (ADR 0123 rules 1 to 4).
     pub(crate) serve: Option<crate::machine::serve::Serving<'w>>,
     /// The tasks waiting in `next` of `HttpServer` for the engine, by id: a task waiting there
@@ -159,6 +167,7 @@ impl<'p, 'w> Run<'p, 'w> {
             panic: RefCell::new(None),
             http_limits: Arc::new(una_http::limit::Governor::new(Vec::new())),
             offload: None,
+            policy_time: None,
             serve: None,
             next_waiters: RefCell::new(BTreeMap::new()),
             test_rights: Cell::new(0),
@@ -228,13 +237,21 @@ impl<'p, 'w> Run<'p, 'w> {
     /// A check point of the task that runs (ADR 0117 rule 12): counts it in the turn, and
     /// after [`TURN`] of them, while another task is ready, the task goes to the back of the
     /// queue and the next one runs. Nothing of the run is borrowed at the switch.
-    pub(crate) fn tick(&self) {
+    ///
+    /// `in_policy` is how many policy calls the task is in. Inside one, the check point does not
+    /// count and the turn goes on, so what a `via` does moves no other task (`spec/27 §8` rule
+    /// 2); the caller still reads cancellations, deadlines, the hard stop and the budget. O(1).
+    pub(crate) fn tick(&self, in_policy: u32) {
         // The cost clock (`spec/27 §8` rule 6): one tick, a millisecond of virtual time, per
         // check point, before the check point reads any deadline. O(1).
         if self.cost {
             let _ = self.clock.elapse(1);
         }
         if !self.coroutines || !self.serving.get() {
+            return;
+        }
+        if in_policy > 0 {
+            self.policy_look();
             return;
         }
         self.land();
@@ -257,16 +274,55 @@ impl<'p, 'w> Run<'p, 'w> {
             let sched = self.sched.borrow();
             (sched.turn >= TURN, !sched.queue.is_empty())
         };
-        let switch = over && (others || self.lets_go());
-        if switch {
-            self.let_go();
+        if over && (others || self.lets_go()) {
+            self.give_way();
+        }
+    }
+
+    /// Ends the turn of the task that runs: it goes to the back of the queue and the next one
+    /// runs. Nothing of the run is borrowed at the switch.
+    fn give_way(&self) {
+        self.let_go();
+        {
             let mut sched = self.sched.borrow_mut();
             let current = sched.current;
             sched.queue.push_back(current);
         }
-        if switch {
-            una_sys::coroutine::suspend();
+        una_sys::coroutine::suspend();
+    }
+
+    /// The outermost policy call of the task that runs begins, once its own check point is
+    /// counted: its time counts from here. O(1).
+    pub(crate) fn policy_begins(&self) {
+        if let Some(time) = &self.policy_time {
+            time.mark(self.others_ready());
         }
+    }
+
+    /// A look at the time that the policy calls of the turn took, at a check point inside one
+    /// and where the outermost returns: once it is spent while another task is ready, the turn
+    /// ends, and `true` once the task runs again. No held task runs at that switch: those that
+    /// the call started run in its place, and the others wait for a switch outside it. Always
+    /// `false` in a run with no [`Run::policy_time`], and in one that is ending. O(1).
+    pub(crate) fn policy_look(&self) -> bool {
+        let Some(time) = &self.policy_time else {
+            return false;
+        };
+        if !self.coroutines || !self.serving.get() || self.abort.borrow().is_some() {
+            return false;
+        }
+        self.land();
+        if !time.look(self.others_ready()) {
+            return false;
+        }
+        self.give_way();
+        true
+    }
+
+    /// Whether another task is ready: one in the queue, or the one that ran this held task at
+    /// one of its switches (#1545).
+    fn others_ready(&self) -> bool {
+        !self.sched.borrow().queue.is_empty() || self.lets_go()
     }
 
     /// The task that runs.
@@ -366,9 +422,10 @@ impl<'p, 'w> Run<'p, 'w> {
 
     /// A switch of the task that runs that is not the end of its turn: before it parks or
     /// waits in `next`, it runs the tasks it holds ([`Run::run_held_at_switch`]). O(1) when
-    /// the run holds none.
-    pub(crate) fn at_switch(&self) {
-        if self.holding.get() > 0 {
+    /// the run holds none. Inside a policy call, `in_policy` above 0, it runs none: those held
+    /// before the call wait for a switch outside it (`spec/27 §8` rule 2).
+    pub(crate) fn at_switch(&self, in_policy: u32) {
+        if in_policy == 0 && self.holding.get() > 0 {
             self.run_held_at_switch();
         }
     }
@@ -746,9 +803,9 @@ pub(crate) struct TasksScope {
     pub(crate) started: Cell<crate::concurrency::BlockCounts>,
     /// How many of its tasks have not ended, the held ones included.
     pub(crate) running: Cell<usize>,
-    /// The tasks that quiet code started and the statement holds, in the order of their
-    /// `start`s: they join no queue and count against no bound until the task that runs the
-    /// statement runs them (#1545, `spec/27 §7` rule 4).
+    /// The tasks that the statement holds, started in quiet code or inside a policy call, in the
+    /// order of their `start`s: they join no queue and count against no bound until the task
+    /// that runs the statement runs them (#1545, `spec/27 §7` rule 4).
     pub(crate) held: RefCell<VecDeque<usize>>,
     /// The held task that the statement's task runs now, which wakes it at the front of the
     /// queue when it ends.
@@ -853,6 +910,10 @@ pub(crate) fn drive<'s, 'env, 'w: 'env>(
                 if !std::mem::take(&mut sched.keep) {
                     sched.turn = 0;
                     sched.turns = sched.turns.wrapping_add(1);
+                    // The one place where a turn begins, inside a policy call too.
+                    if let Some(time) = &run.policy_time {
+                        time.turn_begins(!sched.queue.is_empty());
+                    }
                 }
             }
             next
@@ -982,7 +1043,7 @@ mod tests {
             }
             log.borrow_mut().push("root goes on");
             for _ in 0..TURN {
-                run.tick();
+                run.tick(0);
             }
             log.borrow_mut().push("root again");
         });
@@ -1018,7 +1079,7 @@ mod tests {
                 );
                 // The root's turn ends, the task runs and panics, and the root goes on.
                 for _ in 0..TURN {
-                    run.tick();
+                    run.tick(0);
                 }
                 log.borrow_mut().push("root ends");
             });
@@ -1181,7 +1242,7 @@ mod tests {
                 Box::new(move || {
                     let _ending = ending;
                     for _ in 0..500 {
-                        own.tick();
+                        own.tick(0);
                     }
                     log.borrow_mut().push("held");
                 }),
@@ -1191,7 +1252,7 @@ mod tests {
             assert_eq!(id, held);
             scope.held.borrow_mut().push_back(id);
             for _ in 0..1000 {
-                run.tick();
+                run.tick(0);
             }
             // As `Machine::run_held` does.
             assert_eq!(scope.held.borrow_mut().pop_front(), Some(id));
@@ -1206,10 +1267,10 @@ mod tests {
             assert_eq!(scope.draining.get(), None);
             run.sched.borrow_mut().resume_turn(mark);
             for _ in 0..23 {
-                run.tick();
+                run.tick(0);
             }
             log.borrow_mut().push("root at 1023");
-            run.tick();
+            run.tick(0);
             log.borrow_mut().push("root again");
         });
         assert_eq!(
@@ -1217,6 +1278,194 @@ mod tests {
             ["held", "root at 1023", "a", "root again"]
         );
         assert_eq!(scope.running.get(), 0);
+    }
+
+    /// Starts, on `run`, a task that runs `body` at the back of the queue.
+    fn started<'w>(run: &Run<'_, 'w>, body: impl FnOnce() + 'w) {
+        run.sched
+            .borrow_mut()
+            .start(Box::new(body), 64 * 1024, span());
+    }
+
+    #[test]
+    fn a_check_point_inside_a_policy_call_neither_counts_nor_ends_the_turn() {
+        // `spec/27 §8` rule 2: whatever number of check points a policy call passes, the turn
+        // ends at the same one outside it. A task that runs later counts its own as ever, since
+        // whether a task is in a call is the task's, not the run's.
+        for inside in [0, 1, TURN, 3 * TURN] {
+            let log: RefCell<Vec<&str>> = RefCell::new(Vec::new());
+            let mut world = crate::host::NoWorld;
+            let run = Rc::new(Run::new(&mut world, Clock::virtual_time(), true));
+            rooted(&run, || {
+                let (log, own) = (&log, Rc::clone(&run));
+                started(&run, move || {
+                    for _ in 0..TURN {
+                        own.tick(0);
+                    }
+                    log.borrow_mut().push("a goes on");
+                });
+                for _ in 0..TURN - 1 {
+                    run.tick(0);
+                }
+                for _ in 0..inside {
+                    run.tick(1);
+                }
+                started(&run, move || log.borrow_mut().push("b"));
+                log.borrow_mut().push("root before its last check point");
+                run.tick(0);
+                log.borrow_mut().push("root again");
+            });
+            assert_eq!(
+                log.borrow().as_slice(),
+                [
+                    "root before its last check point",
+                    "b",
+                    "root again",
+                    "a goes on"
+                ],
+                "{inside}"
+            );
+        }
+    }
+
+    /// A run whose policy calls may take 10 units of the clock in the cell, per turn.
+    fn timed<'p, 'w>(world: &'w mut dyn World) -> (Rc<Run<'p, 'w>>, Rc<Cell<u64>>) {
+        let clock = Rc::new(Cell::new(0));
+        let now = Rc::clone(&clock);
+        let mut run = Run::new(world, Clock::real(), true);
+        run.policy_time = Some(PolicyTime::new(
+            std::time::Duration::from_nanos(10),
+            move || now.get(),
+        ));
+        (Rc::new(run), clock)
+    }
+
+    /// Moves `clock` by `by`.
+    fn pass(clock: &Cell<u64>, by: u64) {
+        clock.set(clock.get() + by);
+    }
+
+    #[test]
+    fn a_policy_call_gives_way_after_its_time_and_goes_on_in_a_turn_of_its_own() {
+        // The form of `una run` with live peers. The time of ordinary code before the call does
+        // not count, nor that of the task that runs between two turns of the call.
+        let log: RefCell<Vec<&str>> = RefCell::new(Vec::new());
+        let mut world = crate::host::NoWorld;
+        let (run, clock) = timed(&mut world);
+        rooted(&run, || {
+            let log = &log;
+            for name in ["a", "b"] {
+                let (own, time) = (Rc::clone(&run), Rc::clone(&clock));
+                started(&run, move || {
+                    pass(&time, 1000);
+                    log.borrow_mut().push(name);
+                    // One more task is ready while the call goes on.
+                    started(&own, move || log.borrow_mut().push("later"));
+                });
+            }
+            pass(&clock, 1000);
+            run.policy_begins();
+            run.tick(1);
+            pass(&clock, 9);
+            run.tick(1);
+            log.borrow_mut().push("9 inside");
+            pass(&clock, 1);
+            run.tick(1);
+            log.borrow_mut().push("second turn");
+            pass(&clock, 9);
+            run.tick(1);
+            log.borrow_mut().push("9 inside again");
+            pass(&clock, 1);
+            // The look where the call returns.
+            assert!(run.policy_look());
+            log.borrow_mut().push("returned");
+        });
+        assert_eq!(
+            log.borrow().as_slice(),
+            [
+                "9 inside",
+                "a",
+                "b",
+                "second turn",
+                "9 inside again",
+                "later",
+                "later",
+                "returned"
+            ]
+        );
+    }
+
+    #[test]
+    fn the_time_of_the_policy_calls_of_one_turn_adds_up_without_what_lies_between() {
+        let log: RefCell<Vec<u32>> = RefCell::new(Vec::new());
+        let mut world = crate::host::NoWorld;
+        let (run, clock) = timed(&mut world);
+        rooted(&run, || {
+            let log = &log;
+            started(&run, move || log.borrow_mut().push(0));
+            for call in 1..=6 {
+                pass(&clock, 1000);
+                run.policy_begins();
+                pass(&clock, 2);
+                let switched = run.policy_look();
+                assert_eq!(switched, call == 5, "{call}");
+                log.borrow_mut().push(call);
+            }
+        });
+        assert_eq!(log.borrow().as_slice(), [1, 2, 3, 4, 0, 5, 6]);
+    }
+
+    #[test]
+    fn the_time_of_a_policy_call_counts_only_while_another_task_is_ready() {
+        let mut world = crate::host::NoWorld;
+        let (run, clock) = timed(&mut world);
+        rooted(&run, || {
+            run.policy_begins();
+            pass(&clock, 1000);
+            // Nobody was ready at the mark: nothing is added, whoever is ready now.
+            started(&run, || {});
+            assert!(!run.policy_look());
+            pass(&clock, 10);
+            assert!(run.policy_look());
+        });
+    }
+
+    #[test]
+    fn a_task_held_before_a_policy_call_runs_at_no_switch_inside_it() {
+        // Neither where the call gives way nor where it would park; at the first switch outside
+        // it, the task runs.
+        let log: RefCell<Vec<&str>> = RefCell::new(Vec::new());
+        let mut world = crate::host::NoWorld;
+        let (run, clock) = timed(&mut world);
+        let scope = Rc::new(TasksScope::new(vec!["s1".to_owned()], 4));
+        rooted(&run, || {
+            let log = &log;
+            started(&run, move || log.borrow_mut().push("a"));
+            let ending = Ending {
+                scope: Rc::clone(&scope),
+                run: Rc::clone(&run),
+                task: run.sched.borrow().upcoming(),
+            };
+            scope.running.set(1);
+            let id = run.sched.borrow_mut().hold(
+                Box::new(move || {
+                    let _ending = ending;
+                    log.borrow_mut().push("held");
+                }),
+                64 * 1024,
+                span(),
+            );
+            scope.held.borrow_mut().push_back(id);
+            run.holds(&scope);
+            run.policy_begins();
+            pass(&clock, 10);
+            run.tick(1);
+            run.at_switch(1);
+            log.borrow_mut().push("the call returns");
+            run.at_switch(0);
+            run.ends_holding(&scope);
+        });
+        assert_eq!(log.borrow().as_slice(), ["a", "the call returns", "held"]);
     }
 
     /// A run that makes its `Http` requests off its thread, with `places` places (#1730).

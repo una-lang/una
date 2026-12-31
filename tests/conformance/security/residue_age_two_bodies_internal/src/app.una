@@ -1,0 +1,68 @@
+-- test: the twin of `residue_age_two_bodies`: the first function works on `public` data: accepted
+-- spec: spec/26 §7
+-- expect: ok
+module app
+
+import std.host (Console)
+import std.time (millisecond)
+
+count(n: Int) -> Int
+=
+  var t = 0
+  for i in 0..<n
+    t = if t > 1000 then 0 else t + 1
+  t
+
+spin(n: secret Int) -> secret Int
+=
+  var t: secret Int = 0
+  for i in 0..<n
+    t = if t > 1000 then 0 else t + 1
+  t
+
+fetch(n: Int) -> internal Int
+  uses @http: Http[get]
+=
+  const r = attempt @http.get("https://api.example.com/{n}", headers: [], key_name: None)
+  if r.is_ok() then 1 else 0
+
+raced() -> Int
+  uses @http: Http[get]
+=
+  const x = first of
+    count(1000)
+    fetch(1)
+  0
+
+in_time() -> internal Bool
+=
+  const r = attempt count(3000) within 15 * millisecond
+  r.is_ok()
+
+spanned() -> Int
+  uses @http: Http[get]
+=
+  const a = raced()
+  const b = calm()
+  const ok: internal Bool = in_time()
+  0
+
+calm() -> Int
+=
+  const spent = count(9)
+  0
+
+pub noted(n: internal Int) -> Int
+  uses @http: Http[get]
+=
+  const a = raced()
+  const m: internal Int = n + 1
+  const ok: internal Bool = in_time()
+  0
+
+pub main() -> Unit
+  uses @console: Console[print]
+  uses @http: Http[get]
+=
+  const a = spanned()
+  @console.print("done")

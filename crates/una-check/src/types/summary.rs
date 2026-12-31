@@ -8,6 +8,7 @@ use super::authority::Pass;
 use super::check::Checker;
 use super::env::{FnKind, Step, Summary};
 use super::label::Label;
+use super::reader::LabelReader;
 use super::ty::{FnTy, Shared, Ty, map_args, map_function, reuse};
 use super::unify::Vars;
 use una_project::Edition;
@@ -51,6 +52,7 @@ impl Checker<'_, '_, '_> {
             placed,
             &mut Vec::new(),
             &mut summary,
+            self.vars.reader(),
         );
         self.grow(id, summary);
     }
@@ -171,6 +173,7 @@ fn collect(
     placed: bool,
     path: &mut Vec<Step>,
     out: &mut Summary,
+    by: LabelReader<'_>,
 ) {
     let inherent = match declared.unlabeled() {
         Ty::Param(index) => Some(*index),
@@ -181,7 +184,7 @@ fn collect(
     // its own position, which would lose a decision if a rule ever put `ℓ_T` elsewhere (the
     // formal model's `LTy.InPlace`, #440). One beside its own `ℓ*_T` says nothing more, and
     // `own` keeps the starred one. `placed` says that the edition holds to it.
-    let found_top = found.top_label();
+    let found_top = found.top_label(by);
     debug_assert!(
         !placed
             || found_top.symbols.iter().all(|symbol| {
@@ -203,7 +206,7 @@ fn collect(
     }
     let mut step = |step: Step, found: &Ty, declared: &Ty, out: &mut Summary| {
         path.push(step);
-        collect(found, declared, params, placed, path, out);
+        collect(found, declared, params, placed, path, out, by);
         path.pop();
     };
     match (found.unlabeled(), declared.unlabeled()) {
@@ -236,15 +239,15 @@ fn collect(
 /// `found` has there, which each call raises it by ([`raise`]). A function type's parameters
 /// are no such position, so what they hold keeps the declared labels. Where the two shapes
 /// part, `declared` keeps its labels. O(size of the type).
-pub(crate) fn carried(declared: &Ty, found: &Ty) -> Ty {
+pub(crate) fn carried(declared: &Ty, found: &Ty, by: LabelReader<'_>) -> Ty {
     let args = |declared: &Shared<[Ty]>, found: &Shared<[Ty]>| {
         let mut found = found.iter();
         map_args(declared, |declared| match found.next() {
-            Some(found) => carried(declared, found),
+            Some(found) => carried(declared, found, by),
             None => declared.clone(),
         })
     };
-    let one = |declared: &Shared<Ty>, found: &Ty| reuse(declared, carried(declared, found));
+    let one = |declared: &Shared<Ty>, found: &Ty| reuse(declared, carried(declared, found, by));
     let inner = match (declared.unlabeled(), found.unlabeled()) {
         (Ty::List(declared), Ty::List(found)) => Ty::List(one(declared, found)),
         (Ty::Dense(dense, declared), Ty::Dense(_, found)) => {
@@ -258,12 +261,12 @@ pub(crate) fn carried(declared: &Ty, found: &Ty) -> Ty {
         (Ty::Fn(declared), Ty::Fn(found)) => Ty::Fn(map_function(
             declared,
             Ty::clone,
-            |result| carried(result, &found.result),
+            |result| carried(result, &found.result, by),
             None,
         )),
         (other, _) => other.clone(),
     };
-    declared.relabeled(inner, &declared.top_label().join(&found.top_label()))
+    declared.relabeled(inner, &declared.kept_label().join(&found.top_label(by)))
 }
 
 /// The result `actual` of a call of a generic function whose declared result is `declared`,
@@ -290,7 +293,7 @@ fn raise_at(
         })
         .unwrap_or_default();
     let label = Vars::label_of(&args);
-    let top = actual.top_label().join(&label);
+    let top = actual.kept_label().join(&label);
     let mut inner = |step: Step, declared: &Ty, actual: Ty| {
         path.push(step);
         let raised = raise_at(declared, actual, summary, subst, path);

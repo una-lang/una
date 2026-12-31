@@ -13,6 +13,7 @@ use una_syntax::ast::{Body, ClauseKind, Expr, ExprKind, Ident};
 
 use super::check::{Checker, Conditional};
 use super::env::{Entity, Env, FnAst};
+use super::reader::LabelReader;
 use super::ty::{CapId, Declared, FnUse, Ty, given};
 use super::{Findings, Report};
 use crate::names::RunInput;
@@ -3150,7 +3151,14 @@ pub(crate) fn drive_state_labels(env: &Env<'_>, settings: &Manifest, report: &mu
             to,
             covariant,
             invariant,
-        }) = super::flow::flow_violation(found, &state.ty.base, true, &top, &env.kind_labels)
+        }) = super::flow::flow_violation(
+            found,
+            &state.ty.base,
+            true,
+            &top,
+            &env.kind_labels,
+            LabelReader::Written,
+        )
         else {
             continue;
         };
@@ -3396,7 +3404,7 @@ pub(crate) fn drive_timing(
     // The step is a site whose seed is its state parameter and the step itself (ADR 0116 IF7).
     let seed = super::timing::TimingSeed {
         sources: vec![(
-            state.ty.base.deep_label(kinds),
+            state.ty.base.deep_label(kinds, LabelReader::Written),
             format!("the parameter `{}`", state.name),
         )],
         callees: BTreeSet::from([step]),
@@ -3415,7 +3423,7 @@ pub(crate) fn drive_timing(
     // ADR 0116 P9 and C: the residue of cancelled requests slows the step, through its
     // requests and through the helpers' work on the machine's cores, and so the tick.
     let timing = residue.join_into(timing);
-    let declared = input.ty.base.deep_label(kinds);
+    let declared = input.ty.base.deep_label(kinds, LabelReader::Written);
     let tau = timing.label.clone();
     if tau.flows_to(&declared) {
         return;
@@ -4228,8 +4236,10 @@ pub(crate) fn within_timing(
 /// The concurrent label is the site's precise `τ_conc` of ADR 0116's amendment of 2026-10-25
 /// (P4, `spec/27 §11`, [`timing::Concurrency::tau_conc`]), which the amendment of ADR 0098 names
 /// (#1804): `conc` of the site's node joined with `ctx` at it, `⊤` for a site in no node.
-/// `L_res` is not joined, and nothing else of the site's timing label is checked: the rest is
-/// the `via`'s own data, which rule 3 trusts it to release.
+/// A site with a `public` concurrent label is then held to what else decides it beside the
+/// `via`'s own work ([`super::via_site`]): other work of the `via` that runs beside it, the
+/// work of another policy or of another module inside it, and requests left running before the
+/// policy is called. The rest is the `via`'s own data, which rule 3 trusts it to release.
 ///
 /// **Reach** ([`timing::via_reach`]): a lambda's code counts with the function or handler it is
 /// written in, and the code of every lambda, with every function named as a value, only when
@@ -4296,7 +4306,18 @@ pub(crate) fn via_timing(env: &Env<'_>, findings: &Findings, report: &mut Report
     sites.sort_by_key(|(_, _, span, _, _)| (span.file, span.start, span.end));
     sites.dedup_by_key(|(_, _, span, _, _)| *span);
     let reach = super::timing::via_reach(env, findings);
-    let concurrency = super::timing::concurrency_of(env, findings);
+    let graph = super::timing::graph(env, findings);
+    let concurrency = super::timing::concurrency(env, findings, &graph);
+    let raised = super::timing::concurrency_with(env, findings, &graph, true);
+    let ages = super::age::ages(env, findings, &graph, &concurrency, true);
+    let tables = super::via_site::via_sites(
+        env,
+        findings,
+        &graph,
+        concurrency.outside(),
+        &reach,
+        &ages.entered,
+    );
     let qualified = |id: usize| {
         env.functions
             .get(id)
@@ -4311,10 +4332,27 @@ pub(crate) fn via_timing(env: &Env<'_>, findings: &Findings, report: &mut Report
         let Some((via, path)) = reach.via_of(seed) else {
             continue;
         };
-        let Some(conc) = concurrency
-            .tau_conc(seed)
-            .filter(|label| !label.is_public())
-        else {
+        let above = |concurrency: &super::timing::Concurrency| {
+            concurrency
+                .tau_conc(seed)
+                .filter(|label| !label.is_public())
+        };
+        let Some(conc) = above(&concurrency) else {
+            // The code of a lambda is that of the function or handler it is written in.
+            let caller = if seed.node == Some(super::timing::Caller::Lambda) {
+                seed.home.or(seed.node)
+            } else {
+                seed.node
+            };
+            let node = caller.and_then(|caller| graph.node_of(caller));
+            let refused = above(&raised)
+                .map(|label| ViaRefused::Beside(via, label))
+                .or_else(|| tables.refused(frame, node).map(ViaRefused::Work));
+            if let Some(refused) = refused
+                && !report.has(Code::U4001, span)
+            {
+                via_refused(env, &graph, (words, what, span), &refused, report);
+            }
             continue;
         };
         // A site already refused with U4001 at its own span keeps that one diagnostic: a
@@ -4364,6 +4402,114 @@ pub(crate) fn via_timing(env: &Env<'_>, findings: &Findings, report: &mut Report
         }
         report.push(diagnostic);
     }
+}
+
+/// Why [`via_timing`] refuses a site that no other task of the program runs beside.
+enum ViaRefused {
+    /// The site runs beside other work of the `via` function, which can hold the label.
+    Beside(usize, Label),
+    /// [`super::via_site::Refused`].
+    Work(super::via_site::Refused),
+}
+
+/// Reports U4001 at the site `words`, at its span, whose outcome is `what`, for `refused`.
+fn via_refused(
+    env: &Env<'_>,
+    graph: &super::timing::Graph,
+    (words, what, span): (&str, &str, Span),
+    refused: &ViaRefused,
+    report: &mut Report<'_>,
+) {
+    use super::via_site::Refused;
+    let path = |module: usize| env.modules.get(module).map_or("", |m| m.path.as_str());
+    let named = |node: usize| match env.functions.get(node) {
+        Some(def) if node < graph.functions => format!("`{}.{}`", path(def.module), def.name),
+        _ => match node
+            .checked_sub(graph.functions)
+            .and_then(|h| env.handlers.get(h))
+        {
+            Some(handler) => format!(
+                "the handler `{}.{}`",
+                path(handler.module),
+                env.text(handler.module, handler.ast.name.name)
+            ),
+            None => "a function value whose code is not known".to_owned(),
+        },
+    };
+    let policy = |via: usize| {
+        let id = env.vias.get(&via).copied();
+        let def = id.and_then(|id| env.functions.get(id));
+        def.map_or_else(String::new, |def| def.name.to_owned())
+    };
+    let (via, why, edit) = match refused {
+        ViaRefused::Beside(via, label) => (
+            *via,
+            format!(
+                "other work of the `via` function {} can run beside this `{words}`, and it counts at all that the policy `{}` can hold, `{label}`, since no label is checked there",
+                named(*via),
+                policy(*via)
+            ),
+            format!(
+                "do that work before or after the `{words}`, not in a task construct around it, or set the deadline in the code that calls the policy"
+            ),
+        ),
+        ViaRefused::Work(Refused::Policy(via, other, label)) => (
+            *via,
+            format!(
+                "this `{words}` in the `via` of the policy `{}` measures the work of another policy, `{}`, which can hold `{label}` data that `{}` does not say it releases",
+                policy(*via),
+                policy(*other),
+                policy(*via)
+            ),
+            format!(
+                "call `{}` before the `{words}`, which then measures only the rest, or set the deadline in the code that calls the policies, where its label is checked",
+                policy(*other)
+            ),
+        ),
+        ViaRefused::Work(Refused::Foreign(via, node, label, from)) => (
+            *via,
+            format!(
+                "this `{words}` in the `via` of the policy `{}` measures the work of {}, outside the policy's module, which works on `{label}` data, above the `{from}` that the policy's `from` takes",
+                policy(*via),
+                named(*node)
+            ),
+            format!(
+                "call {} before the `{words}`, or set the deadline in ordinary code, where its label is checked",
+                named(*node)
+            ),
+        ),
+        ViaRefused::Work(Refused::Before(via, label)) => (
+            *via,
+            format!(
+                "a request can be left running before the policy `{}` is called, by a race, a `tasks` statement or another policy, and it can delay this `{words}` in the policy's `via`; how long it has run depends on `{label}` data",
+                policy(*via)
+            ),
+            format!(
+                "call the policy `{}` before that request is made, or set the deadline in the code that calls it, where its label is checked",
+                policy(*via)
+            ),
+        ),
+    };
+    let mut diagnostic = report.make(
+        Code::U4001,
+        span,
+        format!(
+            "{why}: {what} depends on it, and that outcome can reach the policy's result, where no label is checked (`spec/07 §5` rule 7)"
+        ),
+    );
+    if let Some(FnAst::Policy(decl)) = env
+        .vias
+        .get(&via)
+        .and_then(|&id| env.functions.get(id))
+        .map(|def| def.ast)
+    {
+        diagnostic.related.push(report.related(
+            decl.via.span,
+            format!("the policy `{}` runs {}", policy(via), named(via)),
+        ));
+    }
+    diagnostic.repairs.push(Report::advice(edit));
+    report.push(diagnostic);
 }
 
 /// `spec/07 §5` rule 7 for readings of `Clock` (ADR 0116 amendment of 2026-11-09, #898, C7): a

@@ -1,0 +1,11 @@
+-- test: the default of `or_else`, of a kind whose type parameter is in a function type, flows into the option's type with equal labels, inside a function type too: U4001 at the default
+-- spec: spec/07 §7
+-- expect: error U4001 at src/m.una:11:45
+module m
+
+pub kind Feed[T]
+  get: fn() -> T
+
+in_function(o: Option[Feed[fn() -> Int]],
+  k: Feed[fn() -> secret Int]
+) -> Feed[fn() -> Int] = o.or_else(default: k)

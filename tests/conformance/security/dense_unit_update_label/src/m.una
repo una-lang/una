@@ -1,0 +1,54 @@
+-- test: a dense value with a unit updated in place by `add_scaled`, `add_product` or `scale` with a `secret` operand holds `secret` elements, as one without a unit does: U4001 at a receiver of `public` ones
+-- spec: spec/29 §17
+-- expect: error U4001 at src/m.una:20:8
+-- expect: error U4001 at src/m.una:29:8
+-- expect: error U4001 at src/m.una:38:8
+-- expect: error U4001 at src/m.una:47:8
+-- expect: error U4001 at src/m.una:53:8
+module m
+
+pub measure Meter
+
+pub measure Second
+
+scaled_array(c: Array[F64 of Meter * Second], t: F64 of Meter,
+  x: Array[secret F64 of Second]
+) -> Array[F64 of Meter * Second]
+  requires c.len == x.len
+=
+  var b = c
+  edit b.add_scaled(by: t, x: x)
+  b
+
+scaled_by(c: Array[F64 of Meter * Second], t: secret F64 of Meter,
+  x: Array[F64 of Second]
+) -> Array[F64 of Meter * Second]
+  requires c.len == x.len
+=
+  var b = c
+  edit b.add_scaled(by: t, x: x)
+  b
+
+product_of(c: Matrix[F64 of Meter * Second], a: Matrix[secret F64 of Meter],
+  k: Matrix[F64 of Second]
+) -> Matrix[F64 of Meter * Second]
+  requires c.rows == a.rows and a.columns == k.rows and k.columns == c.columns
+=
+  var b = c
+  edit b.add_product(of: a, and: k)
+  b
+
+product_and(c: Matrix[F64 of Meter * Second], a: Matrix[F64 of Meter],
+  k: Matrix[secret F64 of Second]
+) -> Matrix[F64 of Meter * Second]
+  requires c.rows == a.rows and a.columns == k.rows and k.columns == c.columns
+=
+  var b = c
+  edit b.add_product(of: a, and: k)
+  b
+
+scale(c: Array[F64 of Meter], k: secret F64) -> Array[F64 of Meter]
+=
+  var b = c
+  edit b.scale(by: k)
+  b

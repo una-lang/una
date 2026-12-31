@@ -223,6 +223,46 @@ pub(crate) struct RefinedFlow {
     /// For a lambda, the type whose refinements its own takes once its call has settled the
     /// type arguments, in place of the one that its record takes.
     pub(crate) settled: Option<Ty>,
+    /// What answers for the flow in tier 1.
+    pub(crate) answer: FlowAnswer,
+    /// Whether the value is the list of the `together for` at `span`, whose element type is the
+    /// one that tier 1 flows each task's value into ([`TaskFlow`]).
+    pub(crate) list: bool,
+    /// Whether the target is the type of a join that nothing gives a type
+    /// ([`una_core::flow::Kinds::branch_pending`]).
+    pub(crate) joined: bool,
+    /// Whether the value is an `if` whose branches owe what the type gives inside it
+    /// ([`una_core::flow::Kinds::outer_pending`]).
+    pub(crate) by_branch: bool,
+}
+
+/// A [`RefinedFlow`] or a [`TaskFlow`] at the types that Core IR gives it.
+pub(crate) struct CoreFlow {
+    pub(crate) span: Span,
+    /// For the flow of a `use` default, its statement.
+    pub(crate) statement: Option<Span>,
+    pub(crate) target: una_core::Type,
+    pub(crate) source: una_core::Type,
+    pub(crate) answer: FlowAnswer,
+    /// As [`RefinedFlow::joined`].
+    pub(crate) joined: bool,
+    /// As [`RefinedFlow::by_branch`].
+    pub(crate) by_branch: bool,
+    /// Whether tier 1 proves its function types as those of a value, one by one. It compares a
+    /// lambda's by the lambda.
+    pub(crate) counted: bool,
+}
+
+/// What answers for a recorded flow when its pending obligation is compared with those of
+/// tier 1 ([`super::Asked`]).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum FlowAnswer {
+    /// The obligation of its value.
+    Value,
+    /// The flows of the branches of a join in parentheses, each recorded on its own.
+    Branches,
+    /// Nothing: a task's value of a `together for`, whose flow is a forecast.
+    Task,
 }
 
 impl Records {

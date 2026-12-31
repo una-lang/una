@@ -3962,10 +3962,17 @@ impl<'p> Lowerer<'_, 'p, '_> {
     /// raw entry (ADR 0107 rule 7, P2b of #3319): `args` holds each raw argument in its machine
     /// type ([`Lowerer::raw_argument`]), and a raw result comes back as `[tag, result,
     /// payload]`, read only after the tag is checked.
+    ///
+    /// With `policy`, `function` is the `via` of a policy that is called: after the call's own
+    /// check point, which [`Lowerer::enter`] made, the call is one step for the other tasks
+    /// under virtual time (`spec/27 §8` rule 2). The callee returns on every way out of it,
+    /// with a status that is checked below, so one leave right after it serves a value, a
+    /// failure and a stop.
     #[allow(clippy::too_many_arguments)]
     fn call_function(
         &mut self,
         function: &Path,
+        policy: bool,
         borrowed: bool,
         raw: Option<&RawSig>,
         type_args: &[Type],
@@ -4015,12 +4022,19 @@ impl<'p> Lowerer<'_, 'p, '_> {
         }
         // The one way to call an entry, whatever its shape (ADR 0107 rule 6, #1497, R6b).
         let entry = callee.entry;
+        let policy = policy && self.emitter.started_tasks;
+        if policy {
+            self.runtime("una_rt_policy_enter", &[]);
+        }
         let called = entry.call(
             &mut self.emitter.module,
             &mut self.builder,
             &args,
             &mut self.sret,
         )?;
+        if policy {
+            self.runtime("una_rt_policy_leave", &[]);
+        }
         // The leave of the enter of [`Lowerer::enter`], raised as it was (D).
         let leave = if self.entered_raised.pop().unwrap_or(false) {
             "una_rt_leave_raised"
@@ -4195,6 +4209,7 @@ impl<'p> Lowerer<'_, 'p, '_> {
                 let passed = self.raw_arguments(args, &values, raw.as_ref(), env)?;
                 self.call_function(
                     function,
+                    false,
                     borrowed,
                     raw.as_ref(),
                     type_args,
@@ -4213,7 +4228,17 @@ impl<'p> Lowerer<'_, 'p, '_> {
                 let borrowed =
                     self.give(via, raw.as_ref(), args, &values, env, scope, catch, rest)?;
                 let passed = self.raw_arguments(args, &values, raw.as_ref(), env)?;
-                self.call_function(via, borrowed, raw.as_ref(), &[], &passed, env, scope, catch)?
+                self.call_function(
+                    via,
+                    true,
+                    borrowed,
+                    raw.as_ref(),
+                    &[],
+                    &passed,
+                    env,
+                    scope,
+                    catch,
+                )?
             }
             _ => return Err(internal("the items of a binding that is no call")),
         };
@@ -5006,6 +5031,7 @@ impl<'p> Lowerer<'_, 'p, '_> {
                 let passed = self.raw_arguments(args, &values, raw.as_ref(), env)?;
                 let returned = self.call_function(
                     function,
+                    false,
                     borrowed,
                     raw.as_ref(),
                     type_args,
@@ -5120,6 +5146,7 @@ impl<'p> Lowerer<'_, 'p, '_> {
                 let passed = self.raw_arguments(args, &values, raw.as_ref(), env)?;
                 let returned = self.call_function(
                     via,
+                    true,
                     borrowed,
                     raw.as_ref(),
                     &[],
@@ -11237,6 +11264,12 @@ mod tests {
             let program = package_of(vec![
                 Decl::Fun(Box::new(via)),
                 fun_decl("g", &[("n", int())], int(), body),
+                Decl::Policy {
+                    name: "p".to_owned(),
+                    from: int(),
+                    to: int(),
+                    via: path("f"),
+                },
             ]);
             lowering_of(&program, "g")
         };

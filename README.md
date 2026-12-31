@@ -7,7 +7,7 @@
 </p>
 
 <p align="center">
-  <img src="https://img.shields.io/badge/version-v0.6.0%20Beta-7c5cff" alt="Version v0.6.0, Beta">
+  <img src="https://img.shields.io/badge/version-v0.6.1%20Beta-7c5cff" alt="Version v0.6.1, Beta">
   <img src="https://img.shields.io/badge/solver-Z3%205.1.0-4f46e5" alt="Solver: Z3 5.1.0">
   <img src="https://img.shields.io/badge/rust-1.98.1-3b3b58" alt="Rust 1.98.1">
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-Apache--2.0-2e2e48" alt="License: Apache-2.0"></a>
@@ -32,11 +32,11 @@ Una is a verification-first programming language for software that AI agents wri
 
 ## Status
 
-**The compiler release is v0.6.0**, a Beta and the first increment of release R0.6, for macOS on arm64 only. In this increment:
-- a type can hold a range of floats or decimals, code and contracts can test a float against a range, and `Decimal` and `F32` convert into each other;
-- more programs that build or change a list in a loop do it in place, without a copy at each turn;
-- when a list or a text would pass the memory limit, the program stops with U6003 and names the place;
-- it fixes the issues of the [security advisories](docs/security/advisories.md) that name v0.6.0.
+**The compiler release is v0.6.1**, a Beta and the second increment of release R0.6, for macOS on arm64 only. In this increment:
+- `una diff` compares what a package can do and what it trusts with a baseline;
+- `una mcp` lets an agent check, repair and format code inside one directory;
+- `to_finite` tests a whole array, matrix or tensor for finite numbers in one call, and the verifier uses the answer;
+- it fixes the issues of the [security advisories](docs/security/advisories.md) that name v0.6.1.
 
 It serves editions 0.1 and 0.2, which are stable, and editions 0.3, 0.4, 0.5 and 0.6, which are previews: `una --version` prints both lists. The Beta began with v0.3.0.
 
@@ -56,7 +56,7 @@ It serves editions 0.1 and 0.2, which are stable, and editions 0.3, 0.4, 0.5 and
   - later releases add the rest of its designs, so they may reject a package that this one accepts;
 - edition 0.4 as a preview, the edition of release R0.4 (below), and edition 0.5, the edition of release R0.5, as an early preview, with `const` and `var` (ADR 0137) and module constants (ADR 0126);
 - edition 0.6, in development and open to try, as a preview;
-- an archive for macOS on arm64 only, listed with its digest in the validation record `docs/validation/0.6.0.md`; the releases up to v0.5.6 also have archives for Linux on arm64 and x86-64 with glibc 2.28 or later:
+- an archive for macOS on arm64 only, listed with its digest in the validation record `docs/validation/0.6.1.md`; the releases up to v0.5.6 also have archives for Linux on arm64 and x86-64 with glibc 2.28 or later:
   - the glibc floor of those Linux releases (#2105): tested on Ubuntu 22.04, Debian 12 and AlmaLinux 8; Ubuntu 20.04, Debian 10 and 11 and RHEL 8 and later are inferred from the glibc symbol versions `una` needs; the releases 0.4.0 to 0.5.1 need glibc 2.39 or later;
   - Linux on x86-64 was a target again from v0.5.3 to v0.5.6, after none of 0.4.0 to 0.5.2 (#2106: its solver confinement and Linux legs ran natively on a hosted x86-64 runner before each of those releases);
   - Windows is not a target yet (ADR 0143, accepted; probes first): on Windows, Una runs in WSL 2 with Ubuntu 24.04, from the Linux archive of v0.5.6 or earlier (Getting started, "Windows: through WSL 2");

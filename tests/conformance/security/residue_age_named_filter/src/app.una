@@ -1,0 +1,45 @@
+-- test: `filter` is named as a value between the race and the deadline: what it will apply is not known there, so it counts whole
+-- spec: spec/26 §7
+-- expect: error U4002 at src/app.una:28:5
+-- expect: error U4001 at src/app.una:34:3
+module app
+
+import std.host (Console)
+import std.time (millisecond)
+
+count(n: Int) -> Int
+=
+  var t = 0
+  for i in 0..<n
+    t = if t > 1000 then 0 else t + 1
+  t
+
+fetch(n: Int) -> internal Int
+  uses @http: Http[get]
+=
+  const r = attempt @http.get("https://api.example.com/{n}", headers: [], key_name: None)
+  if r.is_ok() then 1 else 0
+
+raced() -> Int
+  uses @http: Http[get]
+=
+  const x = first of
+    count(1000)
+    fetch(1)
+  0
+
+in_time() -> internal Bool
+=
+  const r = attempt count(3000) within 15 * millisecond
+  r.is_ok()
+
+chosen(f: fn(List[Int], fn(Int) -> Bool) -> List[Int]) -> Int = 0
+
+pub main() -> Unit
+  uses @console: Console[print]
+  uses @http: Http[get]
+=
+  const a = raced()
+  const n = chosen(filter)
+  const ok: internal Bool = in_time()
+  @console.print("done")

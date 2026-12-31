@@ -1,0 +1,8 @@
+-- test: a deadline in the `via` of a policy measures another policy, which holds only `public` data: accepted
+-- spec: spec/07 §5
+-- expect: ok
+module app
+
+import release (waits)
+
+pub ask(n: Int) -> Int = waits(n)

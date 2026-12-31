@@ -1,0 +1,17 @@
+-- test: in edition 0.4, a value whose kind has its type parameter in a function type, inside a list or an option given after the argument that is an item of it, flows into the type of that item with equal labels, accepted where they are equal
+-- spec: spec/07 §7
+-- expect: ok
+module m
+
+pub kind Feed[T]
+  get: fn() -> T
+
+same[T](x: T) -> T = x
+
+chosen(o: Option[Feed[secret Int]],
+  p: Feed[secret Int]
+) -> secret Feed[secret Int] = or_else(default: p, o: o)
+
+appended(xs: List[Feed[secret Int]],
+  p: Feed[secret Int]
+) -> List[Feed[secret Int]] = append(item: p, xs: same(xs))

@@ -1,0 +1,47 @@
+-- test: no value ever comes to `y`, whose type nothing decides; what follows it is never reached, and is accepted: `y` where a value of a type goes, a value of a type where `y` stood, a function and a block that give `y`; and the predicate of `checked` over fixed widths, whose integers mix
+-- spec: spec/09 §2
+-- expect: ok
+module novalue
+
+pub kind Bad = Low | High(code: Int)
+
+pub assigned(x: Int) -> Int
+  fails Bad
+=
+  const y = if x > 0 then fail Low else fail High(1)
+  var a = y
+  a = 5
+  a
+
+pub looped(x: Int) -> Int
+  fails Bad
+=
+  const y = if x > 0 then fail Low else fail High(1)
+  var a = y
+  for i in 0..<x
+    a = i
+  a
+
+pub chosen(x: Int) -> Int
+  fails Bad
+=
+  const y = if x > 0 then fail Low else fail High(1)
+  const f = if x > 1 then fn(k: Int) -> y else fn(k: Int) -> 3
+  const l = [y, 1]
+  const t = if x > 2 then y else f(3)
+  if y > 3 and y == t then l.len else -y
+
+pub beside(x: Int) -> Int
+  fails Bad
+=
+  together
+    const a = if x > 0 then fail Low else fail High(1)
+    const b = 2
+  b
+
+pub even(x: U8, limit: Int) -> U8
+  fails Bad
+=
+  checked(x, it mod 2 == 0 and it * 1000 <= limit and it - 300 < 0) else fail Low
+
+pub least() -> I8 = -128

@@ -1,0 +1,13 @@
+-- test: in edition 0.4, a value whose kind has its type parameter in a function type, given to `append` and to a map's `with`, is accepted where the labels are equal
+-- spec: spec/07 §7
+-- expect: ok
+module m
+
+pub kind Feed[T]
+  get: fn() -> T
+
+appended(xs: List[Feed[Int]], k: Feed[Int]) -> List[Feed[Int]] = xs.append(item: k)
+
+joined(xs: List[Int], k: secret Int) -> List[secret Int] = xs.append(item: k)
+
+with_value(m: Map[Int, Feed[Int]], k: Feed[Int]) -> Map[Int, Feed[Int]] = m.with(key: 1, value: k)

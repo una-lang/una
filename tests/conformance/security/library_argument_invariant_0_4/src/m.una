@@ -1,0 +1,16 @@
+-- test: in edition 0.4, a value whose kind has its type parameter in a function type, given to `append` and to a map's `with`, flows into the element or value type with equal labels: U4001 at the argument
+-- spec: spec/07 §7
+-- expect: error U4001 at src/m.una:10:89
+-- expect: error U4001 at src/m.una:15:10
+module m
+
+pub kind Feed[T]
+  get: fn() -> T
+
+appended(xs: List[Feed[Int]], k: Feed[secret Int]) -> List[Feed[Int]] = xs.append(item: k)
+
+joined(xs: List[Int], k: secret Int) -> List[secret Int] = xs.append(item: k)
+
+with_value(m: Map[Int, Feed[Int]], k: Feed[secret Int]) -> Map[Int, Feed[Int]] = m.with(key: 1,
+  value: k
+)

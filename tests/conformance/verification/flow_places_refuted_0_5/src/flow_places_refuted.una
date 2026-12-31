@@ -1,0 +1,77 @@
+-- test: a value that needs a proof is refuted at the place that takes it: a `use` default of a returned call, one in a branch, a task of `first of`, a branch beside one that fails, the list of a `together for`, and a branch of a join that nothing gives a type, at an invariant parameter
+-- spec: spec/12 §3
+-- expect: error U5001 at src/flow_places_refuted.una:28:18
+-- expect: error U5001 at src/flow_places_refuted.una:36:20
+-- expect: error U5001 at src/flow_places_refuted.una:42:29
+-- expect: error U5001 at src/flow_places_refuted.una:51:18
+-- expect: error U5001 at src/flow_places_refuted.una:56:3
+-- expect: error U5001 at src/flow_places_refuted.una:61:3
+-- expect: error U5001 at src/flow_places_refuted.una:76:5
+module flow_places_refuted
+
+pub kind Pos = Int where it > 0
+
+pub kind Big = Int where it > 10
+
+pub kind Boom = | Bang
+
+pub call(c: Bool, v: fn(Int) -> Int) -> fn(Int) -> Int
+  fails Boom
+=
+  if c
+    fail Bang
+  v
+
+pub returned(c: Bool, v: fn(Int) -> Int, d: fn(Big) -> Int) -> fn(Pos) -> Int
+=
+  call(c, v)
+    if error use d
+
+pub branch_returned(c: Bool, v: fn(Int) -> Int, d: fn(Big) -> Int,
+  o: fn(Pos) -> Int
+) -> fn(Pos) -> Int
+=
+  if c
+    call(c, v)
+      if error use d
+  else
+    o
+
+pub race(c: Bool, v: fn(Int) -> Int, d: fn(Big) -> Int, o: fn(Pos) -> Int) -> Int
+=
+  const r: fn(Pos) -> Int = first of
+    call(c, v)
+      if error use d
+    o
+  1
+
+pub one_branch_fails(c: Bool) -> Int
+  fails Boom
+=
+  const y: Pos = if c then fail Bang else 0
+  y
+
+pub items_task(xs: List[List[Int]]) -> List[List[Pos]]
+=
+  together for x in xs
+    x
+
+pub items_task_block(xs: List[List[Int]], ys: List[Pos]) -> List[List[Pos]]
+=
+  together for x in xs
+    if x.len > 1
+      x
+    else
+      ys
+
+pub kind Cell[T]
+  get: T
+  put: fn(T) -> Int
+
+pub hinted_cell(c: Bool, a: Cell[Pos], b: Cell[Int]) -> Int
+=
+  const r = if c
+    a
+  else
+    b
+  1

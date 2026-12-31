@@ -1,0 +1,14 @@
+ita via_site_drive
+  version 0.1.0
+  edition 0.5
+
+trusted
+  release
+
+run
+  grants
+    http "https://api.example.com" get
+
+drive
+  module app
+  ticks 4

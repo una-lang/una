@@ -1,0 +1,43 @@
+-- test: the accepted twin of `security/bit_set_computed_receiver`: the bit set is `public`
+-- spec: spec/28 §9
+-- expect: ok
+module m
+
+import std.collections (BitSet, empty_bit_set)
+
+kind Held[T]
+  value: T
+
+same[T](x: T) -> T = x
+
+returned(b: BitSet) -> Int = same(b).size
+
+asked(b: BitSet) -> Bool = same(b).has(item: 1)
+
+in_a_lambda(b: BitSet) -> List[Int] = [b].map(each: fn(x) -> x.size)
+
+asked_in_a_lambda(b: BitSet) -> List[Bool] = [b].map(each: fn(x) -> x.has(item: 1))
+
+in_a_field(b: BitSet) -> Int = Held(value: b).value.size
+
+asked_in_a_field(b: BitSet) -> Bool = Held(value: b).value.has(item: 1)
+
+in_a_loop(b: BitSet) -> Int
+=
+  var total = 0
+  for x in [b, b]
+    total = total + same(x).size
+  total
+
+recursive(b: BitSet, n: Int) -> Int
+=
+  if n <= 0
+    same(b).size
+  else
+    recursive(same(b), n: n - 1)
+
+made[T: Eq](x: T, y: T) -> BitSet = empty_bit_set(size: if x == y then 4 else 8)
+
+decided(key: Int) -> Int = made(key, y: 1).size
+
+asked_decided(key: Int) -> Bool = made(key, y: 1).has(item: 1)

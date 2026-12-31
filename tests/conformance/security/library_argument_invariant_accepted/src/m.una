@@ -1,0 +1,99 @@
+-- test: a value whose kind has its type parameter in a function type, stored in a list, a map, a hash map, a stack, a queue or a priority queue by a method of the library, is accepted where the labels are equal
+-- spec: spec/07 §7
+-- expect: ok
+module m
+
+import std.collections (HashMap, PriorityQueue, Queue, Stack)
+
+pub kind Feed[T]
+  get: fn() -> T
+
+same[T](x: T) -> T = x
+
+appended(xs: List[Feed[secret Int]],
+  k: Feed[secret Int]
+) -> List[Feed[secret Int]] = xs.append(item: k)
+
+appended_internal(xs: List[Feed[internal Int]],
+  k: Feed[internal Int]
+) -> List[Feed[internal Int]] = xs.append(item: k)
+
+appended_down(xs: List[Feed[secret Int]],
+  k: Feed[secret Int]
+) -> List[Feed[secret Int]] = xs.append(item: k)
+
+appended_list(xs: List[List[Feed[secret Int]]],
+  k: List[Feed[secret Int]]
+) -> List[List[Feed[secret Int]]] = xs.append(item: k)
+
+appended_function(xs: List[Feed[fn() -> secret Int]],
+  k: Feed[fn() -> secret Int]
+) -> List[Feed[fn() -> secret Int]] = xs.append(item: k)
+
+appended_generic(xs: List[Feed[secret Int]],
+  k: Feed[secret Int]
+) -> List[Feed[secret Int]] = same(xs).append(item: same(k))
+
+with_value(m: Map[Int, Feed[secret Int]], k: Feed[secret Int]) -> Map[Int,
+  Feed[secret Int]
+] = m.with(key: 1, value: k)
+
+set_value(m: Map[Int, Feed[secret Int]], k: Feed[secret Int]) -> Map[Int, Feed[secret Int]]
+=
+  var b = m
+  edit b.set(key: 1, value: k)
+  b
+
+hash_with(m: HashMap[Int, Feed[secret Int]], k: Feed[secret Int]) -> HashMap[Int,
+  Feed[secret Int]
+] = m.with(key: 1, value: k)
+
+hash_set(m: HashMap[Int, Feed[secret Int]], k: Feed[secret Int]) -> HashMap[Int, Feed[secret Int]]
+=
+  var b = m
+  edit b.set(key: 1, value: k)
+  b
+
+stacked(s: Stack[Feed[secret Int]], k: Feed[secret Int]) -> Stack[Feed[secret Int]]
+=
+  var b = s
+  edit b.push(item: k)
+  b
+
+queued(s: Queue[Feed[secret Int]], k: Feed[secret Int]) -> Queue[Feed[secret Int]]
+=
+  var b = s
+  edit b.push(item: k)
+  edit b.push_front(item: same(k))
+  b
+
+ranked(s: PriorityQueue[Feed[secret Int], Int],
+  k: Feed[secret Int]
+) -> PriorityQueue[Feed[secret Int], Int]
+=
+  var b = s
+  edit b.push(item: k, priority: 1)
+  b
+
+in_a_loop(m: Map[Int, Feed[secret Int]], ks: List[Feed[secret Int]]) -> Map[Int, Feed[secret Int]]
+=
+  var b = m
+  for k in ks
+    edit b.set(key: b.len, value: k)
+  b
+
+in_a_lambda(m: Map[Int, Feed[secret Int]],
+  ks: List[Feed[secret Int]]
+) -> List[Map[Int, Feed[secret Int]]] = ks.map(each: fn(k) -> m.with(key: 1, value: k))
+
+in_a_generic[T](m: Map[Int, Feed[T]], k: Feed[T]) -> Map[Int, Feed[T]] = m.with(key: 1, value: k)
+
+made_in_place(xs: List[Feed[secret Int]]) -> List[Feed[secret Int]] = xs.append(item: Feed(get: fn() -> 1))
+
+made_for_a_map(m: Map[Int, Feed[secret Int]], n: Int) -> Map[Int, Feed[secret Int]] = m.with(key: 1,
+  value: Feed(get: fn() -> n)
+)
+
+first_item(k: Feed[secret Int]) -> List[Feed[secret Int]] = [].append(item: k)
+
+first_value(k: Feed[secret Int]) -> Map[Int, Feed[secret Int]] = empty_map().with(key: 1, value: k)

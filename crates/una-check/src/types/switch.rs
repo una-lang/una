@@ -18,8 +18,14 @@
 //! [`Checker::settle_gives`] reads once the declaration is typed. Once the package is checked,
 //! [`switch_points`] reports those above `internal`, U4002, when its program can run started
 //! tasks, and returns those above `public` but at most `internal`, the open residual of #1708,
-//! for the report's `information.timing` list as `task switch`. That list also has the
-//! policy calls of [`policy_calls`]. A site above the bound only
+//! for the report's `information.timing` list as `task switch`.
+//!
+//! **A policy call** is one step for the other tasks (`spec/27 §8` rule 2): what its `via` does
+//! moves no switch. Data above `internal` that the call gives it is refused all the same, since
+//! the depth of the `via`'s calls could end the task. In the list, the label of its argument
+//! alone makes no entry: the program counter does, and what [`policy_calls`] adds.
+//!
+//! A site above the bound only
 //! through a type parameter's label `ℓ_T` is reported at the calls that instantiate its
 //! function with data above the bound instead, through the generic calls that pass `ℓ_T` on,
 //! and at the site itself when its function is used as a value, whose instances the checker
@@ -42,6 +48,7 @@ use super::call::Checked;
 use super::check::Checker;
 use super::env::{Env, FnDef, FnKind};
 use super::label::Label;
+use super::pc::{PcMark, Why};
 use super::ty::Ty;
 
 /// A check point that data above `public` can decide (#1684).
@@ -58,6 +65,29 @@ pub(crate) struct SwitchSite {
     pub(crate) function: Option<usize>,
     /// The handler whose operation body holds it, outside every function.
     pub(crate) handler: Option<usize>,
+    /// For the call of a policy, what `label` is without the call's argument.
+    pub(crate) policy: Option<PolicySite>,
+}
+
+/// The call of a policy as a check point.
+#[derive(Clone, Debug)]
+pub(crate) struct PolicySite {
+    /// The policy's name.
+    pub(crate) name: String,
+    /// What decides whether the call runs: the program counter, joined with the effect floor.
+    pub(crate) place: Label,
+}
+
+impl SwitchSite {
+    /// The label that counts against `bound`: for the call of a policy under the bound `public`,
+    /// the one of the report's list, that of its place alone, since the work of a `via` is one
+    /// step for the other tasks; else the whole label. O(1).
+    fn counted(&self, bound: &Label) -> &Label {
+        match &self.policy {
+            Some(policy) if bound.is_public() => &policy.place,
+            _ => &self.label,
+        }
+    }
 }
 
 /// A call of a generic function, for the sites that its type arguments decide (#1684), or such
@@ -111,7 +141,9 @@ impl Checker<'_, '_, '_> {
                 label = label.join(&match self.vars.settled(ty) {
                     // A type parameter of this declaration carries its own symbolic label, also
                     // where a declared type names it without one.
-                    Some(ty) => self.symbolic(&ty).every_label(&self.env.kind_labels),
+                    Some(ty) => self
+                        .symbolic(&ty)
+                        .every_label(&self.env.kind_labels, self.vars.reader()),
                     None => self.top(),
                 });
             }
@@ -148,7 +180,7 @@ impl Checker<'_, '_, '_> {
             let Some(ty) = types.get(index).and_then(|ty| self.vars.settled(ty)) else {
                 return false;
             };
-            let label = ty.top_label();
+            let label = ty.top_label(self.vars.reader());
             matches!(ty.unlabeled(), Ty::Param(at) if *at == index)
                 && label.concrete().is_public()
                 && label
@@ -181,14 +213,29 @@ impl Checker<'_, '_, '_> {
     /// of check points; under the real clock the order is out of model (`spec/27 §8` rule 4).
     /// O(1).
     pub(crate) fn switch_site(&mut self, span: Span, raise: &Label, what: impl FnOnce() -> String) {
+        self.switch_site_of(span, raise, None, what);
+    }
+
+    /// [`Checker::switch_site`]; with `policy`, for the call of the policy of that name, whose
+    /// argument has the label `raise`. O(1).
+    fn switch_site_of(
+        &mut self,
+        span: Span,
+        raise: &Label,
+        policy: Option<&str>,
+        what: impl FnOnce() -> String,
+    ) {
         if !self.labels() {
             return;
         }
-        let mut label = self.ctx.pc.join(raise);
+        let mut place = self.ctx.pc.now(Why::Mark).clone();
         if let Some(floor) = &self.ctx.floor {
-            label = label.join(floor);
+            place = place.join(floor);
         }
-        if label.flows_to(&Label::public()) {
+        let label = place.join(raise);
+        let raised = !label.is_public();
+        let open = self.pc_is_open();
+        if !raised && !open {
             return;
         }
         let site = SwitchSite {
@@ -197,8 +244,18 @@ impl Checker<'_, '_, '_> {
             what: what(),
             function: self.current,
             handler: self.handler,
+            policy: policy.map(|name| PolicySite {
+                name: name.to_owned(),
+                place,
+            }),
         };
-        self.findings.switch_sites.push(site);
+        let at = raised.then_some(self.findings.switch_sites.len());
+        if open {
+            self.keep_mark(PcMark::Switch(Box::new(site.clone()), at));
+        }
+        if raised {
+            self.findings.switch_sites.push(site);
+        }
     }
 
     /// Records the call at `span` of `def` with the arguments `checked` as a check point:
@@ -287,7 +344,9 @@ impl Checker<'_, '_, '_> {
                     let own = if top {
                         checker.top_of(found)
                     } else {
-                        checker.labeled(found).every_label(&checker.env.kind_labels)
+                        checker
+                            .labeled(found)
+                            .every_label(&checker.env.kind_labels, checker.vars.reader())
                     };
                     label.join(&own)
                 })
@@ -306,7 +365,8 @@ impl Checker<'_, '_, '_> {
         } else if unseen {
             let raise = deep(self, false);
             self.depth_mark_all(&marks, &raise);
-            self.switch_site(span, &raise, || {
+            let policy = (def.kind == FnKind::Policy).then_some(name);
+            self.switch_site_of(span, &raise, policy, || {
                 format!("what this call of `{name}` runs, whose code the label rules do not check,")
             });
         } else {
@@ -329,10 +389,11 @@ impl Checker<'_, '_, '_> {
         checked: &[Checked<'_>],
         expect: bool,
     ) {
-        let mut base = self.ctx.pc.clone();
+        let mut base = self.ctx.pc.now(Why::Mark).clone();
         if let Some(floor) = &self.ctx.floor {
             base = base.join(floor);
         }
+        self.keep_mark(PcMark::Give(self.unsettled_gives.len()));
         self.unsettled_gives.push(UnsettledGive {
             span,
             callee,
@@ -466,8 +527,9 @@ pub(crate) fn decided_by_type(findings: &Findings, bound: &Label) -> BTreeSet<us
     let mut decided: BTreeSet<usize> = BTreeSet::new();
     let mut work: Vec<usize> = Vec::new();
     for site in &findings.switch_sites {
-        if !site.label.flows_to(bound)
-            && site.label.concrete().flows_to(bound)
+        let label = site.counted(bound);
+        if !label.flows_to(bound)
+            && label.concrete().flows_to(bound)
             && let Some(function) = site.function
             && decided.insert(function)
         {
@@ -496,8 +558,19 @@ pub(crate) fn decided_by_type(findings: &Findings, bound: &Label) -> BTreeSet<us
 /// body holds it.
 pub(crate) type Holder = (Option<usize>, Option<usize>);
 
-/// What a found check point holds: how a message names it, its concrete label, and its holder.
-type Found = BTreeMap<Span, (String, Label, Holder)>;
+/// A check point that [`above`] found.
+struct FoundSite {
+    /// How a message names it.
+    what: String,
+    /// Its label.
+    label: Label,
+    holder: Holder,
+    /// The policy that the site calls, when its argument alone puts it above the bound.
+    argument_of: Option<String>,
+}
+
+/// The check points found, by where they are.
+type Found = BTreeMap<Span, FoundSite>;
 
 /// The check points whose count data above `bound` can decide: the sites whose label is above
 /// it, and the calls and names of generic functions that instantiate a site above it only
@@ -511,10 +584,11 @@ fn above(env: &Env<'_>, findings: &Findings, bound: &Label) -> Found {
         |function: Option<usize>| function.is_none_or(|f| ran.get(f).copied().unwrap_or(true));
     let mut found = Found::new();
     for site in &findings.switch_sites {
-        if site.label.flows_to(bound) || !runs(site.function) {
+        let label = site.counted(bound);
+        if label.flows_to(bound) || !runs(site.function) {
             continue;
         }
-        let concrete = site.label.concrete();
+        let concrete = label.concrete();
         // A site that only a type parameter decides counts at the instances of its function,
         // unless the function is used as a value, or lies outside every function.
         let symbolic = concrete.flows_to(bound);
@@ -524,12 +598,15 @@ fn above(env: &Env<'_>, findings: &Findings, bound: &Label) -> Found {
         if symbolic && followed {
             continue;
         }
-        found.entry(site.span).or_insert_with(|| {
-            (
-                site.what.clone(),
-                site.label.clone(),
-                (site.function, site.handler),
-            )
+        found.entry(site.span).or_insert_with(|| FoundSite {
+            what: site.what.clone(),
+            label: label.clone(),
+            holder: (site.function, site.handler),
+            argument_of: site
+                .policy
+                .as_ref()
+                .filter(|policy| policy.place.flows_to(bound))
+                .map(|policy| policy.name.clone()),
         });
     }
     let named: BTreeSet<Span> = findings.generic_names.iter().map(|n| n.span).collect();
@@ -559,21 +636,69 @@ fn above(env: &Env<'_>, findings: &Findings, bound: &Label) -> Found {
             } else {
                 format!("what this call of `{name}` runs, whose type arguments decide how many check points it passes,")
             };
-            (
+            FoundSite {
                 what,
-                concrete,
-                (call.caller, None),
-            )
+                label: concrete,
+                holder: (call.caller, None),
+                argument_of: None,
+            }
         });
     }
     found
 }
 
-/// Adds to `found` each policy call of unbounded depth in code a started task runs whose `via`
-/// can hold `internal` data ([`super::depth`]): the rule on depth counts it at that label.
+/// What the `via` of each policy that can make a request of the host's `Http` can hold
+/// ([`super::timing::policies_hold`]), `⊤` where that is not known. A `via` can make one only
+/// when its `uses`, declared or inferred, name the capability: no code has it otherwise.
+/// O(V + U) for the `V` policies called and the `U` names of their `uses`, and the cost of
+/// `policies_hold` when there is one.
+fn asking(env: &Env<'_>, findings: &Findings) -> BTreeMap<usize, Label> {
+    let asks = |via: usize| {
+        env.functions.get(via).is_none_or(|def| {
+            def.uses.iter().any(|need| {
+                need.usage
+                    .capability
+                    .and_then(|cap| env.capabilities.get(cap))
+                    .is_some_and(|cap| cap.module == env.prelude && cap.name == "Http")
+            })
+        })
+    };
+    let policies: BTreeSet<usize> = findings
+        .policy_vias
+        .iter()
+        .filter(|(_, via)| asks(*via))
+        .map(|&(policy, _)| policy)
+        .collect();
+    if policies.is_empty() {
+        return BTreeMap::new();
+    }
+    let mut holds = super::timing::policies_hold(env, findings);
+    policies
+        .into_iter()
+        .map(|policy| {
+            let label = holds
+                .remove(&policy)
+                .map_or_else(|| Label::top(&env.categories), |(label, _)| label);
+            (policy, label)
+        })
+        .collect()
+}
+
+/// Adds to `found` each policy call that a run can reach and that the report lists for what its
+/// `via` can hold, above `public`, joined with the entry that the call already has:
+/// - a call of unbounded depth in code a started task runs ([`super::depth`]), whose `via` holds
+///   data at most `internal`; the rule on depth refuses the others;
+/// - in a program that serves, a call of a policy of `asks` ([`asking`]): while its request
+///   waits, other tasks run, so whether and how many requests it makes can order their effects.
+///
 /// O(E log n).
-fn policy_calls(env: &Env<'_>, findings: &Findings, found: &mut Found) {
-    if env.depth_held.is_empty() {
+fn policy_calls(
+    env: &Env<'_>,
+    findings: &Findings,
+    asks: &BTreeMap<usize, Label>,
+    found: &mut Found,
+) {
+    if env.depth_held.is_empty() && asks.is_empty() {
         return;
     }
     let ran = run_reach(env, findings);
@@ -581,37 +706,51 @@ fn policy_calls(env: &Env<'_>, findings: &Findings, found: &mut Found) {
         let super::timing::Target::Function(policy) = edge.to else {
             continue;
         };
-        let Some(label) = env.depth_held.get(&edge.span) else {
-            continue;
-        };
-        if label.is_public() || !label.flows_to(&internal()) {
+        let deep = env
+            .depth_held
+            .get(&edge.span)
+            .filter(|label| label.flows_to(&internal()));
+        // Code outside every node is that of a test, which no run reaches.
+        let asked = asks.get(&policy).filter(|_| edge.home.is_some());
+        let label = deep
+            .into_iter()
+            .chain(asked)
+            .fold(Label::public(), |label, more| label.join(more));
+        if label.is_public() {
             continue;
         }
-        let (function, handler) = match edge.home {
+        let holder = match edge.home {
             Some(super::timing::Caller::Function(f)) => (Some(f), None),
             Some(super::timing::Caller::Handler(h)) => (None, Some(h)),
             _ => (None, None),
         };
-        if function.is_some_and(|f| !ran.get(f).copied().unwrap_or(true)) {
+        if holder
+            .0
+            .is_some_and(|f| !ran.get(f).copied().unwrap_or(true))
+        {
             continue;
         }
         let name = env.functions.get(policy).map_or("", |def| def.name);
-        found.entry(edge.span).or_insert_with(|| {
-            (
-                format!(
+        found
+            .entry(edge.span)
+            .and_modify(|site| site.label = site.label.join(&label))
+            .or_insert_with(|| FoundSite {
+                what: format!(
                     "what this call of `{name}` runs, whose code the label rules do not check,"
                 ),
-                label.clone(),
-                (function, handler),
-            )
-        });
+                label,
+                holder,
+                argument_of: None,
+            });
     }
 }
 
 /// `spec/27 §8` rule 5 after pass 2 (#1684): in a package whose program can run started tasks,
 /// each check point that data above `internal` can decide is U4002. Returns, for the report,
 /// each other check point that data above `public` can decide, in source order: their count
-/// may still order the tasks' public effects, the open residual of #1708.
+/// may still order the tasks' public effects, the open residual of #1708. The label of an entry
+/// is at most `internal`, but for a policy call that makes requests in a program that serves
+/// ([`policy_calls`]).
 /// O((sites + calls) log n).
 pub(crate) fn switch_points(
     env: &Env<'_>,
@@ -619,36 +758,51 @@ pub(crate) fn switch_points(
     serves: bool,
     report: &mut Report<'_>,
 ) -> Vec<SwitchEntry> {
-    if (findings.switch_sites.is_empty() && env.depth_held.is_empty())
-        || !runs_tasks(env, findings, serves)
-    {
+    if !runs_tasks(env, findings, serves) {
+        return Vec::new();
+    }
+    let asks = if serves || env.http_server_imported {
+        asking(env, findings)
+    } else {
+        BTreeMap::new()
+    };
+    if findings.switch_sites.is_empty() && env.depth_held.is_empty() && asks.is_empty() {
         return Vec::new();
     }
     let refused = above(env, findings, &internal());
     let mut residual = above(env, findings, &Label::public());
-    policy_calls(env, findings, &mut residual);
-    for (span, (what, label, _)) in &refused {
-        let mut diagnostic = report.make(
-            Code::U4002,
-            *span,
-            format!(
-                "{what} depends on `{label}` data, in a program that starts tasks; the schedule switches tasks after a count of calls, operations and loop iterations, so the order of the tasks' later effects would reveal that data"
-            ),
-        );
-        diagnostic.repairs.push(Report::advice(
-            "compute on data above `internal` without calls, operations or loops that it decides: a loop over a `public` range whose body only assigns, a branch that only picks a value; or do that work in a program without `tasks`",
-        ));
+    policy_calls(env, findings, &asks, &mut residual);
+    for (span, site) in &refused {
+        let label = &site.label;
+        let (message, advice) = if let Some(policy) = &site.argument_of {
+            (
+                format!(
+                    "the `via` of `{policy}` works on `{label}` data that this call gives it, in a program that starts tasks; how deep its calls go could decide whether the task's later effects happen"
+                ),
+                "give the policy data at most `internal`, or call it in a program without `tasks`",
+            )
+        } else {
+            (
+                format!(
+                    "{} depends on `{label}` data, in a program that starts tasks; the schedule switches tasks after a count of calls, operations and loop iterations, so the order of the tasks' later effects would reveal that data",
+                    site.what
+                ),
+                "compute on data above `internal` without calls, operations or loops that it decides: a loop over a `public` range whose body only assigns, a branch that only picks a value; or do that work in a program without `tasks`",
+            )
+        };
+        let mut diagnostic = report.make(Code::U4002, *span, message);
+        diagnostic.repairs.push(Report::advice(advice));
         report.push(diagnostic);
     }
     residual
         .into_iter()
         .filter(|(span, _)| !refused.contains_key(span))
-        .map(|(span, (_, label, holder))| {
+        .map(|(span, site)| {
             (
                 "task switch",
-                holder_name(env, holder),
+                holder_name(env, site.holder),
                 span,
-                label.concrete(),
+                site.label.concrete(),
             )
         })
         .collect()

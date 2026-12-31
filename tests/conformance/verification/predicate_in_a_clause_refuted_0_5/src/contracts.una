@@ -1,0 +1,66 @@
+-- test: a predicate called in a clause gives no fact but its body: that a value has the kind of the predicate's parameter is still to be proved (edition 0.5)
+-- spec: spec/12 §3, §4
+-- expect: error U5001 at src/contracts.una:39:3
+-- expect: error U5001 at src/contracts.una:44:3
+-- expect: error U5001 at src/contracts.una:49:3
+-- expect: error U5001 at src/contracts.una:51:34
+-- expect: error U5001 at src/contracts.una:53:34
+-- expect: error U5001 at src/contracts.una:55:32
+-- expect: error U5001 at src/contracts.una:60:3
+-- expect: error U5001 at src/contracts.una:65:16
+-- expect: error U5001 at src/contracts.una:66:3
+module contracts
+
+kind Cents = Int where it >= 0
+
+pub kind Cart
+  total: Cents
+  level: Int
+
+predicate reflect ships_free(total: Cents) -> Bool = total < 5000
+
+predicate reflect near(total: Cents, most: Cents) -> Bool = total <= most and most < 9000
+
+predicate reflect quoted(total: Int) -> Bool = ships_free(total) or near(total, most: 400)
+
+predicate opaque audited(total: Cents) -> Bool = total mod 10 == 0
+
+kind Free = Int where ships_free(it)
+
+pub capability Ledger
+  op close(total: Int) -> Cart
+    requires near(total, most: 100)
+    ensures ships_free(result.level)
+    ensures audited(result.level)
+
+pub ensured(total: Int) -> Int
+  ensures ships_free(result)
+=
+  total
+
+pub user(total: Int) -> Cents
+=
+  const found = ensured(total)
+  found
+
+pub required(total: Int) -> Cents
+  requires ships_free(total)
+=
+  total
+
+pub calls(total: Int) -> Cents = required(total)
+
+pub level(free: Free) -> Cents = free
+
+pub free(total: Int) -> Free = total
+
+pub quote(total: Int) -> Cents
+  requires quoted(total)
+=
+  total
+
+pub closed(total: Int) -> Cents
+  uses @ledger: Ledger[close]
+=
+  const cart = @ledger.close(total)
+  cart.level

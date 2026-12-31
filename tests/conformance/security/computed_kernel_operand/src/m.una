@@ -1,0 +1,26 @@
+-- test: a kernel that updates a matrix or an array reads the labels of an operand that is the value of a generic function, its shape's included, U4001 at the operand
+-- spec: spec/29 §17
+-- expect: error U4001 at src/m.una:13:28
+-- expect: error U4001 at src/m.una:19:28
+-- expect: error U4001 at src/m.una:25:35
+module m
+
+same[T](x: T) -> T = x
+
+product_of(c: Matrix[secret F64], a: secret Matrix[F64], b: Matrix[F64]) -> Matrix[secret F64]
+=
+  var out = c
+  edit out.add_product(of: same(a), and: b)
+  out
+
+product_public(c: Matrix[F64], a: secret Matrix[F64], b: Matrix[F64]) -> Matrix[F64]
+=
+  var out = same(c)
+  edit out.add_product(of: same(a), and: b)
+  out
+
+scaled(c: Array[F64], x: secret Array[F64]) -> Array[F64]
+=
+  var out = same(c)
+  edit out.add_scaled(by: 2.0, x: same(x))
+  out

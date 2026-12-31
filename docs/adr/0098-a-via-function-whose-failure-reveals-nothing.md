@@ -154,3 +154,29 @@ The rebase of the implementation (#497) onto ADR 0093's narrowed rebinding revie
 **Costs.** The `τ_conc` of each site is computed by the timing graph already; the check adds O(1) per timing site that a `via` function reaches, after one reach of the `via` functions, O(V + E) per package.
 
 **Implementation.** Issue #1673 implements the check in the checker, with refused conformance cases and their accepted twins. Until it lands, `main` accepts the shape; no released line is affected, since `release/v0.3` and `release/v0.1` have no timing sites.
+
+## Amendment (2026-12-29): what decides a timing site that a `via` function reaches
+
+- Status: Accepted (2026-12-29) by the Owner (decisions 228 and 231). The accepted text above is unchanged; where the two differ, this amendment governs.
+- Applies from edition `0.4`. It limits what the amendment of 2026-11-06 says under "What it bounds" and "What it refuses", and it settles what that amendment leaves to a later decision under "What it does not cover".
+
+**The problem.** The amendment of 2026-11-06 compares the concurrent label of a timing site with `public` and leaves the rest to the policy's author, as the `via`'s own data. Three things that decide such a site are not the author's own data, or are data that the types do not show: work that the `via` runs beside the site, work of other code inside the site, and requests left running before the policy is called.
+
+**The amendment.** For each `within`, `first of`, `for ever within` and statement that an installation of `limiter` scopes over, in a `via` body or in code that it reaches:
+
+1. **Beside.** A task construct in code that a `via` function reaches counts, in the concurrent label of the site, as working on all that the `via` can hold (ADR 0116, amendment of 2026-12-29, item 5). The site is U4001 when that label is above `public`.
+2. **Inside.** The author's trust covers the work of the `via` and of the functions of its own module.
+   - If the site can reach the call of another policy, all that the other policy's `via` can hold must flow to `public`, whatever the `from` of the site's own policy.
+   - If it can reach a function or a handler of another module, the label of the work written there must flow to the policy's `from`. A function whose code is not checked with the package counts as `⊤`. The functions of the standard modules count by what they are given.
+3. **Before.** If a source of `L_res` (ADR 0116, amendment of 2026-12-29, item 1) can run before the policy is called, what it contributes to `L_res`, the label of the code since then included, must flow to `public`. A `tasks` statement or a race that makes a request contributes at least `internal`. The label `L_srv` is not part of this item.
+4. **Whose site it is.** What a policy called in a `via` does is that policy's own: its sites are held to its own `from`. A site that several `via` functions reach is held to each of them.
+
+A site that breaks one of these is U4001 at the site, and the message names the work and the edit.
+
+**What stays accepted.** A deadline around the `via`'s own work or that of its module, with nothing beside it and no source before the call, on any data. A deadline around a function of another module that works on what `from` takes.
+
+**Why `public` in item 3, also when `from` takes `internal` data.** The policy says that it releases the data it is given. How long the network took is not among them, and rule 7 already holds work beside the site to `public` for that reason. The program has a direct way: set the deadline in ordinary code, where its outcome is `internal`, and give that outcome to a policy that says it releases it.
+
+**Alternatives considered.** Item 2 for other policies alone (leaves a function of another module that works on data of its own); the whole label of the site against `from` (leaves two policies with the same `from`); in item 3, `internal` as the bound when `from` takes it (accepts more; a policy would release the network's timing without saying so); no timing site in a `via` at all (refuses `security/via_hmac_within`).
+
+**Cost.** Closures over the call graph that rule 7 already searches, O(V + E) joins.

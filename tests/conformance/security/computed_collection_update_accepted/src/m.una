@@ -1,0 +1,38 @@
+-- test: an update of a binding that starts as the value of a generic function compares its key, item or priority with the labels of the binding's type, accepted at one below them
+-- spec: spec/28 §4
+-- expect: ok
+module m
+
+import std.collections (HashMap, HashSet, PriorityQueue, Queue, Set, Stack)
+
+same[T](x: T) -> T = x
+
+map_set(m: Map[secret Int, Int], k: secret Int) -> Map[secret Int, Int]
+=
+  var b = same(m)
+  edit b.set(key: same(k), value: 1)
+  b
+
+hash_map_set(m: HashMap[secret Int, Int], k: secret Int) -> HashMap[secret Int, Int]
+=
+  var b = same(m)
+  edit b.set(key: same(k), value: 1)
+  b
+
+set_add(s: Set[secret Int], k: secret Int) -> Set[secret Int]
+=
+  var b = same(s)
+  edit b.add(item: same(k))
+  b
+
+hash_set_add(s: HashSet[secret Int], k: secret Int) -> HashSet[secret Int]
+=
+  var b = same(s)
+  edit b.add(item: same(k))
+  b
+
+queue_push(q: PriorityQueue[Int, secret Int], k: secret Int) -> PriorityQueue[Int, secret Int]
+=
+  var b = same(q)
+  edit b.push(item: 1, priority: same(k))
+  b

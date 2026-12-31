@@ -1547,3 +1547,26 @@ The amendment of 2026-11-06 says, under "What it does not cover yet", that a req
 **Cost.** None at run time. No change of behavior until #3373, #3382 or #3383 lands in edition `0.6`.
 
 **Cards.** #3373, #3382 and #3383 leave the changes that merge by the freeze (ADR 0144:158). Each builds in edition `0.6`, after the card that opens the edition; #3373 also after #1059.
+
+## Amendment (2026-12-29): an auto-answer writes no event (rules 4.5 and 4.7)
+
+- Status: Accepted (2026-12-29) by the Owner (decision 228).
+- The accepted text of this record above this amendment is unchanged; where the two differ, this amendment governs.
+
+**Rule.** When a task ends while it holds reply rights, the host answers each one as rule 4.5 says, with the same statuses and in the same order. It appends no event for them to a run's trace. The outcome `unanswered` no longer exists.
+
+This replaces the last sentence of rule 4.5 and, in rule 4.7, the words on the `unanswered` event of an auto-answer that follows another transition. Where the amendment of 2026-11-05 speaks of the order of the `unanswered` events, the order of the auto-answers stays. The events of `next`, `reply` and `close`, and the event that ends a task, do not change.
+
+**Why.** A run's trace is treated as a sink that accepts `public` (`spec/07 §4`). Whether a task still holds a reply right when it ends depends on the replies it made, on whether each was accepted, and on the `start`s that took a right with them. Data labeled `internal` may decide each of these, as IF2, IF3 and IF6 allow. So the event's label is `internal`, and an event whose occurrence has a label above `public` is not written.
+
+**It is not a matter of quiet code.** `spec/26 §6` rule 4 leaves out the events of code under a raised program counter. A task can end at a `public` program counter and hold a right only because its `reply` was refused. So the rule holds for every task.
+
+**What gets less visible.** The trace no longer shows that a task ended without an answer. The peer still reads `500` or `503`, and the recorded answers of a scripted run still show it.
+
+**What does not change.** No program is refused or accepted because of this rule. What a program does, prints and returns, and what each peer reads, stay the same. The numbers `seq` of later events move, since they count the events written.
+
+**Editions.** Every edition that has `HttpServer`, as a soundness fix with a rule 6 entry of ADR 0121. Editions `0.1` to `0.3` do not change.
+
+**Cost.** None: one event less for each right held.
+
+The accepted text above does not change.

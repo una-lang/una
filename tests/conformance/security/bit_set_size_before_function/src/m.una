@@ -1,0 +1,12 @@
+-- test: `size` of a bit set that a generic function returns is the built-in size, ahead of a generic function `size` in scope, so it carries the bit set's label: U4001 where it flows to a `public` result; the twin `security/bit_set_size_before_function_public` is accepted
+-- spec: spec/28 §9
+-- expect: error U4001 at src/m.una:12:34
+module m
+
+import std.collections (BitSet)
+
+same[T](x: T) -> T = x
+
+size[T](x: T) -> Int = 1
+
+sized(b: secret BitSet) -> Int = same(b).size

@@ -47,7 +47,7 @@ impl Checker<'_, '_, '_> {
         }
         // Only a receiver of this type has its labels read (#3101).
         if !matches!(
-            self.shape_labeled(target_ty).unlabeled(),
+            self.resolve_unlabeled(target_ty).unlabeled(),
             Ty::Coll(Coll::BitSet, _)
         ) {
             return None;
@@ -57,7 +57,7 @@ impl Checker<'_, '_, '_> {
             return None;
         };
         self.resolved(span, Res::BitSetMethod(BitSetOp::Size));
-        Some(Ty::Int.with_label(&labeled.top_label()))
+        Some(Ty::Int.with_label(&labeled.top_label(self.vars.reader())))
     }
 
     /// `b.op(args)` when `b` is a `BitSet` in edition 0.5 and `op` is one of its built-in methods
@@ -80,7 +80,7 @@ impl Checker<'_, '_, '_> {
         }
         // Only a receiver of this type has its labels read (#3101).
         if !matches!(
-            self.shape_labeled(target_ty).unlabeled(),
+            self.resolve_unlabeled(target_ty).unlabeled(),
             Ty::Coll(Coll::BitSet, _)
         ) {
             return None;
@@ -177,7 +177,7 @@ impl Checker<'_, '_, '_> {
             self.obligation(ObligationKind::Precondition, *at, None);
         }
         // The members and the size are the shape: the top label covers both (ADR 0119 IF2).
-        let top = labeled.top_label();
+        let top = labeled.top_label(self.vars.reader());
         // The labels of the item argument of `has`, `add`, `remove`, `with` and `without` (IF2).
         let item_label = match op {
             BitSetOp::Has | BitSetOp::With | BitSetOp::Without => found
@@ -240,8 +240,8 @@ impl Checker<'_, '_, '_> {
                     &place_top,
                 );
             }
-            let span = found.first().map_or(span, |(item_span, _)| *item_span);
-            self.rebind(target, place_ty, &result, span);
+            let at = found.first().map_or(span, |(item_span, _)| *item_span);
+            self.rebind_by_call(target, place_ty, &result, at, span);
         }
         Some(Ty::Unit)
     }

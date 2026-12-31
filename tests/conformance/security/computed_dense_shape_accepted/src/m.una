@@ -1,0 +1,66 @@
+-- test: a sum of two arrays, a product into a matrix, and the units of a dense value read the labels of an operand whose type comes from a generic function or a lambda, accepted in a result with them
+-- spec: spec/29 §17
+-- expect: ok
+module m
+
+pub measure Meter
+
+pub measure Second
+
+same[T](x: T) -> T = x
+
+kept[T](a: Array[T]) -> Array[T]
+  ensures result.len == a.len
+=
+  a
+
+sum_left(xs: List[secret Array[F64]],
+  b: Array[F64]
+) -> List[secret Array[F64]] = xs.map(each: fn(x) -> if x.len == b.len then x + b else b)
+
+sum_right(a: Array[F64],
+  xs: List[secret Array[F64]]
+) -> List[secret Array[F64]] = xs.map(each: fn(x) -> if a.len == x.len then a + x else a)
+
+sum_kept(a: Array[secret F64], b: Array[F64]) -> secret Array[secret F64]
+  requires a.len == b.len
+=
+  kept(a) + b
+
+magnitude(a: Array[secret F64 of Meter]) -> Array[secret F64] = same(a).magnitude()
+
+measured(a: Array[secret F64]) -> Array[secret F64 of Meter] = same(a).measured()
+
+magnitude_top(a: secret Array[F64 of Meter]) -> secret Array[F64] = same(a).magnitude()
+
+direct(a: Array[F64 of Meter],
+  k: Array[secret F64 of Second]
+) -> Array[secret F64 of Meter * Second]
+  requires a.len == k.len
+=
+  a.multiply_elements(by: kept(k))
+
+parameter(a: Array[F64 of Meter],
+  ks: List[Array[secret F64]]
+) -> List[Array[secret F64 of Meter]] = ks.map(each: fn(k) -> if a.len == k.len then a.multiply_elements(by: k) else a)
+
+parameter_top(a: Array[F64 of Meter],
+  ks: List[secret Array[F64]]
+) -> List[secret Array[F64 of Meter]] = ks.map(each: fn(k) -> if a.len == k.len then a.multiply_elements(by: k) else a)
+
+scaled(c: Array[secret F64 of Meter], k: secret F64) -> Array[secret F64 of Meter]
+=
+  var b = same(c)
+  edit b.scale(by: same(k))
+  b
+
+in_a_lambda(a: Array[F64 of Meter],
+  ks: List[secret F64]
+) -> List[Array[secret F64 of Meter]] = ks.map(each: fn(k) -> a.multiply_elements(by: array_filled(length: a.len,
+      value: k
+    )))
+
+element(a: Array[secret F64 of Meter]) -> secret F64 of Meter
+  requires a.len > 0
+=
+  same(a).sum()

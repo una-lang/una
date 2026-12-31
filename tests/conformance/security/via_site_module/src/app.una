@@ -1,0 +1,8 @@
+-- test: a deadline in the `via` of a policy measures a function of another module that works on a `secret` constant, above what the policy's `from` takes
+-- spec: spec/07 §5
+-- expect: error U4001 at src/release.una:15:13
+module app
+
+import release (waits)
+
+pub ask(n: Int) -> Int = waits(n)

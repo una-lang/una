@@ -315,7 +315,7 @@ impl Checker<'_, '_, '_> {
         {
             return;
         }
-        let mut pc = self.ctx.pc.clone();
+        let mut pc = self.statement_pc();
         if let Some(floor) = &self.ctx.floor {
             pc = pc.join(floor);
         }

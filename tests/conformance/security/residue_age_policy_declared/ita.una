@@ -1,0 +1,6 @@
+ita residue_age_policy_declared
+  version 0.1.0
+  edition 0.5
+
+trusted
+  release

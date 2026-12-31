@@ -7,6 +7,7 @@ use una_syntax::Span;
 use una_core::{Coll, IntType};
 
 use super::label::Label;
+use super::reader::LabelReader;
 pub(crate) use super::shared::{Flagged, Flags, Shared};
 
 /// An index into the kinds (records and sums) of the environment.
@@ -722,21 +723,32 @@ impl Ty {
         }
     }
 
-    /// The label of the top position, `public` when it has none.
-    pub(crate) fn top_label(&self) -> Label {
+    /// The label written at the top position, for a type that is rebuilt from this one and
+    /// keeps what is there, a variable included: nothing is computed from it. A label that code
+    /// computes with is [`Ty::top_label`].
+    pub(crate) fn kept_label(&self) -> Label {
         match self {
             // A label under the refinement of a labeled position is not the normal form
             // either, and is the position's label too: it joins the outer one.
             Ty::Labeled(label, inner) => match &**inner {
                 Ty::Refined(_, base) if matches!(**base, Ty::Labeled(..)) => {
-                    label.join(&base.top_label())
+                    label.join(&base.kept_label())
                 }
                 _ => label.clone(),
             },
             // Not the normal form ([`Ty::refined`]), but its label is the position's all the
             // same: it is never read as `public`.
-            Ty::Refined(_, inner) => inner.top_label(),
+            Ty::Refined(_, inner) => inner.kept_label(),
             _ => Label::public(),
+        }
+    }
+
+    /// The label of the top position, `public` when it has none, as `by` reads it.
+    pub(crate) fn top_label(&self, by: LabelReader<'_>) -> Label {
+        let label = self.kept_label();
+        match self.unlabeled() {
+            Ty::Var(var) => label.join(&by.at_variable(*var)),
+            _ => label,
         }
     }
 
@@ -800,7 +812,7 @@ impl Ty {
         if !number {
             return self;
         }
-        let label = self.top_label();
+        let label = self.kept_label();
         match unit {
             Some(unit) if !unit.is_one() => {
                 Ty::measured(unit.clone(), magnitude).with_label(&label)
@@ -887,7 +899,7 @@ impl Ty {
         if !self.flags().refined && !final_ty.flags().refined {
             return self.clone();
         }
-        let label = self.top_label();
+        let label = self.kept_label();
         let shape = match (self.unlabeled(), final_ty.unlabeled()) {
             (Ty::List(a), Ty::List(b)) => Ty::List(Shared::new(a.refit(b))),
             (Ty::Dense(dense, a), Ty::Dense(_, b)) => Ty::Dense(*dense, Shared::new(a.refit(b))),
@@ -932,7 +944,7 @@ impl Ty {
     /// expected type at its own span, and the join's value at those positions holds what the
     /// branches' obligations prove. Linear in the size of the types.
     pub(crate) fn nested_from(&self, given: &Ty) -> Ty {
-        let label = self.top_label();
+        let label = self.kept_label();
         let shape = match (self.unlabeled(), given.unlabeled()) {
             (Ty::List(a), Ty::List(b)) => Ty::List(Shared::new(a.position_from(b))),
             (Ty::Dense(dense, a), Ty::Dense(_, b)) => {
@@ -982,7 +994,7 @@ impl Ty {
 
     /// [`Ty::nested_from`] at a nested position: the refinements of `given`'s top too.
     fn position_from(&self, given: &Ty) -> Ty {
-        let label = self.top_label();
+        let label = self.kept_label();
         let nested = self.nested_from(given);
         let shape = nested.unlabeled().clone();
         let shape = match given.refinements() {
@@ -1088,18 +1100,19 @@ impl Ty {
     /// value of the type parameter that a symbolic label in it names, so each one is starred
     /// here, `ℓ*_T` (`spec/07 §7` rule 8, "`ℓ_T` only in place", in every edition since #354).
     /// There is no form of the join that leaves `ℓ_T` plain.
-    pub(crate) fn deep_label(&self, kinds: &KindLabels) -> Label {
+    pub(crate) fn deep_label(&self, kinds: &KindLabels, by: LabelReader<'_>) -> Label {
         match self {
-            Ty::Labeled(label, inner) => starred(label).join(&inner.deep_label(kinds)),
-            Ty::Refined(_, inner) => inner.deep_label(kinds),
-            Ty::List(element) | Ty::Dense(_, element) => element.deep_label(kinds),
-            Ty::Map(key, value) => key.deep_label(kinds).join(&value.deep_label(kinds)),
+            Ty::Labeled(label, inner) => starred(label).join(&inner.deep_label(kinds, by)),
+            Ty::Refined(_, inner) => inner.deep_label(kinds, by),
+            Ty::List(element) | Ty::Dense(_, element) => element.deep_label(kinds, by),
+            Ty::Map(key, value) => key.deep_label(kinds, by).join(&value.deep_label(kinds, by)),
             Ty::Kind(id, args) => args.iter().fold(kinds.own(*id), |label, arg| {
-                label.join(&arg.deep_label(kinds))
+                label.join(&arg.deep_label(kinds, by))
             }),
             Ty::Coll(_, args) => args.iter().fold(Label::public(), |label, arg| {
-                label.join(&arg.deep_label(kinds))
+                label.join(&arg.deep_label(kinds, by))
             }),
+            Ty::Var(var) => by.at_variable(*var),
             _ => Label::public(),
         }
     }
@@ -1115,8 +1128,8 @@ impl Ty {
     /// temporary, so a symbolic label it joins is starred: a plain `ℓ_T` labels only a position
     /// of type `T` (`spec/07 §7` rule 8, the formal model's `LTy.InPlace`, #440). Redaction asks
     /// only whether the label is `public`, which starring does not change.
-    pub(crate) fn argument_label(&self) -> Label {
-        starred(&self.deep_label(&KindLabels::default()))
+    pub(crate) fn argument_label(&self, by: LabelReader<'_>) -> Label {
+        starred(&self.deep_label(&KindLabels::default(), by))
     }
 
     /// The label of a value computed from a whole value of this type: the join of every label of
@@ -1125,8 +1138,8 @@ impl Ty {
     /// edition 0.2 and later (`spec/10 §12` rule 14), and a comparison with the value depends on
     /// all of it, so leaving the fields' labels out would export the result under a lower label
     /// than what it holds (S-27). Starred as [`Ty::argument_label`] is.
-    pub(crate) fn computed_label(&self, kinds: &KindLabels) -> Label {
-        starred(&self.deep_label(kinds))
+    pub(crate) fn computed_label(&self, kinds: &KindLabels, by: LabelReader<'_>) -> Label {
+        starred(&self.deep_label(kinds, by))
     }
 
     /// The join of every label of the type, at every position: [`Ty::deep_label`] and the
@@ -1137,32 +1150,37 @@ impl Ty {
     /// Each symbolic label is starred, as in [`Ty::deep_label`]: the size of a hash set of `T`
     /// values is labeled `ℓ*_T` (`spec/07 §7` rule 8, ADR 0119 IF2 to IF4), and so is what a
     /// condition on it decides, at a position of type `T` too.
-    pub(crate) fn every_label(&self, kinds: &KindLabels) -> Label {
-        self.every_joined(kinds, starred)
+    pub(crate) fn every_label(&self, kinds: &KindLabels, by: LabelReader<'_>) -> Label {
+        self.every_joined(kinds, starred, by)
     }
 
     /// [`Ty::every_label`] with each symbolic label as it stands, `ℓ_T` plain at a position of
     /// type `T`. It never labels a value: it is the bound that an item or a key added to a
     /// table is compared with, which a decided `ℓ*_T` is above, and the part of a raise that no
     /// caller takes over ([`super::check::Checker::split_decisions`]).
-    pub(crate) fn compared_label(&self, kinds: &KindLabels) -> Label {
-        self.every_joined(kinds, Label::clone)
+    pub(crate) fn compared_label(&self, kinds: &KindLabels, by: LabelReader<'_>) -> Label {
+        self.every_joined(kinds, Label::clone, by)
     }
 
     /// The join of `each` of every label of the type. O(size of the type).
-    fn every_joined(&self, kinds: &KindLabels, each: fn(&Label) -> Label) -> Label {
+    fn every_joined(
+        &self,
+        kinds: &KindLabels,
+        each: fn(&Label) -> Label,
+        by: LabelReader<'_>,
+    ) -> Label {
         match self {
-            Ty::Labeled(label, inner) => each(label).join(&inner.every_joined(kinds, each)),
-            Ty::Refined(_, inner) => inner.every_joined(kinds, each),
-            Ty::List(element) | Ty::Dense(_, element) => element.every_joined(kinds, each),
+            Ty::Labeled(label, inner) => each(label).join(&inner.every_joined(kinds, each, by)),
+            Ty::Refined(_, inner) => inner.every_joined(kinds, each, by),
+            Ty::List(element) | Ty::Dense(_, element) => element.every_joined(kinds, each, by),
             Ty::Map(key, value) => key
-                .every_joined(kinds, each)
-                .join(&value.every_joined(kinds, each)),
+                .every_joined(kinds, each, by)
+                .join(&value.every_joined(kinds, each, by)),
             Ty::Kind(id, args) => args.iter().fold(kinds.own(*id), |label, arg| {
-                label.join(&arg.every_joined(kinds, each))
+                label.join(&arg.every_joined(kinds, each, by))
             }),
             Ty::Coll(_, args) => args.iter().fold(Label::public(), |label, arg| {
-                label.join(&arg.every_joined(kinds, each))
+                label.join(&arg.every_joined(kinds, each, by))
             }),
             Ty::Fn(function) => function
                 .params
@@ -1170,8 +1188,9 @@ impl Ty {
                 .chain([&function.result])
                 .chain(function.fails.as_ref())
                 .fold(Label::public(), |label, ty| {
-                    label.join(&ty.every_joined(kinds, each))
+                    label.join(&ty.every_joined(kinds, each, by))
                 }),
+            Ty::Var(var) => by.at_variable(*var),
             _ => Label::public(),
         }
     }
@@ -1223,7 +1242,7 @@ impl Ty {
         if positive {
             self.relabeled(inner, top)
         } else {
-            self.relabeled(inner, &self.top_label())
+            self.relabeled(inner, &self.kept_label())
         }
     }
 
@@ -1237,17 +1256,22 @@ impl Ty {
     ///
     /// It is only compared with a sink's label, never given to a value: the symbolic labels at
     /// the positions it reads stay as they are, `ℓ_T` where the argument is a value of `T`.
-    pub(crate) fn sent_label(&self, positive: bool, kinds: &KindLabels) -> Label {
+    pub(crate) fn sent_label(
+        &self,
+        positive: bool,
+        kinds: &KindLabels,
+        by: LabelReader<'_>,
+    ) -> Label {
         let own = if positive {
-            self.top_label()
+            self.top_label(by)
         } else {
             Label::public()
         };
         let inner = match self.unlabeled() {
-            Ty::List(element) | Ty::Dense(_, element) => element.sent_label(positive, kinds),
+            Ty::List(element) | Ty::Dense(_, element) => element.sent_label(positive, kinds, by),
             Ty::Map(key, value) => key
-                .sent_label(positive, kinds)
-                .join(&value.sent_label(positive, kinds)),
+                .sent_label(positive, kinds, by)
+                .join(&value.sent_label(positive, kinds, by)),
             Ty::Kind(id, args) => args.iter().enumerate().fold(
                 if positive {
                     kinds.own(*id)
@@ -1256,18 +1280,18 @@ impl Ty {
                 },
                 |label, (index, arg)| {
                     label.join(&if kinds.is_invariant(*id, index) {
-                        arg.every_label(kinds)
+                        arg.every_label(kinds, by)
                     } else {
-                        arg.sent_label(positive, kinds)
+                        arg.sent_label(positive, kinds, by)
                     })
                 },
             ),
             Ty::Coll(_, args) => args.iter().fold(Label::public(), |label, arg| {
-                label.join(&arg.sent_label(positive, kinds))
+                label.join(&arg.sent_label(positive, kinds, by))
             }),
             Ty::Fn(function) => function.params.iter().fold(
-                function.result.sent_label(positive, kinds),
-                |label, param| label.join(&param.sent_label(!positive, kinds)),
+                function.result.sent_label(positive, kinds, by),
+                |label, param| label.join(&param.sent_label(!positive, kinds, by)),
             ),
             _ => Label::public(),
         };
@@ -1289,7 +1313,7 @@ impl Ty {
             Ty::Coll(coll, args) => Ty::Coll(*coll, map_args(args, |a| a.raise_deep(label))),
             other => other.clone(),
         };
-        self.relabeled(inner, &self.top_label().join(label))
+        self.relabeled(inner, &self.kept_label().join(label))
     }
 
     /// `self` without any label.

@@ -135,8 +135,8 @@ pub(crate) struct StartScope {
     /// Its own `Arc`, so that a held task's end, which the statement keeps, holds the count and
     /// not the statement.
     running: Arc<sched::Counter>,
-    /// The tasks that quiet code started under virtual time, which the statement holds, in the
-    /// order of their `start`s (#1545).
+    /// The tasks that quiet code, or code inside a policy call, started under virtual time, which
+    /// the statement holds, in the order of their `start`s (#1545).
     held: Mutex<std::collections::VecDeque<Held>>,
     pub(crate) cancel: Arc<AtomicUsize>,
 }
@@ -304,7 +304,10 @@ pub fn start(closure: i64, site: usize, captures: usize, silent: bool, invoke: I
     // holds at most as many tasks as its bound: one more first runs the first one held. Under
     // the real clock, quiet and public tasks share the one bound (ADR 0117 rule 7), and the
     // order across tasks is real time, out of model (`spec/27 §8` rule 1).
-    let hold = quiet && runtime::clock().is_virtual();
+    // Inside a policy call every `start` is held: its task runs in the call's place, so the call
+    // stays one step for the other tasks (rule 2). The code of a `via` is quiet already
+    // (`spec/26 §6` rule 4); the count alone is what this rule needs.
+    let hold = (quiet || runtime::in_policy()) && runtime::clock().is_virtual();
     if hold {
         while lock(&scope.held).len() >= scope.bound {
             run_held(&scope);
@@ -473,10 +476,10 @@ fn unacquire(scope: &StartScope, hold: bool) {
     }
 }
 
-/// A task that quiet code started under virtual time and its statement holds (#1545, `spec/27
-/// §7` rule 4): how to start it at the front of the queue, its end, which the task that runs it
-/// waits for, and, should it never start, the reply rights it was given and the run's count of
-/// live tasks, which its drop settles.
+/// A task that quiet code, or code inside a policy call, started under virtual time and its
+/// statement holds (#1545, `spec/27 §7` rule 4): how to start it at the front of the queue, its
+/// end, which the task that runs it waits for, and, should it never start, the reply rights it
+/// was given and the run's count of live tasks, which its drop settles.
 pub(crate) struct Held {
     launch: Option<Box<dyn FnOnce() -> bool + Send>>,
     ran: Arc<sched::Ended>,
@@ -543,6 +546,11 @@ pub(crate) fn at_switch() {
 /// progress.
 pub(crate) fn run_held_at_switch(ending: Option<&Arc<StartScope>>) {
     if !holding() || !runtime::clock().is_virtual() || !una_sys::coroutine::inside() {
+        return;
+    }
+    // Inside a policy call none runs at a switch: those held before it wait for one outside it
+    // (`spec/27 §8` rule 2).
+    if runtime::in_policy() {
         return;
     }
     loop {
@@ -647,8 +655,8 @@ fn started(
     });
     if let Some((ended, stopped, depth, path, raised)) = ended {
         // The rights the task still holds: `500` when it returned or ended alone past its
-        // depth, `503` when it was cancelled, cut or stopped; their `unanswered` events come
-        // before the event that ends the task (ADR 0123 rule 4.5).
+        // depth, `503` when it was cancelled, cut or stopped. They are answered
+        // before the event that ends the task, and append none (ADR 0123 rule 4.5).
         let status = if stopped_task && !depth {
             crate::serve::STOPPED
         } else {

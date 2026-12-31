@@ -1,0 +1,7 @@
+ita via_site_policy_race_public
+  version 0.1.0
+  edition 0.5
+
+trusted
+  first
+  release

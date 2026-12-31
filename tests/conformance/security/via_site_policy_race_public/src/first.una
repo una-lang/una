@@ -1,0 +1,24 @@
+trusted module first
+
+pub policy shown
+  from Int
+  to Int
+  via sends
+  purpose "a test"
+  owner tests
+
+const held: Int = 3
+
+count(n: Int) -> Int
+=
+  var t = 0
+  for i in 0..<n
+    t = if t > 1000 then 0 else t + 1
+  t
+
+sends(k: Int) -> Int
+=
+  for i in 0..<held
+    const u = count(100)
+    unit
+  0

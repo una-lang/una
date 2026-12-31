@@ -112,6 +112,16 @@ impl Checker<'_, '_, '_> {
         matches!(self.ctx.rl, Rl::Clause | Rl::Reflect)
     }
 
+    /// Whether the expression being checked is a term of the refinement language that states a
+    /// fact and never runs: a `where`, `requires` or `ensures` clause, the condition of an
+    /// operation, a measure, or the body of a `reflect` predicate. The verifier reads it whole,
+    /// as a formula over the bases of its types (`spec/09 §2`, `spec/12 §4`): a predicate called
+    /// in it is unfolded there, total, and its parameter's refinement is neither owed by the
+    /// argument nor known of it. The predicate of `checked` runs, so it is not one.
+    pub(crate) fn states(&self) -> bool {
+        self.exact_integers() && !self.ctx.runs
+    }
+
     /// `ty` as a clause reads the result of an operation or a literal: `Int` in place of a
     /// fixed-width type, its unit and its label kept (`spec/18 §2` rule 4, `spec/25 §6` rule
     /// 1). Outside a clause, and for any other type, `ty` itself.
@@ -123,8 +133,9 @@ impl Checker<'_, '_, '_> {
         if !matches!(resolved.magnitude(), Ty::Fixed(_)) {
             return ty;
         }
-        let label = resolved.top_label();
-        Ty::Int.in_unit(resolved.unit()).with_label(&label)
+        Ty::Int
+            .in_unit(resolved.unit())
+            .with_label(&self.top_of(&ty))
     }
 
     /// The type of `expr`, checked as `ty`, where it stands: in a clause, only an expression

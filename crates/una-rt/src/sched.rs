@@ -816,7 +816,16 @@ pub(crate) fn resume_turn((turn, turns): (u32, u64)) -> bool {
 /// after [`TURN_CHECKS`] check points under virtual time, or once the turn has reached its own
 /// end under the real clock (`Worker::turn_ends`), whatever raised the word: one atomic load
 /// and one clock read, O(1). The task then yields at the slow path ([`yield_due`]).
+///
+/// Under virtual time a check point inside the call of a policy neither counts nor ends the
+/// turn, so what a `via` does moves no other task, as in the interpreter (`spec/27 §8` rule 2).
+/// The real clock keeps its slice there.
 pub(crate) fn turn_due() -> bool {
+    if counting() && crate::runtime::in_policy() {
+        DUE.with(|cell| cell.set(false));
+        HELD_DUE.with(|cell| cell.set(false));
+        return false;
+    }
     let over = if counting() {
         let checks = TURN.with(|turn| {
             let checks = turn.get().saturating_add(1);

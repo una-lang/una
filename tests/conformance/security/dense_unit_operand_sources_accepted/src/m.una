@@ -1,0 +1,96 @@
+-- test: the elements of a product of two arrays with units carry the labels of both operands' elements wherever an operand comes from: parentheses, a generic function, a field, an operator, a category, a lambda, a loop, and a value that a type parameter's values decide, accepted in a result with them
+-- spec: spec/29 §17
+-- expect: ok
+module m
+
+pub measure Meter
+
+pub measure Second
+
+pub kind Pair
+  left: Array[F64 of Second]
+  right: Array[secret F64 of Second]
+
+same[T](x: T) -> T = x
+
+in_parentheses(a: Array[F64 of Meter],
+  k: Array[secret F64 of Second]
+) -> Array[secret F64 of Meter * Second]
+  requires a.len == k.len
+=
+  a.multiply_elements(by: (k))
+
+generic_argument(a: Array[F64 of Meter], k: Array[secret F64 of Second],
+  z: Array[F64 of Meter * Second]
+) -> Array[secret F64 of Meter * Second]
+=
+  const x = same(k)
+  if a.len == x.len then a.multiply_elements(by: x) else z
+
+generic_receiver(a: Array[secret F64 of Meter], k: Array[F64 of Second],
+  z: Array[F64 of Meter * Second]
+) -> Array[secret F64 of Meter * Second]
+=
+  const x = same(a)
+  if x.len == k.len then x.multiply_elements(by: k) else z
+
+of_field(a: Array[F64 of Meter], p: Pair) -> Array[secret F64 of Meter * Second]
+  requires a.len == p.right.len
+=
+  a.multiply_elements(by: p.right)
+
+of_other_field(a: Array[F64 of Meter], p: Pair) -> Array[F64 of Meter * Second]
+  requires a.len == p.left.len
+=
+  a.multiply_elements(by: p.left)
+
+scaled(a: Array[F64 of Meter],
+  k: Array[secret F64 of Second]
+) -> secret Array[secret F64 of Meter * Second]
+  requires a.len == k.len
+=
+  const twice = 2.0 * k
+  a.multiply_elements(by: twice)
+
+with_category(a: Array[F64 of Meter],
+  k: Array[confidential[PII] F64 of Second]
+) -> Array[confidential[PII] F64 of Meter * Second]
+  requires a.len == k.len
+=
+  a.multiply_elements(by: k)
+
+in_a_lambda(ns: List[secret F64 of Second]) -> List[Array[secret F64 of Meter * Second]] = ns.map(each: fn(n) -> product(n))
+
+product(n: secret F64 of Second) -> Array[secret F64 of Meter * Second]
+=
+  const meter: F64 of Meter = 1.0
+  const a = array_filled(length: 2, value: meter)
+  const k = array_filled(length: 2, value: n)
+  a.multiply_elements(by: k)
+
+of_lambda(k: secret F64 of Second) -> List[Array[secret F64 of Meter * Second]]
+=
+  const meter: F64 of Meter = 1.0
+  [meter].map(each: fn(x) -> array([x]).multiply_elements(by: array([k])))
+
+in_a_loop(ns: List[secret F64 of Second]) -> secret F64 of Meter * Second
+=
+  const meter: F64 of Meter = 1.0
+  var total: secret F64 of Meter * Second = 0.0
+  for n in ns
+    const k = array_filled(length: 2, value: n)
+    total = total + array_filled(length: 2, value: meter).multiply_elements(by: k).sum()
+  total
+
+decided[T: Eq](x: T, y: T, a: Array[F64 of Meter]) -> Array[F64 of Meter * Second]
+=
+  const one: F64 of Second = 1.0
+  const two: F64 of Second = 2.0
+  const w = if x == y then one else two
+  a.multiply_elements(by: array_filled(length: a.len, value: w))
+
+decided_by_caller(x: secret Int,
+  a: Array[F64 of Meter]
+) -> Array[secret F64 of Meter * Second] = decided(x, y: 1, a: a)
+
+undecided(x: Int, a: Array[F64 of Meter]) -> Array[F64 of Meter * Second] = decided(x, y: 1, a: a)

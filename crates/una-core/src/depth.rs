@@ -10,7 +10,7 @@
 
 use una_syntax::Span;
 
-use crate::{Bound, Expr, LoopSource, Rhs};
+use crate::{Bound, Expr, LoopSource, Rhs, Source};
 
 /// The deepest nesting of Core expressions a body may have: 2^17, eight times the 16,000
 /// statements that the project's scaling tests check and run in one body. Every thread that
@@ -152,7 +152,7 @@ pub fn position(mut expr: &Expr) -> Option<Span> {
 }
 
 /// The position of `expr` in the source, when it has one of its own.
-fn span_of(expr: &Expr) -> Option<Span> {
+pub(crate) fn span_of(expr: &Expr) -> Option<Span> {
     match expr {
         Expr::Atom { span, .. }
         | Expr::Let { span, .. }
@@ -171,6 +171,87 @@ fn span_of(expr: &Expr) -> Option<Span> {
         | Expr::Unreachable { span, .. } => Some(*span),
         Expr::If { .. } | Expr::Case { .. } | Expr::Handle { .. } | Expr::With { .. } => None,
     }
+}
+
+/// Calls `push` with every position that `expr` and what is nested in it have in the source.
+/// Iterative: O(size of `expr`) time, on the heap.
+pub fn spans(expr: &Expr, push: &mut dyn FnMut(Span)) {
+    let mut stack = vec![expr];
+    while let Some(expr) = stack.pop() {
+        span_of(expr).into_iter().for_each(&mut *push);
+        match expr {
+            Expr::Let { value, .. } => {
+                if let Bound::Rhs(rhs) = value.as_ref() {
+                    rhs_spans(rhs, push);
+                }
+            }
+            Expr::Loop { source, .. } | Expr::TogetherFor { source, .. } => match source.as_ref() {
+                LoopSource::Until { decreases, .. } => push(*decreases),
+                LoopSource::Ever { within } => within.iter().for_each(|(_, span)| push(*span)),
+                LoopSource::List(_) | LoopSource::Range { .. } => {}
+            },
+            Expr::Tasks { bound, .. } => bound.iter().for_each(|(_, span)| push(*span)),
+            Expr::Fail { arg_spans, .. } => arg_spans.iter().copied().for_each(&mut *push),
+            Expr::Within { deadline_span, .. } => push(*deadline_span),
+            Expr::With {
+                source: Source::Handler {
+                    arg_spans, span, ..
+                },
+                ..
+            } => {
+                push(*span);
+                arg_spans.iter().copied().for_each(&mut *push);
+            }
+            Expr::Atom { .. }
+            | Expr::LetTuple { .. }
+            | Expr::Exit { .. }
+            | Expr::Together { .. }
+            | Expr::FirstOf { .. }
+            | Expr::Start { .. }
+            | Expr::Quiet { .. }
+            | Expr::If { .. }
+            | Expr::Case { .. }
+            | Expr::Handle { .. }
+            | Expr::Attempt { .. }
+            | Expr::With {
+                source: Source::Rebind(_),
+                ..
+            }
+            | Expr::Unreachable { .. } => {}
+        }
+        children(expr, &mut |child| stack.push(child));
+    }
+}
+
+/// The positions that `rhs` itself has.
+fn rhs_spans(rhs: &Rhs, push: &mut dyn FnMut(Span)) {
+    let args: &[Span] = match rhs {
+        Rhs::Prim {
+            arg_spans, span, ..
+        }
+        | Rhs::Call {
+            arg_spans, span, ..
+        }
+        | Rhs::Apply {
+            arg_spans, span, ..
+        }
+        | Rhs::Op {
+            arg_spans, span, ..
+        }
+        | Rhs::Checked {
+            arg_spans, span, ..
+        } => {
+            push(*span);
+            arg_spans
+        }
+        Rhs::Declassify { arg_span, span, .. } => {
+            push(*span);
+            std::slice::from_ref(arg_span)
+        }
+        Rhs::Construct { arg_spans, .. } => arg_spans,
+        Rhs::Atom(_) | Rhs::Tuple(_) | Rhs::Field { .. } | Rhs::List(_) | Rhs::Lambda { .. } => &[],
+    };
+    args.iter().copied().for_each(push);
 }
 
 #[cfg(test)]

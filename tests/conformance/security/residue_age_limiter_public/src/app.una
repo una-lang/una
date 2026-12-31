@@ -1,0 +1,52 @@
+-- test: work on `public` data comes between a race that makes a request and a `limiter`: accepted
+-- spec: spec/27 §10
+-- expect: ok
+module app
+
+import std.host (Console)
+import std.limit (Limit, limiter)
+import std.time (second)
+
+count(n: Int) -> Int
+=
+  var t = 0
+  for i in 0..<n
+    t = if t > 1000 then 0 else t + 1
+  t
+
+spin(n: Int) -> Int
+=
+  var t: Int = 0
+  for i in 0..<n
+    t = if t > 1000 then 0 else t + 1
+  t
+
+fetch(n: Int) -> internal Int
+  uses @http: Http[get]
+=
+  const r = attempt @http.get("https://api.example.com/{n}", headers: [], key_name: None)
+  if r.is_ok() then 1 else 0
+
+raced() -> Int
+  uses @http: Http[get]
+=
+  const x = first of
+    count(1000)
+    fetch(1)
+  0
+
+paced() -> internal Bool
+  uses @gate: Limit[acquire]
+=
+  const got = attempt @gate.acquire()
+  got.is_ok()
+
+pub main() -> Unit
+  uses @console: Console[print]
+  uses @http: Http[get]
+=
+  const key: Int = 9
+  const a = raced()
+  const spent = spin(key)
+  const ok: internal Bool = paced() with @gate = limiter(at_most: 1, per: second, waiting: 0)
+  @console.print("done")

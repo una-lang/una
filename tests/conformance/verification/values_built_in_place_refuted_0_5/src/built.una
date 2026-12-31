@@ -1,0 +1,69 @@
+-- test: a constructor or a list written in a field of a type parameter is refused where the whole value goes, one in another field at its own place, and a join has no refinement that one branch lacks (edition 0.5)
+-- spec: spec/12 §3
+-- expect: error U5001 at src/built.una:35:66
+-- expect: error U5001 at src/built.una:37:73
+-- expect: error U5001 at src/built.una:39:65
+-- expect: error U5001 at src/built.una:41:69
+-- expect: error U5001 at src/built.una:43:72
+-- expect: error U5001 at src/built.una:47:42
+-- expect: error U5001 at src/built.una:53:5
+-- expect: error U5001 at src/built.una:57:90
+-- expect: error U5001 at src/built.una:57:97
+-- expect: error U5001 at src/built.una:59:54
+-- expect: error U5001 at src/built.una:69:8
+module built
+
+pub kind Pos = Int where it > 0
+
+pub kind Big = Int where it > 10
+
+pub kind Ten = Int where it > 100
+
+pub kind Pick = Left | Right
+
+pub kind Box[T]
+  item: T
+
+pub kind Duo[T, U]
+  one: T
+  other: U
+
+pub kind Own[T]
+  held: Option[fn(Big) -> Int]
+  item: T
+
+pub in_a_box(f: fn(Big) -> Int) -> Box[Option[fn(Pos) -> Int]] = Box(item: Some(f))
+
+pub in_a_list(f: fn(Big) -> Int) -> List[Box[Option[fn(Pos) -> Int]]] = [Box(item: Some(f))]
+
+pub a_list(f: fn(Big) -> Int) -> Option[List[fn(Pos) -> Int]] = Some([f, f])
+
+pub deeper(f: fn(Big) -> Int) -> Box[Option[Box[fn(Pos) -> Int]]] = Box(item: Some(Box(item: f)))
+
+pub in_a_pair(f: fn(Big) -> Int) -> Duo[Option[fn(Pos) -> Int], Int] = Duo(one: Some(f), other: 1)
+
+pub bound(f: fn(Big) -> Int) -> Int
+=
+  const r: Box[Option[fn(Pos) -> Int]] = Box(item: (Some(f)))
+  1
+
+pub in_a_branch(c: Bool, f: fn(Big) -> Int) -> Box[Option[fn(Pos) -> Int]]
+=
+  if c
+    Box(item: Some(f))
+  else
+    Box(item: None)
+
+pub later(c: Bool, f: fn(Big) -> Int) -> fn(Int) -> fn(Pos) -> Int = fn(q) -> (if c then f else f)
+
+pub fixed(g: fn(Ten) -> Int) -> Own[Int] = Own(held: Some(g), item: 1)
+
+need(n: Big) -> Int = n
+
+pub one_kind_of_two(c: Bool, x: Big, y: Pos) -> Int
+=
+  const r = if c
+    x
+  else
+    y
+  need(r)

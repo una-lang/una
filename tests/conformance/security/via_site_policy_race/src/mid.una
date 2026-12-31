@@ -1,0 +1,5 @@
+module mid
+
+import first (shown)
+
+pub asked(n: Int) -> Int = shown(n)

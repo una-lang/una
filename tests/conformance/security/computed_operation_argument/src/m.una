@@ -1,0 +1,28 @@
+-- test: an operation reads the labels of an argument whose type comes from a generic function or a lambda, U4003 at one above what it accepts
+-- spec: spec/07 §7
+-- expect: error U4003 at src/m.una:17:13
+-- expect: error U4003 at src/m.una:22:17
+-- expect: error U4003 at src/m.una:28:15
+module m
+
+pub capability Sink
+  op put(x: Int) -> Unit
+  op put_all(xs: List[Int]) -> Unit
+
+same[T](x: T) -> T = x
+
+stored(k: secret Int) -> Unit
+  uses @sink: Sink[put]
+=
+  @sink.put(same(k))
+
+stored_all(k: secret Int) -> Unit
+  uses @sink: Sink[put_all]
+=
+  @sink.put_all([same(k)])
+
+stored_in_a_loop(ks: List[secret Int]) -> Unit
+  uses @sink: Sink[put]
+=
+  for k in same(ks)
+    @sink.put(same(k))

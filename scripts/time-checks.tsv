@@ -18,6 +18,7 @@ performance	crates/una-check/tests/handler_timing_scaling.rs	*	scaling bounds th
 performance	crates/una-check/tests/install_scaling.rs	*	scaling bounds through assert_growth; warns until 1.0.0 through the policy of crates/una-cli/tests/common/timing.rs
 performance	crates/una-check/tests/limit_scaling.rs	*	scaling bounds through assert_growth; warns until 1.0.0 through the policy of crates/una-cli/tests/common/timing.rs
 performance	crates/una-check/tests/quiet_scaling.rs	*	scaling bounds through assert_growth; warns until 1.0.0 through the policy of crates/una-cli/tests/common/timing.rs
+performance	crates/una-check/tests/run_chain_scaling.rs	*	scaling bounds through assert_growth; warns until 1.0.0 through the policy of crates/una-cli/tests/common/timing.rs
 performance	crates/una-check/tests/start_cancel_scaling.rs	*	scaling bounds through assert_growth; warns until 1.0.0 through the policy of crates/una-cli/tests/common/timing.rs
 performance	crates/una-check/tests/start_reach_scaling.rs	*	scaling bounds through assert_growth; warns until 1.0.0 through the policy of crates/una-cli/tests/common/timing.rs
 performance	crates/una-check/tests/task_depth_scaling.rs	*	scaling bounds through assert_growth; warns until 1.0.0 through the policy of crates/una-cli/tests/common/timing.rs
@@ -175,6 +176,10 @@ hard-timeout	crates/una-interp/src/stopping.rs	a_local_request_brings_the_hard_s
 hard-timeout	crates/una-interp/src/stopping.rs	a_second_request_brings_the_hard_stop_at_once	a deadline of the product that must fire, or a guard against a hang; blocking
 hard-timeout	crates/una-interp/src/stopping.rs	a_grace_period_of_zero_counts_as_one_second	a deadline of the product that must fire, or a guard against a hang; blocking
 hard-timeout	crates/una-interp/src/stopping.rs	assert_ends_at_its_instant	a deadline of the product that must fire, or a guard against a hang; blocking
+hard-timeout	crates/una-interp/src/tasks.rs	a_policy_call_gives_way_after_its_time_and_goes_on_in_a_turn_of_its_own	the end of a turn inside a policy call, on a clock that the test moves by hand
+hard-timeout	crates/una-interp/src/tasks.rs	a_task_held_before_a_policy_call_runs_at_no_switch_inside_it	the end of a turn inside a policy call, on a clock that the test moves by hand
+hard-timeout	crates/una-interp/src/tasks.rs	the_time_of_a_policy_call_counts_only_while_another_task_is_ready	the end of a turn inside a policy call, on a clock that the test moves by hand
+hard-timeout	crates/una-interp/src/tasks.rs	the_time_of_the_policy_calls_of_one_turn_adds_up_without_what_lies_between	the end of a turn inside a policy call, on a clock that the test moves by hand
 hard-timeout	crates/una-itaty/src/http.rs	a_trickling_body_loses_its_slot_after_the_idle_timeout	a deadline of the product that must fire, or a guard against a hang; blocking
 hard-timeout	crates/una-itaty/src/http.rs	a_slow_reader_loses_its_connection_past_the_first_write_timeout	a deadline of the product that must fire, or a guard against a hang; blocking
 hard-timeout	crates/una-itaty/src/http.rs	held	a deadline of the product that must fire, or a guard against a hang; blocking

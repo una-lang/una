@@ -8,6 +8,7 @@ use una_syntax::{FileId, SourceDb, Span};
 
 use super::flow::{Violation, flow_violation};
 use super::label::Label;
+use super::reader::LabelReader;
 use super::ty::{
     Dense, Flagged, Flags, FnRefinements, FnTy, FnUse, KindLabels, Refinement, Shared, Ty, starred,
 };
@@ -80,7 +81,7 @@ fn old_raise_deep(ty: &Ty, label: &Label) -> Ty {
         }
         other => other.clone(),
     };
-    inner.with_label(&ty.top_label().join(label))
+    inner.with_label(&ty.kept_label().join(label))
 }
 
 fn old_map_labels(ty: &Ty, f: &dyn Fn(&Label) -> Label) -> Ty {
@@ -167,12 +168,12 @@ fn old_op_parameter(ty: &Ty, positive: bool, top: &Label, kinds: &KindLabels) ->
     if positive {
         inner.with_label(top)
     } else {
-        inner.with_label(&ty.top_label())
+        inner.with_label(&ty.kept_label())
     }
 }
 
 fn old_combine(a: &Ty, b: &Ty, join: bool, kinds: &KindLabels) -> Ty {
-    let (la, lb) = (a.top_label(), b.top_label());
+    let (la, lb) = (a.kept_label(), b.kept_label());
     let label = if join { la.join(&lb) } else { la.meet(&lb) };
     let base = match (a.unlabeled(), b.unlabeled()) {
         (Ty::Never, other) | (other, Ty::Never) => return other.clone().with_label(&label),
@@ -413,7 +414,7 @@ fn every_fast_path_gives_the_value_the_rebuilding_operation_gave() {
         for join in [true, false] {
             for (a, b) in [(&ty, &ty), (&ty, &other), (&other, &ty)] {
                 assert_eq!(
-                    dump(&combine(a, b, join, &kinds)),
+                    dump(&combine(a, b, join, &kinds, LabelReader::Recorded)),
                     dump(&old_combine(a, b, join, &kinds)),
                     "case {case}, combine {a:?} with {b:?}"
                 );
@@ -451,14 +452,14 @@ fn function_types_that_differ_only_in_refinements_are_never_taken_for_each_other
     assert_eq!(a, b, "`==` ignores refinements");
     for join in [true, false] {
         for (x, y) in [(&a, &b), (&b, &a), (&a, &a)] {
-            let new = combine(x, y, join, &kinds);
+            let new = combine(x, y, join, &kinds, LabelReader::Recorded);
             assert_eq!(dump(&new), dump(&old_combine(x, y, join, &kinds)));
         }
     }
-    let joined = combine(&a, &b, true, &kinds);
+    let joined = combine(&a, &b, true, &kinds, LabelReader::Recorded);
     assert_ne!(dump(&joined), dump(&a), "the join changes the refinements");
     assert!(
-        combine(&a, &a, true, &kinds).same(&a),
+        combine(&a, &a, true, &kinds, LabelReader::Recorded).same(&a),
         "a node joined with itself is itself"
     );
 }
@@ -476,7 +477,13 @@ fn an_operation_that_changes_nothing_returns_its_input() {
         ty.substitute(&[]),
         ty.map_labels(&|l: &Label| l.clone()),
         ty.raise_deep(&Label::public()),
-        combine(&ty, &ty, true, &KindLabels::default()),
+        combine(
+            &ty,
+            &ty,
+            true,
+            &KindLabels::default(),
+            LabelReader::Recorded,
+        ),
     ] {
         assert!(same.same(&ty), "{same:?}");
     }
@@ -528,7 +535,7 @@ fn a_function_node_with_two_uses_of_one_capability_is_rebuilt_when_met_with_itse
         refinements: FnRefinements::default(),
     }));
     let kinds = KindLabels::default();
-    let met = combine(&f, &f, true, &kinds);
+    let met = combine(&f, &f, true, &kinds, LabelReader::Recorded);
     assert_eq!(dump(&met), dump(&old_combine(&f, &f, true, &kinds)));
     assert!(!met.same(&f));
 }
@@ -846,7 +853,7 @@ fn instantiating_a_refined_type_parameter_puts_the_argument_label_outside_the_re
     let Ty::List(element) = &result else {
         panic!("{result:?}");
     };
-    assert_eq!(element.top_label(), secret(), "{result:?}");
+    assert_eq!(element.kept_label(), secret(), "{result:?}");
     assert!(matches!(element.unlabeled(), Ty::Int), "{result:?}");
     assert!(element.refinements().is_some(), "{result:?}");
     // A labeled position over the refinement joins both labels, its refinements kept once.
@@ -854,7 +861,7 @@ fn instantiating_a_refined_type_parameter_puts_the_argument_label_outside_the_re
     let declared = Ty::Refined(any(), Shared::new(Ty::Param(0))).with_label(&labeled);
     let result = declared.substitute(&args);
     assert!(!label_under_refinement(&result), "{result:?}");
-    assert_eq!(result.top_label(), labeled.join(&secret()), "{result:?}");
+    assert_eq!(result.kept_label(), labeled.join(&secret()), "{result:?}");
     let Ty::Labeled(_, inner) = &result else {
         panic!("{result:?}");
     };
@@ -869,7 +876,7 @@ fn the_symbolic_label_of_a_refined_type_parameter_is_outside_the_refinement() {
     let declared = Ty::Refined(any(), Shared::new(Ty::Param(0)));
     let result = declared.symbolic(&["T".to_owned()]);
     assert!(!label_under_refinement(&result), "{result:?}");
-    assert_eq!(result.top_label(), Label::symbol("T"), "{result:?}");
+    assert_eq!(result.kept_label(), Label::symbol("T"), "{result:?}");
 }
 
 #[test]
@@ -877,7 +884,7 @@ fn a_solved_variable_under_a_refinement_brings_its_label_outside() {
     let declared = Ty::Refined(any(), Shared::new(Ty::Var(0)));
     let result = declared.replace_vars(&|_| Ty::Int.with_label(&secret()));
     assert!(!label_under_refinement(&result), "{result:?}");
-    assert_eq!(result.top_label(), secret(), "{result:?}");
+    assert_eq!(result.kept_label(), secret(), "{result:?}");
     // Resolving a type that holds the shape already puts it in normal form.
     let odd = Ty::List(Shared::new(Ty::Refined(
         any(),
@@ -899,11 +906,11 @@ fn a_label_under_a_refinement_is_read_as_the_label_of_its_position() {
         any(),
         Shared::new(Ty::Labeled(secret(), Shared::new(Ty::Int))),
     );
-    assert_eq!(odd.top_label(), secret());
+    assert_eq!(odd.kept_label(), secret());
     assert!(matches!(odd.unlabeled(), Ty::Int), "{odd:?}");
     assert!(
         Ty::Refined(any(), Shared::new(Ty::Int))
-            .top_label()
+            .kept_label()
             .is_public()
     );
 }
@@ -921,20 +928,20 @@ fn a_label_under_the_refinement_of_a_labeled_position_joins_the_outer_label() {
         )),
     );
     assert!(!odd.flags().normal, "{odd:?}");
-    assert_eq!(odd.top_label(), outer.join(&secret()), "{odd:?}");
+    assert_eq!(odd.kept_label(), outer.join(&secret()), "{odd:?}");
     assert!(matches!(odd.unlabeled(), Ty::Int), "{odd:?}");
     assert!(odd.refinements().is_some(), "{odd:?}");
     // The normal form keeps reading its one label.
     let normal = Ty::Refined(any(), Shared::new(Ty::Int)).with_label(&outer);
-    assert_eq!(normal.top_label(), outer, "{normal:?}");
+    assert_eq!(normal.kept_label(), outer, "{normal:?}");
     assert!(matches!(normal.unlabeled(), Ty::Int), "{normal:?}");
     // Resolving and mapping the shape put it in normal form, both labels kept outside.
     let resolved = Vars::default().resolve_shape(&odd);
     assert!(!label_under_refinement(&resolved), "{resolved:?}");
-    assert_eq!(resolved.top_label(), outer.join(&secret()), "{resolved:?}");
+    assert_eq!(resolved.kept_label(), outer.join(&secret()), "{resolved:?}");
     let mapped = odd.map_labels(&|l: &Label| l.clone());
     assert!(!label_under_refinement(&mapped), "{mapped:?}");
-    assert_eq!(mapped.top_label(), outer.join(&secret()), "{mapped:?}");
+    assert_eq!(mapped.kept_label(), outer.join(&secret()), "{mapped:?}");
 }
 
 #[test]
@@ -946,7 +953,7 @@ fn the_head_of_a_refined_solved_variable_brings_its_label_outside() {
     vars.solve(var, Ty::Int.with_label(&secret()));
     let head = vars.head(&Ty::Refined(any(), Shared::new(Ty::Var(var))));
     assert!(!label_under_refinement(&head), "{head:?}");
-    assert_eq!(head.top_label(), secret(), "{head:?}");
+    assert_eq!(head.kept_label(), secret(), "{head:?}");
     assert!(head.refinements().is_some(), "{head:?}");
 }
 
@@ -956,7 +963,7 @@ fn relabeling_a_refined_position_with_a_labeled_result_keeps_both_labels_outside
     let before = Ty::Refined(any(), Shared::new(Ty::Int)).with_label(&outer);
     let after = before.relabeled(Ty::Int.with_label(&secret()), &outer);
     assert!(!label_under_refinement(&after), "{after:?}");
-    assert_eq!(after.top_label(), outer.join(&secret()), "{after:?}");
+    assert_eq!(after.kept_label(), outer.join(&secret()), "{after:?}");
     assert!(after.refinements().is_some(), "{after:?}");
 }
 
@@ -966,7 +973,12 @@ fn the_joins_of_the_labels_of_a_type_star_its_symbolic_labels() {
     // `T`, or a condition, whatever positions its labels come from.
     let kinds = kinds();
     let value = || Ty::Param(0).with_label(&Label::symbol("T"));
-    let of = |ty: Ty| (ty.deep_label(&kinds), ty.every_label(&kinds));
+    let of = |ty: Ty| {
+        (
+            ty.deep_label(&kinds, LabelReader::Recorded),
+            ty.every_label(&kinds, LabelReader::Recorded),
+        )
+    };
     let starred = Label::symbol("T*");
     let data = [
         value(),
@@ -1007,9 +1019,9 @@ fn both_ways(
         return None;
     }
     let (from, to) = if covariant {
-        (found.top_label(), expected.top_label())
+        (found.kept_label(), expected.kept_label())
     } else {
-        (expected.top_label(), found.top_label())
+        (expected.kept_label(), found.kept_label())
     };
     if !super::flow::below(&from, &to, top) {
         return Some(Violation {
@@ -1127,7 +1139,14 @@ fn a_flow_finds_the_violation_that_comparing_both_ways_at_every_level_finds() {
     for case in 0..6000 {
         let (found, expected) = two_of_one_shape(&mut random, 7);
         for covariant in [true, false] {
-            let one = flow_violation(&found, &expected, covariant, &top, &kinds);
+            let one = flow_violation(
+                &found,
+                &expected,
+                covariant,
+                &top,
+                &kinds,
+                LabelReader::Recorded,
+            );
             let two = both_ways(&found, &expected, covariant, false, &top, &kinds);
             assert_eq!(
                 format!("{one:?}"),
@@ -1165,6 +1184,7 @@ fn a_flow_between_deeply_nested_invariant_arguments_ends() {
             true,
             &secret(),
             &kinds,
+            LabelReader::Recorded,
         )
         .map(|violation| (violation.from, violation.to))
     };

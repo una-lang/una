@@ -17,6 +17,7 @@ use std::io::{self, Write};
 use std::path::{Path, PathBuf};
 
 use serde::Serialize;
+use una_check::types::PendingObligation;
 use una_diag::{Code, Diagnostic, Domain, Edit, ObligationKind, Position, Repair, in_output_order};
 use una_project::{Edition, Format, LoadError};
 use una_syntax::{Interner, SourceDb};
@@ -253,7 +254,7 @@ fn fix_with(
             Ok(package) => package,
             Err(stop) => return end(stop, Written::NOTHING, &options, stdout, stderr),
         };
-        let (diagnostics, program) = match analyzed(&package, served.as_deref()) {
+        let (diagnostics, program, pending) = match analyzed(&package, served.as_deref()) {
             Ok(analyzed) => analyzed,
             Err(stopped) => {
                 writeln!(stderr, "error: {stopped}")?;
@@ -270,14 +271,19 @@ fn fix_with(
             && options.tier == Tier::One
             && (!program.condition_edits.is_empty() || restores_locks(&program))
         {
-            let found =
-                match verification::tier_one_served(&package, &program, &options.solving, None) {
-                    Ok(found) => found.diagnostics,
-                    Err(stopped) => {
-                        writeln!(stderr, "error: {stopped}")?;
-                        return Ok(ExitStatus::Usage);
-                    }
-                };
+            let found = match verification::tier_one_served(
+                &package,
+                &program,
+                &pending,
+                &options.solving,
+                None,
+            ) {
+                Ok(found) => found.diagnostics,
+                Err(stopped) => {
+                    writeln!(stderr, "error: {stopped}")?;
+                    return Ok(ExitStatus::Usage);
+                }
+            };
             let candidates: Vec<Diagnostic> = found
                 .iter()
                 .filter(|diagnostic| tier_one_candidate(diagnostic))
@@ -423,7 +429,7 @@ fn fix_with(
         Err(stop) => return end(stop, written, &options, stdout, stderr),
     };
     // Stopped here, the run says what it wrote, as after a changed manifest.
-    let (mut diagnostics, program) = match analyzed(&package, served.as_deref()) {
+    let (mut diagnostics, program, pending) = match analyzed(&package, served.as_deref()) {
         Ok(analyzed) => analyzed,
         Err(stopped) => {
             writeln!(stderr, "error: {stopped}")?;
@@ -434,7 +440,13 @@ fn fix_with(
         diagnostics = match snapshot(&package.sources).and_then(|now| reused(checked, &now)) {
             Some(found) => found,
             None => {
-                match verification::tier_one_served(&package, &program, &options.solving, None) {
+                match verification::tier_one_served(
+                    &package,
+                    &program,
+                    &pending,
+                    &options.solving,
+                    None,
+                ) {
                     Ok(found) => found.diagnostics,
                     Err(stopped) => {
                         writeln!(stderr, "error: {stopped}")?;
@@ -509,15 +521,15 @@ fn fix_with(
     )
 }
 
-/// The diagnostics of `package` at tier 0 and its Core IR, or the error of a call of `una mcp`
-/// that was cancelled meanwhile.
+/// The diagnostics of `package` at tier 0, its Core IR and what the checker left to be proved, or
+/// the error of a call of `una mcp` that was cancelled meanwhile.
 fn analyzed(
     package: &Package,
     served: Option<&crate::mcp::Served>,
-) -> Result<(Vec<Diagnostic>, una_core::Program), LoadError> {
+) -> Result<(Vec<Diagnostic>, una_core::Program, Vec<PendingObligation>), LoadError> {
     on_large_stack(|| {
         analyze_while(package, None, &mut || crate::mcp::going(served))
-            .map(|analysis| (analysis.diagnostics, analysis.program))
+            .map(|analysis| (analysis.diagnostics, analysis.program, analysis.pending))
     })
 }
 

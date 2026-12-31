@@ -795,3 +795,19 @@ Existing codes cover the rest:
 ## Amendment (2026-11-06): the target is edition `0.5` (ADR 0139)
 
 The Target line reads: edition `0.5`, under the terms of ADR 0121 as its amendment of 2026-11-06 extends them to every preview edition. Every "edition `0.4`" of this record that names the edition its constructs exist in, including the `Map.update` of its amendment to ADR 0069, reads "edition `0.5`", and each comparison with edition `0.3` (the clashes, the edition test, rule 0's "what this record can break") is made with edition `0.4`, the edition before `0.5`. In editions `0.1` to `0.4`, `import std.collections` is U1001 at the module path, except where ADR 0139 rule 7 gives U7007 in edition `0.4`. No other rule changes.
+
+## Amendment (2026-12-29): the label of an entry given to `to_hash_map`
+
+- Status: Accepted (2026-12-29) by the Owner (decision 228). The accepted text above is unchanged; where the two differ, this amendment governs.
+- Applies to the editions that have `std.collections` (from `0.5`).
+- Adds to rule 16 and to IF3.
+
+**The problem.** `to_hash_map` takes a `List[Entry[K, V]]`. An entry can have a label of its own, beside those of its key and its value, as in a `List[secret Entry[Int, Int]]`. The record does not say where that label goes in the result.
+
+**The amendment.** An entry's own label decides which key and which value the hash map holds, so the top label of the result of `to_hash_map` covers it too: from a `List[secret Entry[Int, Int]]` it is a `secret HashMap[Int, Int]`.
+
+`spec/28 §10` rule 1 states this rule.
+
+**What changes for programs.** It is a soundness fix, stricter, with an entry of ADR 0121 rule 6. The edit: declare the map with the label of the entries.
+
+**Cost.** Part of the check of the argument, O(S) for an argument whose type has size S.

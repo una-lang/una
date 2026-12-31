@@ -1,0 +1,17 @@
+trusted module release
+
+const held: Int = 9
+
+pub policy spent
+  from Int
+  to Int
+  via works
+  purpose "a test"
+  owner tests
+
+works(k: Int) -> Int
+=
+  var t = 0
+  for i in 0..<k + held
+    t = if t > 1000 then 0 else t + 1
+  0

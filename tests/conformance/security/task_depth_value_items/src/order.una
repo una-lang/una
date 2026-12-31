@@ -1,0 +1,40 @@
+-- test: the labels of the items of a list literal and of the value of `Some`, written as the argument of a call of a function value, are in the depth floor after the call: U4002 at the `public` print after a call of a `uses of` parameter, which reaches code the checker does not see, and after a call of a kind's field, which reaches a recursion (ADR 0117 amendment of 2026-12-11, B.1 and B.2; spec/27 §8 rule 5); the twin `security/task_depth_value_items_public` is accepted
+-- spec: spec/27 §8
+-- expect: error U4002 at src/order.una:26:3
+-- expect: error U4002 at src/order.una:32:3
+module order
+
+kind Held
+  run: fn(Option[secret Int]) -> Int
+
+down(n: Int) -> Int
+=
+  if n <= 0
+    0
+  else
+    1 + down(n - 1)
+
+size(xs: List[secret Int]) -> Int = 1
+
+steps(x: Option[secret Int]) -> Int = down(3)
+
+hand(f: fn(List[secret Int]) -> Int, key: secret Int) -> Unit
+  uses of f
+  uses @console: Console[print]
+=
+  const n = f([key])
+  @console.print("hand")
+
+held(h: Held, key: secret Int) -> Unit
+  uses @console: Console[print]
+=
+  const n = h.run(Some(key))
+  @console.print("held")
+
+pub main() -> Unit
+  uses @console: Console[print]
+=
+  const key: secret Int = 90
+  tasks
+    start hand(size, key: key)
+    start held(Held(run: steps), key: key)

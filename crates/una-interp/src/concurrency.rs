@@ -91,6 +91,19 @@ pub fn chain_refused(task_depth: usize, chain: usize) -> Option<String> {
     })
 }
 
+/// The usage error of a run whose `--max-depth`, `max_depth`, is below `chain`, the deepest static
+/// chain of calls a started task of the program can make, counted from the start of the run (`E`):
+/// a started task goes no deeper than `--max-depth`, which counts the frames above its
+/// `start` too. `None` when the run may start; a program that starts no task has `chain` 0. Both
+/// engines refuse it before `main` starts, exit code 2, after [`chain_refused`]. O(1).
+pub fn run_chain_refused(max_depth: usize, chain: usize) -> Option<String> {
+    (max_depth < chain).then(|| {
+        format!(
+            "--max-depth {max_depth} is below {chain}, the deepest chain of calls that a started task of this program can make, counted from the start of the run"
+        )
+    })
+}
+
 /// The serve threads of a run that serves (ADR 0123 rule 20): `--serve-threads` from 1 to
 /// [`MAX_SERVE_THREADS`], or by default the number of the machine's cores within that range. A
 /// run that does not serve accepts the flag and uses none.
@@ -250,6 +263,21 @@ mod tests {
             chain_refused(3, 4).as_deref(),
             Some(
                 "--task-depth 3 is below 4, the deepest chain of calls a started task of this program can make"
+            )
+        );
+    }
+
+    #[test]
+    fn a_max_depth_below_the_static_chain_of_the_run_is_refused() {
+        // `--max-depth` at `E` and above is legal, one below it is a usage error that names both, and
+        // a program with no chain refuses none.
+        assert_eq!(run_chain_refused(10_000, 10_000), None);
+        assert_eq!(run_chain_refused(1, 0), None);
+        assert_eq!(run_chain_refused(14, 14), None);
+        assert_eq!(
+            run_chain_refused(13, 14).as_deref(),
+            Some(
+                "--max-depth 13 is below 14, the deepest chain of calls that a started task of this program can make, counted from the start of the run"
             )
         );
     }

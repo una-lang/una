@@ -21,6 +21,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use super::Findings;
 use super::check::Checker;
 use super::env::Env;
+use super::reader::LabelReader;
 use super::residue::Residue;
 use super::ty::{CapId, Ty};
 use una_core::Label;
@@ -268,6 +269,8 @@ pub(crate) struct UnsettledTiming {
     /// What else holds the label: the reach of a caller, or the values of a body and a
     /// handler.
     pub(crate) holder: TimingHolder,
+    /// The step of the body that computes the value ([`super::age::Trail`]).
+    pub(crate) step: Option<(usize, usize)>,
 }
 
 /// Where else a label of [`UnsettledTiming`] is joined.
@@ -302,7 +305,7 @@ struct FrameNode {
 
 /// A frame of [`TimingFrames`]: the site whose checking recorded it, by its id.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) struct TimingFrame(usize);
+pub(crate) struct TimingFrame(pub(super) usize);
 
 /// The frames of the sites a pass checked (ADR 0116 amendment of 2026-10-25, E): a tree by
 /// nesting for each body. Each item checking records goes once into the innermost open frame,
@@ -330,6 +333,15 @@ impl TimingFrames {
             self.tree.get_mut(at).and_then(|f| f.events.get_mut(index))
         {
             *own = label;
+        }
+    }
+
+    /// Joins `label` into the source that the event at `index` of the frame `at` holds.
+    pub(crate) fn raise_source(&mut self, at: usize, index: usize, label: &Label) {
+        if let Some((_, Event::Source(own, _))) =
+            self.tree.get_mut(at).and_then(|f| f.events.get_mut(index))
+        {
+            *own = own.join(label);
         }
     }
 
@@ -611,10 +623,11 @@ impl Checker<'_, '_, '_> {
             events: Vec::new(),
         });
         self.timing.push(at);
-        self.timing_record(Event::Source(
-            self.ctx.pc.clone(),
+        let event = self.timing_record_at(Event::Source(
+            self.ctx.pc.now(super::pc::Why::Timing).clone(),
             "the program counter".to_owned(),
         ));
+        self.keep_source(event);
     }
 
     /// Records `event` in the innermost open frame, if any: once, not in every open frame.
@@ -706,13 +719,10 @@ impl Checker<'_, '_, '_> {
     /// reading the variable, and the caller records it again once the declaration ends with
     /// [`Checker::defer_timing`], since the analysis keeps it. O(S).
     fn timing_label(&mut self, ty: &Ty) -> (Label, bool) {
-        if !self.vars.holds_watched(ty) {
-            return (self.deep(ty), false);
+        match self.vars.deferred_deep(ty, &self.env.kind_labels) {
+            Some(label) => (label, true),
+            None => (self.deep(ty), false),
         }
-        let saved = self.vars.set_mode(super::unify::ReadMode::Off);
-        let label = self.deep(ty);
-        self.vars.set_mode(saved);
-        (label, true)
     }
 
     /// Keeps `ty` to record its label again once the declaration ends, into the event just
@@ -722,6 +732,7 @@ impl Checker<'_, '_, '_> {
             ty: ty.clone(),
             event,
             holder,
+            step: None,
         });
     }
 
@@ -733,6 +744,9 @@ impl Checker<'_, '_, '_> {
     pub(crate) fn settle_timing(&mut self) {
         for unsettled in std::mem::take(&mut self.unsettled_timing) {
             let deep = self.deep(&unsettled.ty);
+            if let Some(at) = unsettled.step {
+                self.findings.trail.raise(at, &deep);
+            }
             let label = match unsettled.holder {
                 TimingHolder::Value { .. } => deep.concrete(),
                 TimingHolder::Reach(_) | TimingHolder::Event => deep,
@@ -845,6 +859,13 @@ impl Checker<'_, '_, '_> {
         self.parts.pop();
     }
 
+    /// Records what the code being checked runs, in its step ([`super::age::Trail`]).
+    #[inline(never)]
+    fn trail_run(&mut self, run: super::age::Run) {
+        let lambda = self.lambda_depth > 0;
+        self.findings.trail.run(run, lambda);
+    }
+
     /// Records an operation of the host's `Http` at `span`, for `L_lim` (ADR 0117 IF4).
     pub(crate) fn http_site(&mut self, span: una_syntax::Span) {
         if self.pass != super::authority::Pass::Check {
@@ -941,6 +962,7 @@ impl Checker<'_, '_, '_> {
     /// counts them. O(size of `ty`) per expression, so checking a body stays linear.
     pub(crate) fn timing_value(&mut self, ty: &Ty) {
         let (deep, deferred) = self.timing_label(ty);
+        let step = self.findings.trail.value(&deep);
         let label = deep.concrete();
         if deferred {
             // Recorded again once the declaration ends, with the final labels (#3101).
@@ -950,6 +972,9 @@ impl Checker<'_, '_, '_> {
                 handler: self.handler,
             };
             self.defer_timing(ty, event, holder);
+            if let Some(unsettled) = self.unsettled_timing.last_mut() {
+                unsettled.step = step;
+            }
         }
         if label.is_public() {
             return;
@@ -979,6 +1004,7 @@ impl Checker<'_, '_, '_> {
     /// the seed of the handler being checked.
     pub(crate) fn timing_callee(&mut self, callee: usize) {
         self.timing_record(Event::Callee(callee));
+        self.trail_run(super::age::Run::Function(callee));
         if let Some(seed) = self.handler_seed() {
             seed.callees.insert(callee);
         }
@@ -989,6 +1015,7 @@ impl Checker<'_, '_, '_> {
     /// handler being checked.
     pub(crate) fn timing_op(&mut self, capability: CapId, op: &str) {
         self.timing_record(Event::Op(capability, op.to_owned()));
+        self.trail_run(super::age::Run::Op(capability, op.to_owned()));
         if let Some(seed) = self.handler_seed() {
             seed.ops.insert((capability, op.to_owned()));
         }
@@ -1009,6 +1036,7 @@ impl Checker<'_, '_, '_> {
     /// the handler being checked (#1436).
     pub(crate) fn timing_value_call(&mut self) {
         self.timing_record(Event::ValueCall);
+        self.trail_run(super::age::Run::Value);
         if let Some(seed) = self.handler_seed() {
             seed.value_call = true;
         }
@@ -1024,6 +1052,7 @@ impl Checker<'_, '_, '_> {
             self.findings.opaque_applies.insert((current, callee));
         }
         self.timing_record(Event::Opaque(callee));
+        self.trail_run(super::age::Run::Value);
         if let Some(seed) = self.handler_seed() {
             seed.opaque_applies.insert(callee);
         }
@@ -1115,7 +1144,11 @@ pub(crate) struct LimitLabels {
 /// included, by Tarjan's algorithm, iteratively: a component is complete only after every
 /// component it reaches, so its value is its members' `local` joined with the values of the
 /// components it reaches. O(nodes + edges) joins.
-fn close<T: Clone>(succ: &[Vec<usize>], local: &[T], join: impl Fn(&T, &T) -> T) -> Vec<T> {
+pub(crate) fn close<T: Clone>(
+    succ: &[Vec<usize>],
+    local: &[T],
+    join: impl Fn(&T, &T) -> T,
+) -> Vec<T> {
     let n = succ.len();
     let mut index = vec![usize::MAX; n];
     let mut low = vec![0usize; n];
@@ -1247,12 +1280,15 @@ fn close<T: Clone>(succ: &[Vec<usize>], local: &[T], join: impl Fn(&T, &T) -> T)
 /// the caller's own label. Reach, `conc` and the ancestors keep the edge to `Λ`.
 pub(crate) struct Graph {
     /// The successors of each node.
-    succ: Vec<Vec<usize>>,
+    pub(crate) succ: Vec<Vec<usize>>,
+    /// The edges of labels (see above), which `down` is closed over: a lambda's code where it is
+    /// written, and `Λ` only from a call of a function value.
+    pub(crate) calls: Vec<Vec<usize>>,
     /// What each node adds to `down` itself: `⊤` for a function or a handler that calls a
     /// function value or applies a prelude function such as `map` to an argument whose code is
     /// not known at the call, and for `Λ` (IF5 item 4, #1023, #2542), a handler's parameters,
     /// an operation's `ρ`.
-    local: Vec<Label>,
+    pub(crate) local: Vec<Label>,
     /// The join of `local` over every node each node reaches by the edges of labels (see
     /// above), itself included: `τ⁰` of what its code can run, without a function's
     /// parameters. The node of a policy has what its `via`'s node has as well.
@@ -1263,15 +1299,15 @@ pub(crate) struct Graph {
     /// Whether each node can reach an operation of the host's `Http` (ADR 0116 P9).
     http: Vec<bool>,
     /// The number of functions, which are the first nodes.
-    functions: usize,
+    pub(crate) functions: usize,
     /// The number of handlers, the nodes after the functions.
-    handlers: usize,
+    pub(crate) handlers: usize,
     /// The number of capabilities, the nodes after the handlers.
     capabilities: usize,
     /// The node of each operation named by any `uses`, after the capabilities.
-    ops: BTreeMap<(CapId, String), usize>,
+    pub(crate) ops: BTreeMap<(CapId, String), usize>,
     /// The node `Λ`, the last one.
-    lambda: usize,
+    pub(crate) lambda: usize,
 }
 
 /// A function value whose code the checker does not follow where it is used: a call of one, or
@@ -1325,7 +1361,7 @@ impl Graph {
     }
 
     /// The node of a handler.
-    fn handler_node(&self, handler: usize) -> usize {
+    pub(crate) fn handler_node(&self, handler: usize) -> usize {
         self.functions + handler
     }
 
@@ -1335,7 +1371,7 @@ impl Graph {
     }
 
     /// The node of a caller, when it is one of the graph.
-    fn node_of(&self, caller: Caller) -> Option<usize> {
+    pub(crate) fn node_of(&self, caller: Caller) -> Option<usize> {
         match caller {
             Caller::Function(f) => (f < self.functions).then_some(f),
             Caller::Handler(h) => (h < self.handlers).then(|| self.handler_node(h)),
@@ -1367,19 +1403,19 @@ fn rho(env: &Env<'_>, cap: CapId, op: &str) -> Option<Label> {
         .ops
         .iter()
         .find(|d| d.name == op)?;
-    let mut rho = def.result.base.deep_label(kinds);
+    let mut rho = def.result.base.deep_label(kinds, LabelReader::Written);
     if let Some(accepts) = &def.accepts {
         rho = rho.join(accepts);
     }
     if let Some(fails) = &def.fails {
-        rho = rho.join(&fails.deep_label(kinds));
+        rho = rho.join(&fails.deep_label(kinds, LabelReader::Written));
     }
     Some(rho)
 }
 
 /// Whether `cap` is the host's `Http`, the capability whose interrupted requests can leave
 /// work on helpers (ADR 0116 P9).
-fn is_http(env: &Env<'_>, cap: CapId) -> bool {
+pub(crate) fn is_http(env: &Env<'_>, cap: CapId) -> bool {
     env.capabilities
         .get(cap)
         .is_some_and(|c| c.module == env.prelude && c.name == "Http")
@@ -1446,6 +1482,7 @@ pub(crate) fn graph(env: &Env<'_>, findings: &Findings) -> Graph {
     };
     let mut graph = Graph {
         succ: vec![Vec::new(); nodes],
+        calls: Vec::new(),
         local: vec![Label::public(); nodes],
         down: Vec::new(),
         values: Vec::new(),
@@ -1616,6 +1653,7 @@ pub(crate) fn graph(env: &Env<'_>, findings: &Findings) -> Graph {
             *slot = true;
         }
     }
+    graph.calls = labels;
     graph
 }
 
@@ -1666,6 +1704,26 @@ fn values_local(env: &Env<'_>, findings: &Findings, graph: &Graph) -> Vec<Option
         }
     }
     local
+}
+
+/// For every frame of `frames`, the join of `at` over the nodes that the items of its subtree go
+/// to: what it calls, installs and performs, and `Λ` for a function value. A node the graph lacks
+/// is `None`. O(F + N) joins, as [`coarse_labels`].
+pub(crate) fn over_frames<T: Clone>(
+    graph: &Graph,
+    frames: &TimingFrames,
+    zero: &T,
+    at: impl Fn(Option<usize>) -> T,
+    join: impl Fn(&T, &T) -> T,
+) -> Vec<T> {
+    let item = |event: &Event| match event {
+        Event::Callee(f) => Some(at((*f < graph.functions).then_some(*f))),
+        Event::Install(h) => Some(at((*h < graph.handlers).then(|| graph.handler_node(*h)))),
+        Event::Op(cap, op) => Some(at(graph.ops.get(&(*cap, op.clone())).copied())),
+        Event::ValueCall | Event::Opaque(_) => Some(at(Some(graph.lambda))),
+        _ => None,
+    };
+    frames.fold_up(zero, item, join)
 }
 
 /// `τ⁰` of a site from its seed alone, over the graph (ADR 0116 IF5), and whether it can reach
@@ -1842,7 +1900,7 @@ pub(crate) struct Reach {
 
 /// Whether each node lies on a cycle of `succ`: in a strongly connected component of more than
 /// one node, or with an edge to itself. Tarjan's algorithm, iteratively, O(V + E).
-fn on_cycle(succ: &[Vec<usize>]) -> Vec<bool> {
+pub(crate) fn on_cycle(succ: &[Vec<usize>]) -> Vec<bool> {
     // Each node's index and low link, unset as `usize::MAX`, and whether it is on the stack.
     let n = succ.len();
     let mut index = vec![usize::MAX; n];
@@ -1957,9 +2015,9 @@ pub(crate) fn start_reaches(env: &Env<'_>, findings: &Findings) -> Reach {
     // parameters may hold one, an operation whose answer may.
     let mut foreign = vec![false; nodes];
     for (f, def) in env.functions.iter().enumerate() {
-        let mut label = def.result.base.deep_label(kinds);
+        let mut label = def.result.base.deep_label(kinds, LabelReader::Written);
         for param in &def.params {
-            label = label.join(&param.ty.base.deep_label(kinds));
+            label = label.join(&param.ty.base.deep_label(kinds, LabelReader::Written));
         }
         if let Some(slot) = local.get_mut(f) {
             *slot = label;
@@ -1974,7 +2032,7 @@ pub(crate) fn start_reaches(env: &Env<'_>, findings: &Findings) -> Reach {
         let node = graph.handler_node(h);
         let mut label = Label::public();
         for param in &handler.params {
-            label = label.join(&param.ty.base.deep_label(kinds));
+            label = label.join(&param.ty.base.deep_label(kinds, LabelReader::Written));
         }
         if let Some(slot) = local.get_mut(node) {
             *slot = label;
@@ -2312,6 +2370,10 @@ pub(crate) struct TasksSite {
 /// - each operation of `Http`, when that label does not flow to `internal`. Up to `internal` it
 ///   adds nothing: a request alone counts there as one in ordinary code does.
 ///
+/// **How long it has been left running.** Whether such a request still holds its thread at a
+/// later site depends on the code that ran in between, so its label joins too
+/// ([`super::age`]).
+///
 /// **Conservative.** It counts every such statement, not only one whose block can fail, since a
 /// cancellation from outside it cancels its tasks too, and every such race. A `within`'s cut
 /// leaves nothing: the helper ends the exchange at the covering deadline itself, and the task
@@ -2371,7 +2433,10 @@ pub(crate) fn residue(
             .flat_map(|def| &def.params);
         let from = params.fold(Label::public(), |label, param| {
             label.join(&concrete(
-                &param.ty.base.deep_label(env.kind_labels.as_ref()),
+                &param
+                    .ty
+                    .base
+                    .deep_label(env.kind_labels.as_ref(), LabelReader::Written),
             ))
         });
         // A function value comes first: its edit shows what the policy can hold.
@@ -2445,6 +2510,12 @@ pub(crate) fn residue(
             residue.add(outside, None, &held.label, by_policy(held));
         }
     }
+    // How long each has been left running, at a later site.
+    let ages = super::age::ages(env, findings, graph, concurrency, false);
+    for age in ages.found {
+        residue.add(outside, age.home, &age.label, age.source);
+    }
+    residue.set_origins(ages.origins);
     residue
 }
 
@@ -2553,6 +2624,11 @@ pub(crate) enum ViaPath {
 }
 
 impl ViaReach {
+    /// Whether a `via` function reaches `node`.
+    pub(crate) fn reaches(&self, node: usize) -> bool {
+        self.by_node.get(node).is_some_and(Option::is_some)
+    }
+
     fn node(&self, caller: Caller) -> Option<usize> {
         match caller {
             Caller::Function(f) => (f < self.functions).then_some(f),
@@ -3204,7 +3280,7 @@ pub(crate) fn ancestor_labels(
             if node < functions {
                 let params = env.functions.get(node).map_or_else(Label::public, |def| {
                     def.params.iter().fold(Label::public(), |label, param| {
-                        label.join(&param.ty.base.deep_label(kinds))
+                        label.join(&param.ty.base.deep_label(kinds, LabelReader::Written))
                     })
                 });
                 down.get(node).map_or(params.clone(), |d| params.join(d))
@@ -3428,7 +3504,7 @@ fn handler_param_label(env: &Env<'_>, ty: &Ty) -> Label {
     if holds_function(env, ty) {
         Label::top(&env.categories)
     } else {
-        ty.deep_label(env.kind_labels.as_ref())
+        ty.deep_label(env.kind_labels.as_ref(), LabelReader::Written)
     }
 }
 
@@ -4242,12 +4318,12 @@ fn reach_of(
                 continue;
             };
             if let Some(def) = capability.ops.iter().find(|d| d.name == op) {
-                let mut rho = def.result.base.deep_label(kinds);
+                let mut rho = def.result.base.deep_label(kinds, LabelReader::Written);
                 if let Some(accepts) = &def.accepts {
                     rho = rho.join(accepts);
                 }
                 if let Some(fails) = &def.fails {
-                    rho = rho.join(&fails.deep_label(kinds));
+                    rho = rho.join(&fails.deep_label(kinds, LabelReader::Written));
                 }
                 gather
                     .sources
@@ -4395,14 +4471,20 @@ impl Held {
 /// round, and `graph` reads neither.
 ///
 /// O(V log F + E + A log A) for the search, and O(V + E) joins.
-fn via_held(env: &Env<'_>, findings: &Findings, graph: &Graph) -> Vec<Option<Held>> {
+///
+/// Returned with it: what each `via` function can hold itself, without those that reach it.
+fn via_held(
+    env: &Env<'_>,
+    findings: &Findings,
+    graph: &Graph,
+) -> (Vec<Option<Held>>, Vec<Option<Held>>) {
     let nodes = graph.succ.len();
     let mut seed: Vec<Option<Held>> = vec![None; nodes];
     if env.vias.is_empty() {
-        return seed;
+        return (seed.clone(), seed);
     }
     let reach = via_reach(env, findings);
-    let reached = |node: usize| reach.by_node.get(node).is_some_and(Option::is_some);
+    let reached = |node: usize| reach.reaches(node);
     let apart = |module: usize| module < env.prelude && !env.reports(module);
     let functions = env.functions.iter().map(|def| def.module).enumerate();
     let handlers = env.handlers.iter().map(|handler| handler.module);
@@ -4417,7 +4499,10 @@ fn via_held(env: &Env<'_>, findings: &Findings, graph: &Graph) -> Vec<Option<Hel
     let taken = |f: usize| {
         let params = env.functions.get(f).into_iter().flat_map(|def| &def.params);
         params.fold(Label::public(), |label, param| {
-            let own = param.ty.base.deep_label(env.kind_labels.as_ref());
+            let own = param
+                .ty
+                .base
+                .deep_label(env.kind_labels.as_ref(), LabelReader::Written);
             label.join(&concrete(&own))
         })
     };
@@ -4434,9 +4519,15 @@ fn via_held(env: &Env<'_>, findings: &Findings, graph: &Graph) -> Vec<Option<Hel
             *slot = Held::join(slot, &Some(held));
         }
     }
-    // The edges of the search, reversed: those of the graph, with `Λ` only where it is opened,
-    // and those of each lambda from the code it is written in.
-    let opened = reached(graph.lambda);
+    let pred = via_callers(findings, graph, &reach);
+    (close(&pred, &seed, Held::join), seed)
+}
+
+/// The edges of the search of `reach`, reversed: those of the graph, with `Λ` only where it is
+/// opened, and those of each lambda from the code it is written in. O(V + E).
+pub(crate) fn via_callers(findings: &Findings, graph: &Graph, reach: &ViaReach) -> Vec<Vec<usize>> {
+    let nodes = graph.succ.len();
+    let opened = reach.reaches(graph.lambda);
     let mut pred: Vec<Vec<usize>> = vec![Vec::new(); nodes];
     let mut add = |from: usize, to: usize| {
         if (to != graph.lambda || opened)
@@ -4467,7 +4558,7 @@ fn via_held(env: &Env<'_>, findings: &Findings, graph: &Graph) -> Vec<Option<Hel
             add(home, to);
         }
     }
-    close(&pred, &seed, Held::join)
+    pred
 }
 
 /// For each policy of the package whose `via` is known, what that `via` function can hold
@@ -4482,7 +4573,7 @@ pub(crate) fn policies_hold(
         return BTreeMap::new();
     }
     let graph = graph(env, findings);
-    let held = via_held(env, findings, &graph);
+    let (held, _) = via_held(env, findings, &graph);
     (0..env.functions.len())
         .filter_map(|policy| {
             let via = env.via_of(policy)?;
@@ -4512,6 +4603,8 @@ pub(crate) struct Outside {
     raised: Vec<Option<String>>,
     /// What the `via` functions that reach each node of the graph can hold ([`via_held`]).
     held: Vec<Option<Held>>,
+    /// What each `via` function can hold itself, by its node.
+    own: Vec<Option<Held>>,
     /// `⊤`, for a symbolic label that is of no type parameter of the function: that of a
     /// handler's carried parameter, which may have any label (ADR 0039 rule 3), one in code of no
     /// function, and any that has come to the wrong one.
@@ -4523,7 +4616,7 @@ impl Outside {
     /// [`via_held`].
     fn of(env: &Env<'_>, findings: &Findings, graph: &Graph) -> Outside {
         let given = super::depth::given(env, findings);
-        let held = via_held(env, findings, graph);
+        let (held, own) = via_held(env, findings, graph);
         let mut functions = Vec::with_capacity(given.len());
         let mut raised = Vec::with_capacity(given.len());
         for ((def, given), held) in env.functions.iter().zip(given).zip(&held) {
@@ -4552,6 +4645,7 @@ impl Outside {
             functions,
             raised,
             held,
+            own,
             top: Label::top(&env.categories),
         }
     }
@@ -4560,6 +4654,16 @@ impl Outside {
     /// none reaches it. O(1).
     fn held_at(&self, node: usize) -> Option<&Held> {
         self.held.get(node)?.as_ref()
+    }
+
+    /// The label of [`Self::held_at`].
+    pub(crate) fn held_label(&self, node: usize) -> Option<&Label> {
+        self.held_at(node).map(|held| &held.label)
+    }
+
+    /// What the `via` function at `node` can hold itself, `None` for any other node. O(1).
+    pub(crate) fn own_held(&self, node: usize) -> Option<&Label> {
+        self.own.get(node)?.as_ref().map(|held| &held.label)
     }
 
     /// The function `home` when a `via` raises what `label`, of code written in it, reads as
@@ -4589,6 +4693,7 @@ impl Outside {
             functions: vec![(vec!["T".to_owned()], given)],
             raised: vec![None],
             held: Vec::new(),
+            own: Vec::new(),
             top,
         }
     }
@@ -4800,6 +4905,19 @@ pub(crate) fn concurrency_of(env: &Env<'_>, findings: &Findings) -> Concurrency 
 /// `limiter` scopes over ([`Concurrency::limiter_conc`]), `L_srv` ([`server_label`]) and the
 /// rule of a `via`'s timing sites.
 pub(crate) fn concurrency(env: &Env<'_>, findings: &Findings, graph: &Graph) -> Concurrency {
+    concurrency_with(env, findings, graph, false)
+}
+
+/// [`concurrency`], and with `by_vias` that of the rule of a `via`'s timing sites alone: `κ` of
+/// each construct in code that `via` functions reach is first joined with all that they can hold,
+/// since no label rule checks the types in that code (`spec/27 §11` rule 4). Same cost.
+pub(crate) fn concurrency_with(
+    env: &Env<'_>,
+    findings: &Findings,
+    graph: &Graph,
+    by_vias: bool,
+) -> Concurrency {
+    let outside = Outside::of(env, findings, graph);
     let coarse = coarse_labels(env, graph, &findings.frames);
     // In a build with debug assertions, and for a package with at most [`CROSS_CHECKED`]
     // constructs and `tasks` statements, the labels bottom up are those of the rebuilt seeds.
@@ -4821,7 +4939,7 @@ pub(crate) fn concurrency(env: &Env<'_>, findings: &Findings, graph: &Graph) -> 
             );
         }
     }
-    let kappa: Vec<Label> = findings
+    let mut kappa: Vec<Label> = findings
         .constructs
         .iter()
         .map(|c| match c.frame {
@@ -4832,6 +4950,22 @@ pub(crate) fn concurrency(env: &Env<'_>, findings: &Findings, graph: &Graph) -> 
             None => Label::top(&env.categories),
         })
         .collect();
+    if by_vias {
+        for (label, construct) in kappa.iter_mut().zip(&findings.constructs) {
+            let home = construct
+                .frame
+                .and_then(|frame| findings.frames.own(frame).home);
+            for node in [construct.node, home]
+                .into_iter()
+                .flatten()
+                .filter_map(|caller| graph.node_of(caller))
+            {
+                if let Some(held) = outside.held_label(node) {
+                    *label = label.join(held);
+                }
+            }
+        }
+    }
     let mut ctx: Vec<Label> = Vec::with_capacity(kappa.len());
     let top = Label::top(&env.categories);
     for (id, c) in findings.constructs.iter().enumerate() {
@@ -4844,7 +4978,6 @@ pub(crate) fn concurrency(env: &Env<'_>, findings: &Findings, graph: &Graph) -> 
         ctx.push(outer.map_or_else(|| own.clone(), |outer| outer.join(&own)));
     }
     let nodes = graph.succ.len();
-    let outside = Outside::of(env, findings, graph);
     let mut seed: Vec<Option<Label>> = vec![None; nodes];
     // The driver of a `serve` section is code outside every node whose implicit `tasks`
     // statement starts `handle` in its parts (`spec/31 §2` rule 4): its edge to `handle`, at a
@@ -5167,7 +5300,12 @@ fn driver_kappa(env: &Env<'_>, graph: &Graph) -> Label {
         || Label::top(&env.categories),
         |def| {
             def.params.iter().fold(Label::public(), |label, param| {
-                label.join(&param.ty.base.deep_label(env.kind_labels.as_ref()))
+                label.join(
+                    &param
+                        .ty
+                        .base
+                        .deep_label(env.kind_labels.as_ref(), LabelReader::Written),
+                )
             })
         },
     );

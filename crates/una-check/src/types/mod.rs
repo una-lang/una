@@ -12,6 +12,7 @@
 //! The checker also records the proof obligations that refinement subsumption and the other
 //! rules of `spec/12 §3` create. They stay pending until the verifier (M8) discharges them.
 
+mod age;
 mod authority;
 mod between;
 mod bit_set;
@@ -27,6 +28,9 @@ mod dead;
 mod decimal;
 mod dense;
 mod depth;
+/// The default `--max-depth` that bounds `E`, the chain of a started task counted from the start of
+/// the run, exported for the same test.
+pub use depth::DEFAULT_MAX_DEPTH as DEFAULT_RUN_CHAIN;
 /// The default `--task-depth` that bounds the static chain `D` of a started task (ADR 0117
 /// amendment of 2026-12-11, C), exported for the test that holds it equal to the interpreter's.
 pub use depth::DEFAULT_TASK_DEPTH as DEFAULT_TASK_CHAIN;
@@ -52,8 +56,10 @@ mod lock;
 mod map;
 mod measured;
 mod memory;
+mod pc;
 mod priority;
 mod range;
+mod reader;
 mod records;
 mod residue;
 mod seq;
@@ -70,6 +76,7 @@ mod ty;
 mod unify;
 mod units;
 mod via;
+mod via_site;
 mod within;
 
 pub use between::{Between, between_summaries};
@@ -81,7 +88,7 @@ pub use timing::{TimingEdge, TimingGraph, TimingNode, TimingPlace, TimingTarget}
 use std::convert::Infallible;
 
 use una_diag::{
-    Code, Diagnostic, Edit, Escape, Location, ObligationKind, Related, Repair, Severity,
+    Code, Diagnostic, Edit, Escape, Location, ObligationKind, Position, Related, Repair, Severity,
 };
 use una_project::Edition;
 use una_syntax::ast::File;
@@ -425,6 +432,36 @@ pub struct PendingObligation {
     pub location: Location,
     /// The declared type the obligation comes from, when it is written in the package.
     pub origin: Option<Location>,
+    /// Where tier 1 is asked for it.
+    pub asked: Asked,
+    /// How many obligations of function types it stands for, when the checker knows it: tier 1
+    /// owes that many for this value, whatever else it proves at the same place.
+    pub function_types: usize,
+}
+
+/// Where tier 1 is asked for the obligation that a [`PendingObligation`] names. Tier 1 may
+/// prove what a value owes where the value is or at a place that it goes to
+/// (`una_core::taken`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Asked {
+    /// At the place of the pending obligation.
+    Here,
+    /// For the value at `at`, which is `held` without its parentheses. `at` is the place of the
+    /// pending obligation, but for the function type of a `use` default: that is pending at the
+    /// statement's expression, where only an obligation of the default answers for it.
+    Value {
+        /// The value.
+        at: Span,
+        /// What its parentheses hold, or the value itself without any.
+        held: Span,
+    },
+    /// Nowhere: it is that of an `if ... then ... else` in parentheses, each branch of which has
+    /// its own.
+    Branches,
+    /// Nowhere: it is a forecast of a task's value of a `together for` (ADR 0103, amendment of
+    /// 2026-12-20, item 4's note for editions `0.3` to `0.5`), which adds no obligation and
+    /// changes no outcome.
+    Task,
 }
 
 /// A capability that a header uses: `uses @cap: capability[ops]`.
@@ -745,22 +782,27 @@ fn check_types_and<E>(
         .as_ref()
         .zip(package.manifest)
         .map(|(serve, manifest)| Span::new(manifest, serve.at.start, serve.at.end));
+    // The function `name` of the module that a section of `ita.una` names.
+    let declared = |env: &Env<'_>, path: &str, name: &str| {
+        (0..env.prelude)
+            .find(|m| env.modules.get(*m).is_some_and(|m| m.path == path))
+            .and_then(|module| match env.modules.get(module)?.lower.get(name) {
+                Some(env::Entity::Function(id)) => Some(*id),
+                _ => None,
+            })
+    };
     if let Some(serve) = &package.settings.serve {
-        let served = |name: &str| {
-            (0..env.prelude)
-                .find(|m| {
-                    env.modules
-                        .get(*m)
-                        .is_some_and(|m| m.path == serve.module.value)
-                })
-                .and_then(|module| match env.modules.get(module)?.lower.get(name) {
-                    Some(env::Entity::Function(id)) => Some(*id),
-                    _ => None,
-                })
-        };
-        env.serve_handle = served("handle");
-        env.serve_on_stop = served("on_stop");
+        env.serve_handle = declared(&env, &serve.module.value, "handle");
+        env.serve_on_stop = declared(&env, &serve.module.value, "on_stop");
     }
+    env.drive_functions = package.settings.drive.as_ref().map(|drive| {
+        let path = drive.module.value.as_str();
+        env::DriveFunctions {
+            init: declared(&env, path, "init"),
+            step: declared(&env, path, "step"),
+            on_stop: declared(&env, path, "on_stop"),
+        }
+    });
     env.drive_driver = package
         .settings
         .drive
@@ -882,8 +924,14 @@ fn check_types_and<E>(
     //   probe of the package and S `settle_summaries`. A package whose labels stay `public`
     //   takes one probe and settles once; one without such a site and without `Files.write`
     //   takes no probe and settles once.
+    //
+    // How long a request has been left running (`age`) is a label of values too, which the sites
+    // that `L_res` raises can raise. No more rounds come of it: every label here is a join, so
+    // a round that raised the sites by `L_res` alone raises that code by no more than `L_res`,
+    // and the next one finds the same `L_res`. `Settling` holds each round to it.
     if withins || clocks || env.files_written {
         let mut rounds = 0usize;
+        let mut settling = residue::Settling::default();
         loop {
             rounds += 1;
             let mut scratch = Report::new(package.sources);
@@ -926,6 +974,9 @@ fn check_types_and<E>(
                 std::collections::BTreeMap::new()
             };
             let clocks_stable = !raises(&clock_labels, &env.clock_timing);
+            let mut by_residue = raised_by(&clock_labels, &env.clock_timing, residue.label());
+            let settled = settling.confirms(&residue);
+            let (left, origins) = (residue.label().clone(), residue.origins());
             env.clock_timing = clock_labels;
             // ADR 0116 P9: what the messages of pass 2 name when `L_res` raises a label.
             env.residue = residue;
@@ -944,6 +995,8 @@ fn check_types_and<E>(
                     None => (key, label),
                 })
                 .collect();
+            by_residue &= raised_by(&joined, &env.within_timing, &left) && state == env.file_state;
+            settling.round(by_residue.then_some((left, origins)));
             let stable =
                 !raises(&joined, &env.within_timing) && clocks_stable && state == env.file_state;
             env.within_timing = joined;
@@ -963,7 +1016,8 @@ fn check_types_and<E>(
                     .flat_map(|label| label.symbols.iter())
                     .collect::<std::collections::BTreeSet<_>>()
                     .len();
-            if rounds > (env.within_timing.len() + env.clock_timing.len() + 1) * atoms + 2 {
+            let bound = (env.within_timing.len() + env.clock_timing.len() + 1) * atoms + 2;
+            if !settled || rounds > bound {
                 if let Some(span) = probe
                     .withins
                     .first()
@@ -1014,8 +1068,9 @@ fn check_types_and<E>(
         env.depth_held = found.held;
         env.depth_block = found.blocks;
         // ADR 0117 amendment of 2026-12-11 (C): `D`, which Core IR carries to `una run` and to
-        // the executable's description.
+        // the executable's description, and `E`, the same chain from the start of the run.
         env.task_chain = found.chain;
+        env.run_chain = found.run_chain;
     }
     debug_assert!(
         one_more_round_changes_nothing(&mut env, &facts, package),
@@ -1259,35 +1314,71 @@ fn check_types_and<E>(
         &standard.sources,
         &elements,
     );
-    let before = findings.obligations.len();
-    for (span, statement, target, source) in flows {
+    // Each pending obligation, with where tier 1 is asked for it.
+    let within = std::mem::take(&mut findings.parentheses);
+    let value = |at: Span| Asked::Value {
+        at,
+        held: within.get(&at).copied().unwrap_or(at),
+    };
+    let mut obligations: Vec<_> = findings
+        .obligations
+        .iter()
+        .map(|&(kind, span, origin)| {
+            let asked = match kind {
+                ObligationKind::Refinement => value(span),
+                _ => Asked::Here,
+            };
+            (kind, span, origin, asked, 0)
+        })
+        .collect();
+    let before = obligations.len();
+    for &(statement, at) in &findings.default_values {
+        obligations.push((ObligationKind::Refinement, statement, None, value(at), 0));
+    }
+    for flow in flows {
+        let (span, source, target) = (flow.span, &flow.source, &flow.target);
+        let asked = match flow.answer {
+            records::FlowAnswer::Value => value(span),
+            records::FlowAnswer::Branches => Asked::Branches,
+            records::FlowAnswer::Task => Asked::Task,
+        };
         // A `use` default: its nested positions are its own, and its function types flow at its
         // statement's expression, as tier 1 places them.
-        let sites = match statement {
-            None => [kinds.pending(&source, &target).then_some(span), None],
+        let owed = if flow.counted {
+            kinds.function_types_owed(source, target)
+        } else {
+            0
+        };
+        let sites = match flow.statement {
+            None if flow.by_branch => [
+                (kinds.outer_pending(source, target), span, owed),
+                (false, span, 0),
+            ],
+            None if flow.joined => [
+                (kinds.branch_pending(source, target), span, owed),
+                (false, span, 0),
+            ],
+            None => [
+                (kinds.pending(source, target), span, owed),
+                (false, span, 0),
+            ],
             Some(statement) => [
-                kinds.nested_pending(&source, &target).then_some(span),
-                kinds.fn_flow_pending(&source, &target).then_some(statement),
+                (kinds.nested_pending(source, target), span, 0),
+                (kinds.fn_flow_pending(source, target), statement, owed),
             ],
         };
-        for site in sites.into_iter().flatten() {
-            findings
-                .obligations
-                .push((ObligationKind::Refinement, site, None));
+        for (_, site, owed) in sites.into_iter().filter(|(pending, ..)| *pending) {
+            obligations.push((ObligationKind::Refinement, site, None, asked, owed));
         }
     }
     // `spec/12 §3`: the host's call of `main` proves its preconditions, each at its clause.
     if let Some((_, main)) = program.host_main() {
         for span in main.requires.iter().filter_map(|clause| clause.span) {
-            findings
-                .obligations
-                .push((ObligationKind::Precondition, span, None));
+            obligations.push((ObligationKind::Precondition, span, None, Asked::Here, 0));
         }
     }
-    if findings.obligations.len() != before {
-        findings
-            .obligations
-            .sort_by_key(|(kind, span, _)| (span.file, span.start, span.end, *kind));
+    if obligations.len() != before {
+        obligations.sort_by_key(|(kind, span, ..)| (span.file, span.start, span.end, *kind));
     }
     // #2264: a declaration whose Core IR nests deeper than the passes over Core IR can
     // recurse, a body of thousands of statements, calls or records,
@@ -1337,16 +1428,6 @@ fn check_types_and<E>(
             .iter()
             .any(|d| d.severity == Severity::Error);
     if !rejected_already {
-        // The engines and the verifier take the type of a binder or of a result as the type of
-        // its value (`spec/09 §2`): a `unit` under another type would be a value that nothing
-        // built, whose refinements nothing proved.
-        for span in gaps.stray {
-            report.error(
-                Code::U8001,
-                span,
-                "internal error: the Core IR has `unit` here, where its type is another one; the package is rejected".to_owned(),
-            );
-        }
         for (span, what) in gaps.missing {
             report.error(
                 Code::U8001,
@@ -1400,6 +1481,34 @@ fn check_types_and<E>(
         }
     }
     going()?;
+    // The engines and the verifier take the type of a binder, a parameter or a result as the
+    // type of its value (`spec/09 §2`), so the finished Core IR of a package that nothing
+    // rejects is typed once more, by rules that share nothing with this checker's: a value of
+    // another type is an internal error, never an accepted package.
+    let accepted = !package.earlier_errors
+        && !report
+            .diagnostics
+            .iter()
+            .any(|d| d.severity == Severity::Error);
+    if accepted {
+        for found in una_core::mistyped(&program) {
+            let message = format!(
+                "internal error: {} does not have the type that the Core IR gives it here; the package is rejected",
+                found.what
+            );
+            // A value with no position of its own, or around it, is an error all the same.
+            let location = found.span.map_or_else(
+                || Location {
+                    file: String::new(),
+                    start: Position { line: 1, col: 1 },
+                    end: Position { line: 1, col: 1 },
+                },
+                |span| report.location(span),
+            );
+            report.push(Diagnostic::error(Code::U8001, message, location));
+        }
+    }
+    going()?;
     let index = index::build(&env, &findings);
     // ADR 0091 decision 5: elaborated only on request, after the program, and read by nothing
     // but `una core --with-rejected`.
@@ -1443,14 +1552,17 @@ fn check_types_and<E>(
         handler_headers,
         boundary_grants: crossing::grant_entries(&env, &findings),
         program,
-        obligations: findings
-            .obligations
-            .iter()
-            .map(|(kind, span, origin)| PendingObligation {
-                kind: *kind,
-                location: report.location(*span),
-                origin: origin.map(|origin| report.location(origin)),
-            })
+        obligations: obligations
+            .into_iter()
+            .map(
+                |(kind, span, origin, asked, function_types)| PendingObligation {
+                    kind,
+                    location: report.location(span),
+                    origin: origin.map(|origin| report.location(origin)),
+                    asked,
+                    function_types,
+                },
+            )
             .collect(),
         selfified: findings
             .selfified
@@ -1745,6 +1857,11 @@ pub(crate) struct Findings {
     /// The function arguments of each call of a standard function that applies them, by the
     /// call's span, which the call goes to in the resolved graph (B.1).
     pub(crate) depth_host_args: std::collections::BTreeMap<Span, Vec<depth::HostArgument>>,
+    /// In editions `0.1` and `0.2`, the statements with `use` defaults that leave a function
+    /// type's refinement to be proved, each with a value that owes it.
+    pub(crate) default_values: Vec<(Span, Span)>,
+    /// What each pair of parentheses holds, without those inside it, by the span of the pair.
+    pub(crate) parentheses: std::collections::BTreeMap<Span, Span>,
     /// Each lambda written in parentheses, by the span of the parentheses.
     pub(crate) depth_parens: std::collections::BTreeMap<Span, Span>,
     /// The calls and loops whose depth floor the checks read (B.3), confirmed after pass 2.
@@ -1784,6 +1901,9 @@ pub(crate) struct Findings {
     /// The frames of the timing sites checked, a tree by nesting per body, each item recorded
     /// once (ADR 0116 amendment of 2026-10-25, E); a site keeps its frame.
     pub(crate) frames: timing::TimingFrames,
+    /// The steps of each body checked, in order, for how long a request has been left running
+    /// (ADR 0116 P9).
+    pub(crate) trail: age::Trail,
     /// The task constructs checked, the nodes of each body's construct tree (ADR 0116 P2, P3),
     /// by the ids that edges and sites record.
     pub(crate) constructs: Vec<timing::ConstructNode>,
@@ -2105,6 +2225,19 @@ fn raises(
     found.iter().any(|(site, label)| match used.get(site) {
         Some(used) => !label.flows_to(used),
         None => !label.is_public(),
+    })
+}
+
+/// Whether each label of `found` is that of `used` at its site joined with at most `by`, where a
+/// site absent is `public`. O(n log n) joins for n sites.
+fn raised_by(
+    found: &std::collections::BTreeMap<Span, label::Label>,
+    used: &std::collections::BTreeMap<Span, label::Label>,
+    by: &label::Label,
+) -> bool {
+    found.iter().all(|(site, label)| match used.get(site) {
+        Some(used) => label.flows_to(&used.join(by)),
+        None => label.flows_to(by),
     })
 }
 
@@ -3400,6 +3533,32 @@ test \"step adds one\"
                 assert!(message.contains(&expected), "{of}, {binders:?}: {message}");
                 assert_eq!(kept(&check), 7, "{of}, {binders:?}: {:?}", names(&check));
             }
+        }
+    }
+
+    #[test]
+    fn a_body_whose_value_has_another_type_is_an_internal_error() {
+        // What gets a unit in the place of its value, and the line of that value.
+        let cases = [
+            ("small", 5),
+            ("quiet", 13),
+            ("ranked", 19),
+            ("step", 21),
+            ("step adds one", 24),
+            ("expect result == 2", 25),
+        ];
+        for (of, line) in cases {
+            let _emptied = Break::emptying(of);
+            let (check, codes) = run(BODIES, Edition::V0_5);
+            assert_eq!(codes, [(Code::U8001, line)], "{of}");
+            let message = &check.diagnostics.first().expect("the diagnostic").message;
+            assert!(
+                message.contains("does not have the type"),
+                "{of}: {message}"
+            );
+            // A package that something else rejects is not typed a second time.
+            let (_, codes) = run_files(&[("gaps.una", BODIES, false)], Edition::V0_5, true);
+            assert_eq!(codes, Vec::new(), "{of}");
         }
     }
 

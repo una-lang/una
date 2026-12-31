@@ -1,0 +1,16 @@
+trusted module release
+
+import std.time (millisecond)
+import work (slow)
+
+pub policy waits
+  from internal Int
+  to Int
+  via second
+  purpose "a test"
+  owner tests
+
+second(k: internal Int) -> Int
+=
+  const r = attempt slow(k) within 50 * millisecond
+  if r.is_ok() then 1 else 0

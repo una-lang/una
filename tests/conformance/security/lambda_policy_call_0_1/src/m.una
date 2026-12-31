@@ -1,0 +1,15 @@
+-- test: in edition 0.1 no `of` clause names a parameter, so the body of a lambda starts at a `public` program counter, also over a labeled list: a policy call in it is accepted
+-- spec: spec/07 §3
+-- expect: ok
+trusted module m
+
+pub policy opened
+  from secret Int
+  to Int
+  via open_it
+  purpose "release one number"
+  owner privacy
+
+open_it(n: secret Int) -> Int = n
+
+pub over(xs: secret List[Int], s: secret Int) -> secret List[Int] = xs.map(each: fn(x) -> opened(s))

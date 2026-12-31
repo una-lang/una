@@ -1,3 +1,0 @@
-- **A correctly rounded `log` in una-core** (#1061, ADR 0141 rules 1 to 4 and 7, part 3), not yet reachable from a program. `una_core::elementary::log` returns the `F64` nearest to the natural logarithm of every argument, ties to even, by Ziv's strategy on Una's own integers: `x = 2^k M` and `log x = k ln 2 + 2 atanh((M - 1) / (M + 1))`, each step with its error bound, and a result returned only when both ends of the bracket round to it. O(1) per call, at most two rounds on every tested input. `exp` and `log` gain committed corpora of 5,159 and 6,287 cases, with published hard cases, written by `scripts/elementary/corpus.py` and checked line by line against the routines and against an independent interval oracle.
-editions: none
-kind: none

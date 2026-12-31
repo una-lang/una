@@ -1,0 +1,14 @@
+-- test: a lambda parameter without an annotation whose type variable had its labels when the parameter was bound, a value, an item, a list or a function result, is held to those labels: accept
+-- spec: spec/07 §7
+-- expect: ok
+module m
+
+mapped[T, U](a: T, f: fn(T) -> U) -> U = f(a)
+
+value(k: secret Int) -> secret Int = mapped(k, f: fn(x) -> x + 1)
+
+items(ks: List[secret Int]) -> List[secret Int] = ks.map(each: fn(x) -> x + 1)
+
+lists(ks: List[secret Int]) -> secret Int = mapped(ks, f: fn(xs) -> xs.len)
+
+function(k: secret Int) -> secret Int = mapped(fn(n: Int) -> k + n, f: fn(h) -> h(0))

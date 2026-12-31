@@ -1,0 +1,52 @@
+-- test: `size` and `has` of a bit set whose type is known only through a type variable, the result of a generic function or a lambda's parameter, are the built-in ones and carry the labels of the bit set, in a lambda, a field, a loop and a recursion; so does a bit set that a generic function decides: U4001 where each flows to a `public` result; the twin `security/bit_set_computed_receiver_public` is accepted
+-- spec: spec/28 §9
+-- expect: error U4001 at src/m.una:22:37
+-- expect: error U4001 at src/m.una:24:35
+-- expect: error U4001 at src/m.una:26:46
+-- expect: error U4001 at src/m.una:28:53
+-- expect: error U4001 at src/m.una:30:39
+-- expect: error U4001 at src/m.una:32:46
+-- expect: error U4001 at src/m.una:38:13
+-- expect: error U4001 at src/m.una:44:5
+-- expect: error U4001 at src/m.una:50:35
+-- expect: error U4001 at src/m.una:52:42
+module m
+
+import std.collections (BitSet, empty_bit_set)
+
+kind Held[T]
+  value: T
+
+same[T](x: T) -> T = x
+
+returned(b: secret BitSet) -> Int = same(b).size
+
+asked(b: secret BitSet) -> Bool = same(b).has(item: 1)
+
+in_a_lambda(b: secret BitSet) -> List[Int] = [b].map(each: fn(x) -> x.size)
+
+asked_in_a_lambda(b: secret BitSet) -> List[Bool] = [b].map(each: fn(x) -> x.has(item: 1))
+
+in_a_field(b: secret BitSet) -> Int = Held(value: b).value.size
+
+asked_in_a_field(b: secret BitSet) -> Bool = Held(value: b).value.has(item: 1)
+
+in_a_loop(b: secret BitSet) -> Int
+=
+  var total = 0
+  for x in [b, b]
+    total = total + same(x).size
+  total
+
+recursive(b: secret BitSet, n: Int) -> Int
+=
+  if n <= 0
+    same(b).size
+  else
+    recursive(same(b), n: n - 1)
+
+made[T: Eq](x: T, y: T) -> BitSet = empty_bit_set(size: if x == y then 4 else 8)
+
+decided(key: secret Int) -> Int = made(key, y: 1).size
+
+asked_decided(key: secret Int) -> Bool = made(key, y: 1).has(item: 1)

@@ -26,8 +26,13 @@ fn check(edition: &str, source: &str) -> BTreeSet<(String, String, String)> {
     } else {
         source.to_owned()
     };
+    let trusted = if source.starts_with("trusted module") {
+        "\n[trusted]\nmodules = [\"m\"]\n"
+    } else {
+        ""
+    };
     let manifest_text =
-        format!("[package]\nname = \"t\"\nversion = \"0.1.0\"\nedition = \"{edition}\"\n");
+        format!("[package]\nname = \"t\"\nversion = \"0.1.0\"\nedition = \"{edition}\"\n{trusted}");
     let mut db = SourceDb::new();
     let mut interner = Interner::new();
     let manifest = db.add("una.toml", manifest_text.as_bytes());
@@ -820,6 +825,134 @@ fn a_take_after_a_lambda_in_parentheses_is_judged_as_written() {
                 &[code]
             };
             assert_eq!(codes, expected, "{edition} runs({args})");
+        }
+    }
+}
+
+/// The editions that check the rules of a lambda's body again with its final program counter.
+const SETTLED: &[&str] = &["0.2", "0.3", "0.4", "0.5", "0.6"];
+
+/// What the programs below declare: `pick` and `hold` tell `f` whether `a` is above what `g`
+/// gives.
+const RULES: &str = r#"trusted module m
+
+kind Bad = Odd | Even
+
+pub policy opened
+  from secret Int
+  to Int
+  via open_it
+  purpose "release one number"
+  owner privacy
+
+open_it(n: secret Int) -> Int = n
+
+pub policy lowered
+  from secret Int
+  to internal Int
+  via lower_it
+  purpose "lower one number"
+  owner privacy
+
+lower_it(n: secret Int) -> internal Int = n
+
+pub policy tried
+  from secret Int
+  to Int
+  via try_it
+  purpose "release one number or fail"
+  owner privacy
+
+try_it(n: secret Int) -> Int
+  fails Bad
+=
+  if n == 5 then fail Odd else n
+
+risky(n: Int) -> Int
+  fails Bad
+=
+  if n == 5 then fail Odd else n
+
+once(f: fn(Int) -> Int) -> Int
+  fails Bad
+  fails of f
+=
+  const r = f(1)
+    if error pass
+  r
+
+pick[T: Ord, U](a: T, f: fn(Bool) -> U, g: fn() -> T) -> U
+  uses of f
+=
+  const b = g()
+  f(a > b)
+
+hold[T: Ord](a: T, f: fn(Bool) -> Result[Int, Bad], g: fn() -> T) -> Int
+  uses of f
+=
+  const b = g()
+  const r = f(a > b)
+  1
+
+"#;
+
+/// Each rule of the program counter that can stand in a lambda's body gives the same errors, word
+/// for word, whether the argument that decides the program counter is written before the lambda or
+/// after it, and none when that argument is unlabeled.
+#[test]
+fn a_rule_in_a_lambda_has_one_verdict_in_every_argument_order() {
+    let bodies = [
+        ("pick", "opened(s)", 1),
+        ("pick", "s.opened()", 1),
+        ("pick", "lowered(s)", 1),
+        ("pick", "if x then opened(s) else 0", 1),
+        ("pick", "[1].map(each: fn(y) -> opened(s)).len", 1),
+        ("pick", "pick(1, f: fn(y) -> opened(s), g: fn() -> 2)", 1),
+        ("hold", "attempt risky(1)", 1),
+        ("hold", "attempt h(1)", 1),
+        ("hold", "attempt p(1)", 1),
+        // A policy that can fail answers to two rules.
+        ("hold", "attempt tried(s)", 2),
+        (
+            "hold",
+            "attempt once(fn(y) -> if y > 1 then fail Odd else y)",
+            2,
+        ),
+    ];
+    for edition in SETTLED {
+        for (callee, body, errors) in bodies {
+            for label in ["secret ", ""] {
+                let mut first = None;
+                for lambda in [format!("fn(x) -> {body}"), format!("(fn(x) -> {body})")] {
+                    for given in ["fn() -> d", "(fn() -> d)"] {
+                        let args = ["a: 0".into(), format!("f: {lambda}"), format!("g: {given}")];
+                        for order in orders(&args) {
+                            let call = format!("{callee}({})", order.join(", "));
+                            let source = format!(
+                                "{RULES}runs(d: {label}Int, s: secret Int, h: fn(Int) -> Int fails Bad, p: fn(Int) -> Int) -> Int\n  fails Bad\n  fails of p\n=\n  const r = {call}\n  const n = p(1)\n    if error pass\n  n\n"
+                            );
+                            let mut found = check(edition, &source);
+                            if label.is_empty() {
+                                assert!(found.is_empty(), "{edition} `{call}`: {found:?}");
+                            } else {
+                                // The label of a policy's failure is one more error (U4001)
+                                // where the program counter is known before the call.
+                                found.retain(|(code, _, _)| code != "U4001");
+                                assert_eq!(found.len(), errors, "{edition} `{call}`: {found:?}");
+                                assert!(
+                                    found.iter().all(|(code, _, _)| code == "U4002"),
+                                    "{edition} `{call}`: {found:?}"
+                                );
+                            }
+                            assert_eq!(
+                                first.get_or_insert_with(|| found.clone()),
+                                &found,
+                                "{edition} `{call}`"
+                            );
+                        }
+                    }
+                }
+            }
         }
     }
 }

@@ -1,0 +1,8 @@
+-- test: a deadline in the `via` of a policy beside a task given a `public` constant: accepted
+-- spec: spec/07 §5
+-- expect: ok
+module app
+
+import release (waits)
+
+pub ask(n: Int) -> Int = waits(n)

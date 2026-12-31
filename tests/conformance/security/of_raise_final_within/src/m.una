@@ -1,0 +1,25 @@
+-- test: the program counter of a `within` counts in its timing label with the final label of the type variable that decides it, in the body of a lambda given for an `of` parameter: reject
+-- spec: spec/07 §7
+-- expect: error U4001 at src/m.una:19:61
+-- expect: error U4001 at src/m.una:24:15
+module m
+
+import std.time (Deadline, millisecond)
+
+step(n: Int) -> Int = n + 1
+
+--- Asks `g` for a value, then tells `f` whether `a` is above it.
+hold[T: Ord](a: T, f: fn(Bool) -> Result[Int, Deadline], g: fn() -> T) -> Int
+  uses of f
+=
+  const b = g()
+  const r = f(a > b)
+  1
+
+pub late(s: secret Int) -> secret Int = hold(0, f: fn(x) -> attempt step(1) within 5 * millisecond,
+  g: fn() -> s
+)
+
+pub early(s: secret Int) -> secret Int = hold(0, g: fn() -> s,
+  f: fn(x) -> attempt step(1) within 5 * millisecond
+)

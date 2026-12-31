@@ -1,0 +1,34 @@
+-- test: a race can leave a request running before a policy is called whose `via` holds a deadline, which that request can delay
+-- spec: spec/07 §5
+-- expect: error U4001 at src/release.una:21:13
+module app
+
+import release (waits)
+
+count(n: Int) -> Int
+=
+  var t = 0
+  for i in 0..<n
+    t = if t > 1000 then 0 else t + 1
+  t
+
+fetch(n: Int) -> internal Int
+  uses @http: Http[get]
+=
+  const r = attempt @http.get("https://api.example.com/{n}", headers: [], key_name: None)
+  if r.is_ok() then 1 else 0
+
+raced() -> Int
+  uses @http: Http[get]
+=
+  const x = first of
+    count(1000)
+    fetch(1)
+  0
+
+pub ask() -> Int
+  uses @http: Http[get]
+=
+  const a = raced()
+  const b = waits(1)
+  0

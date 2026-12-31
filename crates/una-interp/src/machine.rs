@@ -130,10 +130,6 @@ pub enum EventOutcome {
     /// A started task ran too deep, past `--task-depth` or short of its stack, and ended alone
     /// (`spec/27 §7`, ADR 0117 rules 7 and 10). Like `Cancelled`, it names no operation.
     TaskAborted,
-    /// A task ended holding a reply right, which the host answered with this status, `500` or
-    /// `503` (ADR 0123 rule 4.5): appended whether or not the answer was sent, so the trace does
-    /// not depend on timing. Like `Cancelled`, it names no operation.
-    Unanswered(u16),
 }
 
 /// The deadline of the iteration of a `for ever within` in progress (ADR 0116 rule 11), on the
@@ -1058,8 +1054,14 @@ pub(crate) struct Machine<'p, 'w> {
     /// `start` included: while one is, a `for ever` that a host stop ends appends no `stop`
     /// event (S-39, `spec/26 §6` rule 4).
     quiet: u32,
-    /// How many of those are not quiet by a timing floor alone, counted the same way: while
-    /// one is, an operation appends no event (S-42, #1515, `spec/26 §6` rule 4).
+    /// How many policy calls the task is in, those of the task that started it at its `start`
+    /// included, which it never leaves: while one is, no check point counts toward the turn,
+    /// and a started task is held (`spec/27 §8` rule 2). It is the task's own, never the run's,
+    /// so a task that runs meanwhile counts as ever. Raised by [`Machine::policy_begins`], and
+    /// put back by [`Machine::policy_ends`].
+    in_policy: u32,
+    /// How many of the `quiet` ones are not quiet by a timing floor alone, counted the same way:
+    /// while one is, an operation appends no event (S-42, #1515, `spec/26 §6` rule 4).
     hushed: u32,
     /// Whether the task writes no events: it was started at a `start` the checker marked
     /// (`Program::silent_starts`), or by such a task (ADR 0117 amendment of 2026-12-24, D). It
@@ -1208,6 +1210,7 @@ impl<'p, 'w> Machine<'p, 'w> {
                 )
             });
             run.offload = Some(crate::tasks::Offload::new(places));
+            run.policy_time = crate::policy_time::PolicyTime::live();
         }
         run.serve = limits.serve.map(serve::Serving::new);
         // The run's limits refill on the run's clock (ADR 0116 rule 19).
@@ -1232,6 +1235,7 @@ impl<'p, 'w> Machine<'p, 'w> {
             stop,
             in_ever: false,
             quiet: 0,
+            in_policy: 0,
             hushed: 0,
             silent: false,
             raised_frames: Vec::new(),
@@ -1299,6 +1303,8 @@ impl<'p, 'w> Machine<'p, 'w> {
             in_ever: false,
             // A task started under a raised program counter runs under it (`spec/27 §7` rule 3).
             quiet: self.quiet,
+            // One started inside a policy call is part of it, from its `start` to its end.
+            in_policy: self.in_policy,
             hushed: self.hushed,
             silent: self.silent,
             // A task's frames start at its `start`: those of the task that started it are not
@@ -1547,7 +1553,7 @@ impl<'p, 'w> Machine<'p, 'w> {
     fn enter(&mut self, span: Span) -> Result<(), Stop<'p>> {
         // A call is a check point of the task's turn: after 1024 of them, the next ready task
         // runs (ADR 0117 rules 11 and 12), as native code counts its calls.
-        self.run.tick();
+        self.run.tick(self.in_policy);
         // The tick may have let another task run: when its abort ended the whole run, this
         // call ends with the run (`spec/27 §7`), before the depth check, so a call past the
         // limit does not end its task alone after the run's end.
@@ -2952,7 +2958,7 @@ impl<'p, 'w> Machine<'p, 'w> {
                         self.stop_event();
                         break Ok(());
                     }
-                    self.run.tick();
+                    self.run.tick(self.in_policy);
                     if let Err(stop) = self.within_budget(span) {
                         break Err(stop);
                     }
@@ -2976,7 +2982,7 @@ impl<'p, 'w> Machine<'p, 'w> {
             }
             // `until(c)`: `c` with the state bound, before each iteration (`spec/26 §4`).
             LoopSource::Until { cond, .. } => loop {
-                self.run.tick();
+                self.run.tick(self.in_policy);
                 self.within_budget(span)?;
                 let mark = env.len();
                 for ((name, _), value) in state.iter().zip(&current) {
@@ -3001,7 +3007,7 @@ impl<'p, 'w> Machine<'p, 'w> {
                     return Err(fault("a loop over a value that is not a list"));
                 };
                 for item in items.iter() {
-                    self.run.tick();
+                    self.run.tick(self.in_policy);
                     self.within_budget(span)?;
                     let stopped;
                     (current, stopped) =
@@ -3032,7 +3038,7 @@ impl<'p, 'w> Machine<'p, 'w> {
                         break;
                     }
                     let item = Value::Int(index.clone());
-                    self.run.tick();
+                    self.run.tick(self.in_policy);
                     self.within_budget(span)?;
                     let stopped;
                     (current, stopped) =
@@ -3280,7 +3286,7 @@ impl<'p, 'w> Machine<'p, 'w> {
     ) -> Result<(), Stop<'p>> {
         while !done(scope) {
             // A park is one of the task's switches: the tasks it holds run first (#1545).
-            self.run.at_switch();
+            self.run.at_switch(self.in_policy);
             if done(scope) {
                 break;
             }
@@ -3396,8 +3402,12 @@ impl<'p, 'w> Machine<'p, 'w> {
         // counts only the tasks the statement does not hold, so whether quiet code started
         // tasks never makes a public `start` wait (#1545, `spec/27 §7` rule 4). A statement
         // holds at most as many tasks as its bound: one more first runs the first one held.
+        // Inside a policy call every `start` is held: its task runs in the call's place, so the
+        // call stays one step for the other tasks (`spec/27 §8` rule 2). The code of a `via` is
+        // quiet already (`spec/26 §6` rule 4); the count alone is what this rule needs.
         let quiet = self.quiet > 0;
-        if quiet {
+        let hold = quiet || self.in_policy > 0;
+        if hold {
             while scope.held.borrow().len() >= scope.bound {
                 self.run_held(&scope)?;
             }
@@ -3446,7 +3456,7 @@ impl<'p, 'w> Machine<'p, 'w> {
             });
         };
         moves(self, id as u64);
-        let started = if quiet {
+        let started = if hold {
             let held = self
                 .run
                 .sched
@@ -3483,8 +3493,8 @@ impl<'p, 'w> Machine<'p, 'w> {
             outcome,
         };
         self.ops_open = 0;
-        // The reply rights the task still holds are answered first, each with its `unanswered`
-        // event, then the event of how it ended (ADR 0123 rule 4.5).
+        // The reply rights the task still holds are answered first, with no event, then
+        // the event of how it ended is appended (ADR 0123 rule 4.5).
         self.answer_held(&result, true);
         match result {
             Ok(_) => {}
@@ -3778,7 +3788,7 @@ impl<'p, 'w> Machine<'p, 'w> {
                 let arg = self.atom(env, arg)?;
                 // The declared result, never a Core tuple (`spec/17 §4`), which no type of the
                 // surface language is.
-                match self.call(via, vec![arg], caps, *span)? {
+                match self.call_as(via, vec![arg], caps, *span, true)? {
                     Value::Tuple(_) => Err(fault("a policy whose result is a tuple")),
                     value => Ok(value),
                 }
@@ -3794,6 +3804,19 @@ impl<'p, 'w> Machine<'p, 'w> {
         args: Vec<Value<'p>>,
         caps: &Caps<'p>,
         span: Span,
+    ) -> Flow<'p> {
+        self.call_as(function, args, caps, span, false)
+    }
+
+    /// [`Machine::call`]; with `policy`, the call of a policy, whose `via` is `function`: after
+    /// its own check point, one step for the other tasks (`spec/27 §8` rule 2).
+    fn call_as(
+        &mut self,
+        function: &'p Path,
+        args: Vec<Value<'p>>,
+        caps: &Caps<'p>,
+        span: Span,
+        policy: bool,
     ) -> Flow<'p> {
         match function.module.as_str() {
             "prelude" => return self.prelude(&function.name, args, span),
@@ -3847,8 +3870,11 @@ impl<'p, 'w> Machine<'p, 'w> {
                 return Err(fault(format!("no function `{}`", function.qualified())));
             };
         self.enter(span)?;
+        // Raised once `enter` has counted the call's own check point.
+        let before = policy.then(|| self.policy_begins());
         if let Err(stop) = self.index_uses(body, span) {
-            return self.leave(Err(stop));
+            let result = self.policy_ends(before, Err(stop));
+            return self.leave(result);
         }
         if let Some(frame) = frame {
             self.frames.push(frame);
@@ -3863,7 +3889,42 @@ impl<'p, 'w> Machine<'p, 'w> {
         if frame.is_some() {
             self.frames.pop();
         }
+        let result = self.policy_ends(before, result);
         self.leave(result)
+    }
+
+    /// Enters the call of a policy: how many the task was in, which [`Machine::policy_ends`]
+    /// puts back. O(1).
+    fn policy_begins(&mut self) -> u32 {
+        let before = self.in_policy;
+        if before == 0 {
+            self.run.policy_begins();
+        }
+        self.in_policy = before.saturating_add(1);
+        before
+    }
+
+    /// Leaves the call of a policy, which was entered with `before` in progress and ended with
+    /// `result`; nothing for `None`, a call of no policy. On every way out, a value, a failure, a
+    /// cut or an abort, it puts back what the call found, never 0: a call inside another one, or
+    /// in a task that one started, leaves that one in progress. Where the outermost call
+    /// returns, its time is read once more, still inside it, unless the task or the run is
+    /// ending. O(1).
+    fn policy_ends(&mut self, before: Option<u32>, result: Flow<'p>) -> Flow<'p> {
+        let Some(before) = before else {
+            return result;
+        };
+        let mut result = result;
+        // Another task may have ended the run at that switch, as at a call's (`enter`).
+        if before == 0
+            && !matches!(result, Err(Stop::Abort(_)))
+            && self.run.policy_look()
+            && let Some(abort) = self.run.aborted()
+        {
+            result = Err(Stop::Abort(abort));
+        }
+        self.in_policy = before;
+        result
     }
 
     /// A function of `std.collections` whose body is native (`spec/28`, ADR 0119), called with
@@ -3962,7 +4023,7 @@ impl<'p, 'w> Machine<'p, 'w> {
             ..
         } = *request;
         // An operation is a check point of the task's turn (ADR 0117 rule 12).
-        self.run.tick();
+        self.run.tick(self.in_policy);
         // The tick may have let another task run: when its abort ended the whole run, this
         // operation does not start, as at every check point (`spec/27 §7`), so no `reply` or
         // other effect follows an abort of the run (ADR 0123 rule 4.7).
@@ -4453,7 +4514,7 @@ impl<'p, 'w> Machine<'p, 'w> {
         // point runs between the helper's start and this look, so nothing else takes the ring.
         while !done.load(Ordering::SeqCst) {
             // A park is one of the task's switches: the tasks it holds run first (#1545).
-            self.run.at_switch();
+            self.run.at_switch(self.in_policy);
             if done.load(Ordering::SeqCst) {
                 break;
             }
@@ -5911,6 +5972,15 @@ mod tests {
                 decls: vec![
                     via("with_edit", 1, pair, tuple),
                     via("plain", 0, int(), seven),
+                    Decl::Policy {
+                        name: "p".to_owned(),
+                        from: int(),
+                        to: int(),
+                        via: Path {
+                            module: "a".to_owned(),
+                            name: "plain".to_owned(),
+                        },
+                    },
                 ],
                 ..una_core::Module::default()
             }],
@@ -5958,15 +6028,31 @@ mod tests {
     fn an_operation_argument_without_its_label_faults() {
         // The event of an operation shows or redacts each argument by its static label
         // (`spec/11 §5`), so one without a label stops the run before the operation starts.
-        let program = Program::default();
-        let index = Index::new(&program);
         let mut sources = una_syntax::SourceDb::new();
         let span = Span::at(sources.add("a.una", b"module a\n"), 0);
-        let unit = Type::Base {
-            base: Base::Unit,
+        let public = |base: Base| Type::Base {
+            base,
             refinements: Vec::new(),
             label: Label::public(),
         };
+        let unit = public(Base::Unit);
+        let program = Program {
+            host: vec![Decl::Cap {
+                name: "Console".to_owned(),
+                ops: vec![CapOp {
+                    name: "print".to_owned(),
+                    params: vec![("text".to_owned(), public(Base::Text))],
+                    result: unit.clone(),
+                    fails: None,
+                    error: None,
+                    requires: Vec::new(),
+                    ensures: Vec::new(),
+                    accepts: None,
+                }],
+            }],
+            ..Program::default()
+        };
+        let index = Index::new(&program);
         let print = |labels: Vec<Label>| Rhs::Op {
             cap: "console".to_owned(),
             capability: "Console".to_owned(),

@@ -2,8 +2,9 @@
 //! rules 1, 4.5, 17 and 18, S4 amendment B.2, `spec/31 §1` and §6): the serve threads start
 //! before `main` and accept from the first server operation, a `next` under a deadline is
 //! refused by the checks (#2866), a host stop refuses what was not delivered and drains what was, and the hard
-//! stop answers every reply right still held with `503` and `Retry-After: 1`, appending no
-//! `unanswered` event, in the interpreter as in native code.
+//! stop answers every reply right still held with `503` and `Retry-After: 1`, in the
+//! interpreter as in native code. An answer of the host to a right its task still held appends no
+//! event to the trace.
 //!
 //! `una run` runs a program that serves, and `una build` builds one, with no test flag (`spec/31
 //! §1` rule 10). Both the interpreter of the plain `una run` and the executable link the plain
@@ -198,7 +199,16 @@ impl Running {
         if let Some(mut pipe) = self.child.stderr.take() {
             let _ = pipe.read_to_string(&mut stderr);
         }
-        (status.code(), self.seen, stderr)
+        (status.code(), std::mem::take(&mut self.seen), stderr)
+    }
+}
+
+/// A test that fails leaves no server behind.
+impl Drop for Running {
+    fn drop(&mut self) {
+        // Neither call reaches a process that has already been waited for.
+        let _ = self.child.kill();
+        let _ = self.child.wait();
     }
 }
 
@@ -359,7 +369,8 @@ fn regex_free_mask(text: &str) -> String {
     out
 }
 
-/// Whether the trace holds an `unanswered` event.
+/// Whether the trace holds an event of an answer of the host to a right its task still held: no
+/// run writes one.
 fn has_unanswered(trace: &Value) -> bool {
     trace
         .as_array()
@@ -722,8 +733,7 @@ fn the_hard_stop_answers_every_held_right_with_503_and_no_event() {
             "{engine:?}"
         );
         let trace = trace(&dir);
-        // Native code ends the process at the hard stop and writes no `unanswered` event; the
-        // interpreter writes none either (`spec/31 §1` rule 3 item 5).
+        // No answer of the host appends an event.
         assert!(!has_unanswered(&trace), "{engine:?}: {trace}");
         seen.push(trace);
         let _ = std::fs::remove_dir_all(&dir);
@@ -1248,6 +1258,122 @@ fn the_native_drain_order_accepts_exactly_the_orders_some_timing_gives() {
         ],
     ] {
         assert!(!native_drain_order(steps), "{steps:?}");
+    }
+}
+
+/// A server of one request, whose exchange `one` takes; `BODY` is the body of `one`.
+const ONE_REQUEST: &str = r#"module srv
+
+import std.host (Exchange, HttpServer, Reply)
+
+drop_it(exchange: internal Exchange) -> Unit = unit
+
+one(exchange: internal Exchange) -> Unit
+  uses @server: HttpServer[reply]
+=
+BODY
+pub main() -> Unit
+  uses @server: HttpServer[next, reply]
+=
+  let next = attempt @server.next()
+  when next
+    is Ok(exchange) -> one(exchange)
+    is Err(failure) -> unit
+"#;
+
+/// A `serve` section whose `handle` returns a reply that can be sent for `/a` alone: a `204` has
+/// no body.
+const ONE_SECTION: &str = r#"module srv
+
+import std.host (Reply, Request)
+
+pub handle(request: internal Request) -> internal Reply
+=
+  let body = if request.target == "/a" then "" else "x"
+  Reply(status: 204, headers: [], body: body)
+"#;
+
+/// The status line's code that the peer reads for a request of `target`, and the trace of the
+/// run of `program` that answers it, whose events are numbered from 1 with no gap.
+fn one_request(
+    name: &str,
+    program: &str,
+    engine: Engine,
+    served: bool,
+    target: &str,
+) -> (String, Value) {
+    let port = free_port();
+    let dir = package_with(name, port, program, engine, served);
+    let run = start(&dir, name, engine, &[]);
+    let mut stream = connect(port);
+    stream
+        .write_all(format!("GET {target} HTTP/1.1\r\nHost: 127.0.0.1\r\n\r\n").as_bytes())
+        .unwrap();
+    let reply = read_reply(&mut stream);
+    if served {
+        run.terminate();
+    }
+    let (code, _, stderr) = run.end();
+    assert_eq!(code, Some(0), "{name} {engine:?} {target}: {stderr}");
+    let trace = trace(&dir);
+    for (at, event) in trace.as_array().unwrap().iter().enumerate() {
+        assert_eq!(event["seq"], at + 1, "{name} {engine:?} {target}: {trace}");
+    }
+    assert!(
+        !has_unanswered(&trace),
+        "{name} {engine:?} {target}: {trace}"
+    );
+    let _ = std::fs::remove_dir_all(&dir);
+    let status = reply.split(' ').nth(1).unwrap_or_default().to_owned();
+    (status, trace)
+}
+
+#[test]
+fn a_trace_does_not_say_whether_the_program_or_the_host_answered() {
+    // The target of a request is `internal` and a run's trace is `public` (`spec/11 §7`, ADR 0123
+    // rule 4.5). For `/a` the program replies, or moves the right to a task that never replies;
+    // for `/b` the host answers the right that the task still holds. Both traces are the same,
+    // their numbers included, and the peer reads the status that the rules give.
+    let reply = "@server.reply(to: exchange.right, reply: Reply(status: 500, headers: [], body: \"\"))\n      if error use unit\n";
+    let refused = "  let body = if exchange.request.target == \"/a\" then \"\" else \"x\"\n  @server.reply(to: exchange.right, reply: Reply(status: 204, headers: [], body: body))\n    if error use unit\n";
+    for (name, body, statuses) in [
+        (
+            "one_reply",
+            format!("  if exchange.request.target == \"/a\"\n    {reply}"),
+            ["500", "500"],
+        ),
+        (
+            "one_start",
+            "  if exchange.request.target == \"/a\"\n    tasks\n      start drop_it(exchange)\n"
+                .to_owned(),
+            ["500", "500"],
+        ),
+        ("one_refused", refused.to_owned(), ["204", "500"]),
+    ] {
+        let program = ONE_REQUEST.replace("BODY\n", &format!("{body}\n"));
+        for engine in ENGINES {
+            let (status, trace) = one_request(name, &program, engine, false, "/a");
+            let (host_status, host_trace) = one_request(name, &program, engine, false, "/b");
+            assert_eq!([status, host_status], statuses, "{name} {engine:?}");
+            assert_eq!(trace, host_trace, "{name} {engine:?}");
+        }
+    }
+}
+
+#[test]
+fn a_trace_does_not_say_whether_the_reply_of_a_serve_section_was_sent() {
+    // As above for the host's driver. Whether its second `next` comes before the stop is a matter
+    // of time in native code (see `the_hard_stop_answers_every_held_right_with_503_and_no_event`),
+    // so the traces are compared without it.
+    for engine in ENGINES {
+        let (status, trace) = one_request("one_section", ONE_SECTION, engine, true, "/a");
+        let (host_status, host_trace) = one_request("one_section", ONE_SECTION, engine, true, "/b");
+        assert_eq!([status, host_status], ["204", "500"], "{engine:?}");
+        assert_eq!(
+            without_second_root_next(&unsequenced(&trace)),
+            without_second_root_next(&unsequenced(&host_trace)),
+            "{engine:?}"
+        );
     }
 }
 
@@ -2863,4 +2989,356 @@ fn a_bad_header_value_aborts_the_run_with_u6004_in_a_serving_run() {
     assert_eq!(output(&lines), ["serving"]);
     assert!(took < Duration::from_secs(15), "ended after {took:?}");
     let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// A server whose every request calls a policy, by its path: for `/slow` the `via` counts as
+/// good as for ever, for `/ask` it starts a task that asks the backend on port `BACK`, which
+/// never answers, and any other is answered at once.
+const POLICY_RELEASE: &str = r#"trusted module release
+
+import std.host (Http)
+
+pub policy known
+  from internal Text
+  to Bool
+  via decide
+  purpose "a test"
+  owner tests
+
+count(n: Int) -> Int
+=
+  var t = 0
+  for i in 0..<n
+    t = if t > 1000 then 0 else t + 1
+  t
+
+ask(n: Int) -> Unit
+  uses @http: Http[get]
+=
+  const r = attempt @http.get("http://127.0.0.1:BACK/", headers: [], key_name: None)
+  unit
+
+decide(path: internal Text) -> Bool
+  uses @http: Http[get]
+=
+  const t = if path == "slow" then count(100000000000) else 0
+  if path == "ask"
+    tasks
+      start ask(1)
+  t == 0
+"#;
+
+/// The `srv` module of [`POLICY_RELEASE`]. Its `tasks` statement holds a task when it calls the
+/// policy.
+const POLICY_SERVER: &str = r#"module srv
+
+import release (known)
+import std.host (Console, Http, Reply, Request)
+
+note(n: internal Int) -> Unit = unit
+
+pub handle(request: internal Request) -> internal Reply
+  uses @http: Http[get]
+  uses @console: Console[print]
+=
+  @console.print("handling")
+  const path = when request.segments.at(index: 0)
+    is Some(segment) -> segment
+    is None -> ""
+  var ok = false
+  tasks
+    if path != ""
+      start note(1)
+    ok = known(path)
+  Reply(status: 200, headers: [], body: if ok then "yes" else "no")
+"#;
+
+/// The package of [`POLICY_RELEASE`] and [`POLICY_SERVER`] in edition `0.5`, on `port`, with
+/// the backend on port `back`, built for native code.
+fn policy_server(name: &str, port: u16, back: u16, engine: Engine) -> PathBuf {
+    let dir = std::env::temp_dir().join(format!(
+        "una-serve-live-{name}-{engine:?}-{}",
+        std::process::id()
+    ));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(dir.join("src")).unwrap();
+    let manifest = format!(
+        "ita {name}\n  version 0.1.0\n  edition 0.5\n\ntrusted\n  release\n\nrun\n  grants\n    console\n    serve \"http://127.0.0.1:{port}\"\n    http \"http://127.0.0.1:{back}\" get\n\nserve\n  module srv\n"
+    );
+    let release = POLICY_RELEASE.replace("BACK", &back.to_string());
+    for (path, text) in [
+        ("ita.una", manifest.as_str()),
+        ("src/release.una", release.as_str()),
+        ("src/srv.una", POLICY_SERVER),
+    ] {
+        std::fs::write(dir.join(path), text).unwrap();
+    }
+    let commands: &[&[&str]] = if engine == Engine::Native {
+        runtime();
+        &[&["ita", "lock"], &["build", "."]]
+    } else {
+        &[&["ita", "lock"]]
+    };
+    for args in commands {
+        let out = Command::new(pinned_una::una_with_runtime())
+            .env("HOME", env!("CARGO_TARGET_TMPDIR"))
+            .env("NO_COLOR", "1")
+            .args(*args)
+            .current_dir(&dir)
+            .output()
+            .unwrap();
+        assert_eq!(out.status.code(), Some(0), "{name}: {out:?}");
+    }
+    dir
+}
+
+/// Sends `GET /<path>` to `port` on a connection of its own.
+fn get(port: u16, path: &str) -> TcpStream {
+    let mut stream = connect(port);
+    stream
+        .write_all(format!("GET /{path} HTTP/1.1\r\nHost: 127.0.0.1\r\n\r\n").as_bytes())
+        .unwrap();
+    stream
+}
+
+/// A policy whose `via` compares a `secret` key with the request's target: when they are equal it
+/// makes a chain of twenty calls, `CHAIN`, and its answer is the same either way.
+const KEYED_RELEASE: &str = r#"trusted module release
+
+const pin: secret Text = "KEY"
+
+pub policy known
+  from internal Text
+  to Bool
+  via decide
+  purpose "a test"
+  owner tests
+
+decide(guess: internal Text) -> Bool
+=
+  const r = if pin == guess then c0(1) else 0
+  true
+CHAIN"#;
+
+/// A server of one request, whose task calls the policy of [`KEYED_RELEASE`] and replies `200`.
+/// `accept` holds the `start`, two calls below the start of the run: the task's longest chain is
+/// 22 frames, `answer`, `decide` and the twenty calls, and 24 counted from the start of the run.
+const KEYED_SERVER: &str = r#"module srv
+
+import release (known)
+import std.host (Exchange, HttpServer, Reply)
+
+answer(exchange: internal Exchange) -> Unit
+  uses @server: HttpServer[reply]
+=
+  const d = known(exchange.request.target)
+  @server.reply(to: exchange.right, reply: Reply(status: 200, headers: [], body: "ok"))
+    if error use unit
+
+accept() -> Unit
+  uses @server: HttpServer[next, reply]
+=
+  tasks
+    const next = attempt @server.next()
+    when next
+      is Ok(exchange) ->
+        start answer(exchange)
+      is Err(failure) -> unit
+
+serve_all() -> Unit
+  uses @server: HttpServer[next, reply]
+=
+  accept()
+
+pub main() -> Unit
+  uses @server: HttpServer[next, reply]
+=
+  serve_all()
+"#;
+
+/// The package of [`KEYED_RELEASE`], whose secret is `key`, and [`KEYED_SERVER`], in edition
+/// `0.5` on `port`, built for native code.
+fn keyed_server(name: &str, key: &str, port: u16, engine: Engine) -> PathBuf {
+    let dir = std::env::temp_dir().join(format!(
+        "una-serve-live-{name}-{engine:?}-{}",
+        std::process::id()
+    ));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(dir.join("src")).unwrap();
+    let manifest = format!(
+        "ita {name}\n  version 0.1.0\n  edition 0.5\n\ntrusted\n  release\n\nrun\n  entry srv\n  grants\n    serve \"http://127.0.0.1:{port}\"\n"
+    );
+    let mut chain = String::new();
+    for i in 1..20 {
+        chain.push_str(&format!("\nc{}(n: Int) -> Int = c{i}(n) + 1\n", i - 1));
+    }
+    chain.push_str("\nc19(n: Int) -> Int = n\n");
+    let release = KEYED_RELEASE.replace("KEY", key).replace("CHAIN", &chain);
+    for (path, text) in [
+        ("ita.una", manifest.as_str()),
+        ("src/release.una", release.as_str()),
+        ("src/srv.una", KEYED_SERVER),
+    ] {
+        std::fs::write(dir.join(path), text).unwrap();
+    }
+    let commands: &[&[&str]] = if engine == Engine::Native {
+        runtime();
+        &[&["ita", "lock"], &["build", "."]]
+    } else {
+        &[&["ita", "lock"]]
+    };
+    for args in commands {
+        let out = Command::new(pinned_una::una_with_runtime())
+            .env("HOME", env!("CARGO_TARGET_TMPDIR"))
+            .env("NO_COLOR", "1")
+            .args(*args)
+            .current_dir(&dir)
+            .output()
+            .unwrap();
+        assert_eq!(out.status.code(), Some(0), "{name}: {out:?}");
+    }
+    dir
+}
+
+/// What a run of a server of one request shows outside: the status that a peer reads for a
+/// request of `/a`, `None` when the run ends before it listens; the exit code; and the standard
+/// error, with the port written as `PORT`.
+fn seen_outside(mut run: Running, port: u16) -> (Option<String>, Option<i32>, String) {
+    let started = Instant::now();
+    let stream = loop {
+        if let Ok(stream) = TcpStream::connect(("127.0.0.1", port)) {
+            break Some(stream);
+        }
+        if run.child.try_wait().unwrap().is_some() {
+            break None;
+        }
+        assert!(started.elapsed() < HANG, "{}: it never listens", run.what);
+        std::thread::sleep(Duration::from_millis(10));
+    };
+    let status = stream.map(|mut stream| {
+        stream
+            .set_read_timeout(Some(Duration::from_secs(30)))
+            .unwrap();
+        stream
+            .write_all(b"GET /a HTTP/1.1\r\nHost: 127.0.0.1\r\n\r\n")
+            .unwrap();
+        let reply = read_reply(&mut stream);
+        reply.split(' ').nth(1).unwrap_or_default().to_owned()
+    });
+    let (code, _, stderr) = run.end();
+    (status, code, stderr.replace(&port.to_string(), "PORT"))
+}
+
+#[test]
+fn a_status_near_the_depth_limit_does_not_follow_a_secret() {
+    // `spec/27 §3`: a request's task that ran past `--max-depth` would end alone, and the host
+    // would answer `500` in place of the program's `200`. Here a secret chooses how deep the task
+    // goes, 22 frames below its `start` or 2, and the peer names the target it is compared with.
+    // At 22 and 23 the limit covers the task's own chain but not the calls above the `start`: the
+    // run is refused before it listens, whatever the secret. From 24 on both secrets give `200`.
+    let name = "live_keyed";
+    for engine in ENGINES {
+        for (depth, refused) in [("22", true), ("23", true), ("24", false)] {
+            let [equal, other] = ["/a", "/b"].map(|key| {
+                let port = free_port();
+                let dir = keyed_server(name, key, port, engine);
+                let run = start(&dir, name, engine, &["--max-depth", depth]);
+                let seen = seen_outside(run, port);
+                let _ = std::fs::remove_dir_all(&dir);
+                seen
+            });
+            assert_eq!(equal, other, "{engine:?} at {depth}: the secret shows");
+            let (status, code, stderr) = equal;
+            if refused {
+                assert_eq!(
+                    (status, code),
+                    (None, Some(2)),
+                    "{engine:?} at {depth}: {stderr}"
+                );
+                assert_eq!(
+                    stderr,
+                    format!(
+                        "error: --max-depth {depth} is below 24, the deepest chain of calls that a started task of this program can make, counted from the start of the run\n"
+                    ),
+                    "{engine:?}"
+                );
+            } else {
+                assert_eq!(
+                    (status.as_deref(), code),
+                    (Some("200"), Some(0)),
+                    "{engine:?} at {depth}: {stderr}"
+                );
+            }
+        }
+    }
+}
+
+#[test]
+fn policy_calls_that_work_long_keep_no_other_request_waiting_and_end_at_the_hard_stop() {
+    // `spec/27 §8` rule 2: in a run with live peers a policy call gives way after 10 ms, so
+    // three that never end take turns with a request that does. The hard stop ends them.
+    for engine in ENGINES {
+        let port = free_port();
+        let dir = policy_server("live_policy_long", port, hung_backend(), engine);
+        let mut run = start(&dir, "live_policy_long", engine, &["--stop-grace", "1"]);
+        let mut slow = Vec::new();
+        for _ in 0..3 {
+            slow.push(get(port, "slow"));
+            run.expect("handling");
+        }
+        for _ in 0..3 {
+            let started = Instant::now();
+            let reply = dateless(&read_reply(&mut get(port, "fast")));
+            let took = started.elapsed();
+            assert!(reply.starts_with("HTTP/1.1 200 "), "{engine:?}: {reply}");
+            assert!(reply.ends_with("yes"), "{engine:?}: {reply}");
+            assert!(
+                took < Duration::from_secs(5),
+                "{engine:?}: `fast` after {took:?}"
+            );
+        }
+        run.terminate();
+        for stream in &mut slow {
+            let answer = read_to_close(stream);
+            assert!(answer.starts_with("HTTP/1.1 503 "), "{engine:?}: {answer}");
+        }
+        let (code, _, stderr) = run.end();
+        assert_eq!(code, Some(1), "{engine:?}: {stderr}");
+        assert!(stderr.contains("[U6007]"), "{engine:?}: {stderr}");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+}
+
+#[test]
+fn a_policy_call_whose_task_waits_for_a_backend_keeps_no_other_request_waiting() {
+    // The request of a `via`, or of a task that it started, parks the task as any other does.
+    for engine in ENGINES {
+        let port = free_port();
+        let dir = policy_server("live_policy_ask", port, hung_backend(), engine);
+        let mut run = start(
+            &dir,
+            "live_policy_ask",
+            engine,
+            &["--http-timeout", "8", "--stop-grace", "10"],
+        );
+        let mut asks = get(port, "ask");
+        run.expect("handling");
+        // The policy's task reaches its request first.
+        std::thread::sleep(Duration::from_millis(300));
+        let started = Instant::now();
+        let reply = dateless(&read_reply(&mut get(port, "fast")));
+        let took = started.elapsed();
+        assert!(reply.ends_with("yes"), "{engine:?}: {reply}");
+        assert!(
+            took < Duration::from_secs(4),
+            "{engine:?}: `fast` after {took:?}"
+        );
+        // The backend's silence ends at `--http-timeout`, and the call goes on to its answer.
+        let reply = dateless(&read_reply(&mut asks));
+        assert!(reply.ends_with("yes"), "{engine:?}: {reply}");
+        run.terminate();
+        let (code, _, stderr) = run.end();
+        assert_eq!(code, Some(0), "{engine:?}: {stderr}");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 }

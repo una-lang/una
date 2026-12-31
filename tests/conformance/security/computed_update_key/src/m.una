@@ -1,0 +1,49 @@
+-- test: `change` of an `update` runs under the labels of the keys of its map, whatever gives the map its type: a declared type, a generic function or an earlier update, U4003 at an output in it that does not accept them
+-- spec: spec/28 §7
+-- expect: error U4003 at src/m.una:18:59
+-- expect: error U4003 at src/m.una:25:59
+-- expect: error U4003 at src/m.una:33:59
+-- expect: error U4003 at src/m.una:40:59
+-- expect: error U4003 at src/m.una:48:59
+module m
+
+import std.collections (HashMap, empty_hash_map)
+
+same[T](x: T) -> T = x
+
+declared(k: Int) -> Unit
+  uses @console: Console[print]
+=
+  var out: Map[secret Int, Unit] = empty_map()
+  edit out.update(key: k, initial: unit, change: fn(u) -> @console.print("changed"))
+  unit
+
+generic(m: Map[secret Int, Unit]) -> Unit
+  uses @console: Console[print]
+=
+  var out = same(m)
+  edit out.update(key: 1, initial: unit, change: fn(u) -> @console.print("changed"))
+  unit
+
+earlier(k: secret Int) -> Unit
+  uses @console: Console[print]
+=
+  var out = empty_map()
+  edit out.set(key: same(k), value: unit)
+  edit out.update(key: 1, initial: unit, change: fn(u) -> @console.print("changed"))
+  unit
+
+hash_generic(m: HashMap[secret Int, Unit]) -> Unit
+  uses @console: Console[print]
+=
+  var out = same(m)
+  edit out.update(key: 1, initial: unit, change: fn(u) -> @console.print("changed"))
+  unit
+
+hash_earlier(k: secret Int) -> Unit
+  uses @console: Console[print]
+=
+  var out = empty_hash_map()
+  edit out.set(key: same(k), value: unit)
+  edit out.update(key: 1, initial: unit, change: fn(u) -> @console.print("changed"))
+  unit

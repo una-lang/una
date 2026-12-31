@@ -1,0 +1,61 @@
+-- test: a predicate called in an `ensures`, a `requires`, a kind's `where`, the body of another predicate or an operation's clause states a fact, and its argument needs no proof of the parameter's kind (edition 0.3)
+-- spec: spec/12 §3, §4
+-- expect: ok
+module contracts
+
+kind Cents = Int where it >= 0
+
+pub kind Cart
+  total: Cents
+  level: Int
+
+predicate reflect ships_free(total: Cents) -> Bool = total >= 5000
+
+predicate reflect near(total: Cents, most: Cents) -> Bool = total <= most and most < 9000
+
+predicate reflect quoted(total: Int) -> Bool = ships_free(total) or near(total, most: 400)
+
+predicate opaque audited(total: Cents) -> Bool = total mod 10 == 0
+
+kind Free = Int where ships_free(it)
+
+pub capability Ledger
+  op close(total: Int) -> Cart
+    requires near(total, most: 100)
+    ensures ships_free(result.level)
+    ensures audited(result.level)
+
+pub shipping(total: Cents) -> Cents
+  ensures ships_free(total) implies result == 0
+=
+  if total >= 5000 then 0 else 500
+
+pub refund(total: Int, paid: Int) -> Int
+  requires ships_free(total)
+  requires near(paid - 1, most: total - 5000)
+=
+  paid
+
+pub refunds(paid: Int) -> Int
+  requires paid > 0
+  requires paid <= 20
+=
+  refund(5100, paid: paid)
+
+pub free(total: Int) -> Free
+  requires total > 6000
+=
+  total
+
+pub level(free: Free) -> Cents = free
+
+pub quote(total: Int) -> Int
+  ensures quoted(result)
+=
+  if total < 300 then total else 5000
+
+pub closed(total: Int) -> Free
+  uses @ledger: Ledger[close]
+=
+  let cart = @ledger.close(if total < 50 then total else 50)
+  cart.level

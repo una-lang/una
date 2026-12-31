@@ -86,6 +86,13 @@
 //! instead, so that rule B applies to its calls and every program keeps a legal default run.
 //! O(V + E) more, in the order of the components.
 //!
+//! The checker also computes `E`, the longest chain that ends in such code, counted from the start
+//! of the run: a started task may go no deeper than `--max-depth`, which also counts the frames
+//! above its `start`, so `una run` and the executable refuse a `--max-depth` below `E`
+//! ([`Depth::run_chain`]). Code of a started task on a chain that is longer, counted this way, than
+//! the default `--max-depth` ([`DEFAULT_MAX_DEPTH`]) counts as unbounded too. One more pass of the
+//! same kind, O(V + E).
+//!
 //! Section D, the trace and the line on standard error: each call that stands under a program
 //! counter above `public`, the depth floor included, is recorded ([`Checker::depth_mark`]) and
 //! marked in Core IR (`Program::raised_calls`); the engines count the frames of a task entered
@@ -101,6 +108,7 @@ use super::Report;
 use super::check::Checker;
 use super::env::{Env, FnKind};
 use super::label::Label;
+use super::pc::{PcMark, Why};
 use super::timing::{Caller, Target};
 
 /// The prelude functions that apply a function argument and are stated to call it at one
@@ -135,6 +143,12 @@ pub(crate) const BOUNDED_HOST: &[&str] = &[
 /// `una-cli` that holds the two equal.
 pub const DEFAULT_TASK_DEPTH: usize = 1000;
 
+/// The default `--max-depth` (`una_interp::DEFAULT_MAX_DEPTH`): code of a started task on a chain
+/// of calls that is longer than this, counted from the start of the run, counts as unbounded, so
+/// that the default run of every program is legal. Repeated here as [`DEFAULT_TASK_DEPTH`] is, and
+/// exported as `una_check::types::DEFAULT_RUN_CHAIN` for the same test.
+pub const DEFAULT_MAX_DEPTH: usize = 10_000;
+
 /// What the depth analysis of a package finds (ADR 0117 amendment of 2026-12-11, B and C).
 #[derive(Clone, Debug, Default)]
 pub(crate) struct Depth {
@@ -152,6 +166,10 @@ pub(crate) struct Depth {
     /// does not cover, at most [`DEFAULT_TASK_DEPTH`]; 0 when the package runs no started task
     /// (C).
     pub(crate) chain: usize,
+    /// `E`: the longest chain of calls, in frames, that ends in code of a started task that rule B
+    /// does not cover, counted from the start of the run, at most [`DEFAULT_MAX_DEPTH`]; 0 when the
+    /// package runs no started task (C).
+    pub(crate) run_chain: usize,
     /// Each policy call of unbounded depth in code a started task runs whose `via` can hold data
     /// that do not flow to `internal`, by its span.
     pub(crate) refused: BTreeMap<Span, HeldCall>,
@@ -187,6 +205,9 @@ enum Unbounded {
     Unseen,
     /// A chain through it, or through code that it reaches, is longer than [`DEFAULT_TASK_DEPTH`].
     Long,
+    /// A chain through it, or through code that it reaches, is longer than [`DEFAULT_MAX_DEPTH`],
+    /// counted from the start of the run.
+    LongRun,
     /// A cycle of calls reaches the code that makes the call.
     Caller,
 }
@@ -599,7 +620,7 @@ impl Nodes {
 
 /// The floor after each call of code a started task runs, by the call's span, and from the
 /// entry of each loop that holds one, by the loop's span (B.1 to B.3), and the longest static
-/// chain `D` (C). Empty when the program of the package runs no started task. O((V + E) log(V
+/// chains `D` and `E` (C). Empty when the program of the package runs no started task. O((V + E) log(V
 /// + E) + k · n + L log k), as the module states.
 pub(crate) fn floors(env: &Env<'_>, findings: &Findings, serves: bool) -> Depth {
     let mut out: BTreeMap<Span, Floor> = BTreeMap::new();
@@ -1041,72 +1062,72 @@ pub(crate) fn floors(env: &Env<'_>, findings: &Findings, serves: bool) -> Depth 
     // in one still has a frame of its own, counted here (H1). The seeds are what a `start`'s
     // expression calls and `handle`; with a dependency not checked with the package, also the
     // hub and every handler, as for the code a started task runs below.
-    let mut above = vec![0usize; count];
     let mut seeds: Vec<(usize, usize)> = Vec::new();
     for (position, (edge, (_, to))) in findings.graph_edges.iter().zip(&calls).enumerate() {
         if edge.in_start {
             for &t in to {
-                seeds.push((t, host_frame(position).saturating_add(frame(t))));
+                seeds.push((t, host_frame(position).saturating_add(frame(t)).max(1)));
             }
         }
     }
     if let Some(handle) = env.serve_handle {
-        seeds.push((handle, frame(handle)));
+        seeds.push((handle, frame(handle).max(1)));
     }
     if foreign {
-        seeds.push((hub, 0));
+        seeds.push((hub, 1));
         for h in 0..handlers {
             seeds.push((functions + h, 1));
         }
     }
-    for &(seed, frames) in &seeds {
-        if !free_at(seed)
-            && let Some(slot) = above.get_mut(seed)
-        {
-            *slot = (*slot).max(frames.max(1));
-        }
-    }
-    for (members, _) in components.iter().rev() {
-        for &m in members {
-            let from = above.get(m).copied().unwrap_or(0);
-            if from == 0 {
-                continue;
+    // The most frames at each node of bounded depth on a chain from one of `seeds`, each with the
+    // frames it starts at; `None` for a node that no such chain reaches. O(V + E).
+    let frames_from = |seeds: &[(usize, usize)]| -> Vec<Option<usize>> {
+        let mut above: Vec<Option<usize>> = vec![None; count];
+        let raise = |above: &mut [Option<usize>], node: usize, frames: usize| {
+            if !free_at(node)
+                && let Some(slot) = above.get_mut(node)
+            {
+                *slot = Some(slot.map_or(frames, |before| before.max(frames)));
             }
-            for &position in by_node.get(m).into_iter().flatten() {
-                let Some((_, to)) = calls.get(position) else {
+        };
+        for &(seed, frames) in seeds {
+            raise(&mut above, seed, frames);
+        }
+        for (members, _) in components.iter().rev() {
+            for &m in members {
+                let Some(from) = above.get(m).copied().flatten() else {
                     continue;
                 };
-                for &t in to {
-                    let frames = from
-                        .saturating_add(host_frame(position))
-                        .saturating_add(frame(t));
-                    if !free_at(t)
-                        && let Some(slot) = above.get_mut(t)
-                    {
-                        *slot = (*slot).max(frames);
+                for &position in by_node.get(m).into_iter().flatten() {
+                    let Some((_, to)) = calls.get(position) else {
+                        continue;
+                    };
+                    for &t in to {
+                        let frames = from
+                            .saturating_add(host_frame(position))
+                            .saturating_add(frame(t));
+                        raise(&mut above, t, frames);
                     }
                 }
-            }
-            // A hub passes its frames on to the code it dispatches to (H2).
-            if m >= hub {
-                for &t in succ.get(m).into_iter().flatten() {
-                    let frames = from.saturating_add(frame(t));
-                    if !free_at(t)
-                        && let Some(slot) = above.get_mut(t)
-                    {
-                        *slot = (*slot).max(frames);
+                // A hub passes its frames on to the code it dispatches to (H2).
+                if m >= hub {
+                    for &t in succ.get(m).into_iter().flatten() {
+                        raise(&mut above, t, from.saturating_add(frame(t)));
                     }
                 }
             }
         }
-    }
+        above
+    };
+    let above = frames_from(&seeds);
     // The chain through each node of bounded depth.
-    let through = |m: usize, above: &[usize]| -> usize {
+    let through = |m: usize, above: &[Option<usize>]| -> usize {
         let deep = longest.get(m).copied().unwrap_or(0);
         let own = frame(m);
         above
             .get(m)
             .copied()
+            .flatten()
             .unwrap_or(0)
             .max(own)
             .saturating_add(deep)
@@ -1114,17 +1135,15 @@ pub(crate) fn floors(env: &Env<'_>, findings: &Findings, serves: bool) -> Depth 
     };
     // C: a node on a chain longer than the default `--task-depth` counts as unbounded, and so
     // does every node that reaches it, callees first: rule B then applies to their calls.
-    let mut long = false;
-    for m in 0..count {
-        if !bad.get(m).copied().unwrap_or(true)
-            && through(m, &above) > DEFAULT_TASK_DEPTH
-            && let Some(slot) = bad.get_mut(m)
-        {
-            *slot = true;
-            long = true;
+    let spread = |long: &[usize], bad: &mut [bool]| {
+        if long.is_empty() {
+            return;
         }
-    }
-    if long {
+        for &m in long {
+            if let Some(slot) = bad.get_mut(m) {
+                *slot = true;
+            }
+        }
         for (members, _) in &components {
             let reaches = members.iter().any(|&m| {
                 bad.get(m).copied().unwrap_or(true)
@@ -1142,7 +1161,12 @@ pub(crate) fn floors(env: &Env<'_>, findings: &Findings, serves: bool) -> Depth 
                 }
             }
         }
-    }
+    };
+    let bounded = |m: usize, bad: &[bool]| !bad.get(m).copied().unwrap_or(true);
+    let long: Vec<usize> = (0..count)
+        .filter(|&m| bounded(m, &bad) && through(m, &above) > DEFAULT_TASK_DEPTH)
+        .collect();
+    spread(&long, &mut bad);
     // The code a started task runs: what a `start`'s expression calls, and `handle`, along the
     // resolved edges; with a dependency not checked with the package, also every function
     // value and lambda and every handler (H2).
@@ -1180,13 +1204,40 @@ pub(crate) fn floors(env: &Env<'_>, findings: &Findings, serves: bool) -> Depth 
     // `D`: the deepest chain through code a started task runs that reaches no cycle, no unseen
     // code and no chain past the default, and that no cycle reaches (C). Code that a cycle
     // reaches runs at a depth no chain bounds, and every call it makes is floored instead.
+    let covered = |m: usize, bad: &[bool]| {
+        task.get(m).copied().unwrap_or(false) && bounded(m, bad) && !free_at(m)
+    };
     let chain = (0..count)
-        .filter(|&m| {
-            task.get(m).copied().unwrap_or(false)
-                && !bad.get(m).copied().unwrap_or(true)
-                && !free_at(m)
-        })
+        .filter(|&m| covered(m, &bad))
         .map(|m| through(m, &above))
+        .max()
+        .unwrap_or(0);
+    // `E`: the same chains, counted from the start of the run (C). Each function, handler and
+    // lambda is a source with its own frame, whether or not the program calls it, so `E` stays an
+    // upper bound; the engines enter `main` at depth 0, so it adds no frame unless code calls it.
+    // The edge of a call in a started expression comes from the code that holds the `start`, so
+    // the chain goes on through it. No cycle reaches a node that `D` covers, so none reaches the
+    // code above it, and every chain counted here is finite.
+    let sources: Vec<(usize, usize)> = (0..unseen)
+        .map(|m| {
+            let main = env
+                .functions
+                .get(m)
+                .is_some_and(|def| def.name == "main" && def.module < env.prelude);
+            (m, if main { 0 } else { frame(m) })
+        })
+        .collect();
+    let above_run = frames_from(&sources);
+    // Code of a started task on a chain longer than the default `--max-depth` counts as unbounded,
+    // as code on one longer than the default `--task-depth` does. `D` keeps its value.
+    let over_task = bad.clone();
+    let long: Vec<usize> = (0..count)
+        .filter(|&m| covered(m, &bad) && through(m, &above_run) > DEFAULT_MAX_DEPTH)
+        .collect();
+    spread(&long, &mut bad);
+    let run_chain = (0..count)
+        .filter(|&m| covered(m, &bad))
+        .map(|m| through(m, &above_run))
         .max()
         .unwrap_or(0);
     // The policy calls of unbounded depth in code a started task runs, the expression of a
@@ -1255,8 +1306,10 @@ pub(crate) fn floors(env: &Env<'_>, findings: &Findings, serves: bool) -> Depth 
                     Unbounded::Cycle
                 } else if any(&to_unseen) {
                     Unbounded::Unseen
-                } else if any(&bad) {
+                } else if any(&over_task) {
                     Unbounded::Long
+                } else if any(&bad) {
+                    Unbounded::LongRun
                 } else {
                     Unbounded::Caller
                 };
@@ -1526,6 +1579,7 @@ pub(crate) fn floors(env: &Env<'_>, findings: &Findings, serves: bool) -> Depth 
         entries,
         blocks,
         chain,
+        run_chain,
         refused,
         held,
         silent_handle,
@@ -1557,6 +1611,9 @@ fn refuse(env: &Env<'_>, found: &Depth, report: &mut Report<'_>) {
             Unbounded::Long => format!(
                 "a chain of calls through `{via}`, or through code that it reaches, can be longer than the default `--task-depth`, {DEFAULT_TASK_DEPTH}"
             ),
+            Unbounded::LongRun => format!(
+                "a chain of calls through `{via}`, or through code that it reaches, counted from the start of the run, can be longer than the default `--max-depth`, {DEFAULT_MAX_DEPTH}"
+            ),
             Unbounded::Caller => "a recursion may reach the code that makes this call".to_owned(),
         };
         let before = format!(
@@ -1572,8 +1629,8 @@ fn refuse(env: &Env<'_>, found: &Depth, report: &mut Report<'_>) {
                 "call `{policy}` in the task's own code outside that recursion, once for each item from a `for` loop there, and give the recursion the values that it releases"
             ),
             // `handle` runs in a task that no `start` of the program begins.
-            Unbounded::Unseen | Unbounded::Long if call.handled => steps,
-            Unbounded::Unseen | Unbounded::Long => before.clone(),
+            Unbounded::Unseen | Unbounded::Long | Unbounded::LongRun if call.handled => steps,
+            Unbounded::Unseen | Unbounded::Long | Unbounded::LongRun => before.clone(),
         };
         let mut diagnostic = report.make(
             Code::U4002,
@@ -1785,14 +1842,16 @@ impl Checker<'_, '_, '_> {
             self.findings.raised_calls.insert(span);
             return;
         }
-        let mut label = self.ctx.pc.join(raise);
+        let mut label = self.ctx.pc.now(Why::Mark).join(raise);
         if let Some(floor) = &self.ctx.floor {
             label = label.join(floor);
         }
         if let Some((depth, _)) = &self.depth_floor {
             label = label.join(depth);
         }
-        if !label.is_public() {
+        if label.is_public() {
+            self.keep_mark(PcMark::Depth(span));
+        } else {
             self.findings.raised_calls.insert(span);
         }
     }

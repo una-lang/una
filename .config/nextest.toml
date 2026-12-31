@@ -60,6 +60,17 @@ priority = 100
 slow-timeout = { period = "120s", terminate-after = 30 }
 
 [[profile.default.overrides]]
+# Two tests of a live server bound from above the time that a request takes beside a policy call that does not
+# end or that waits for a backend (spec/27 section 8 rule 2). What they claim is that the request is not kept
+# waiting, a claim about the wall clock, and a loaded machine stretches it. That a call gives way after its time
+# is checked on a clock of the test in una-interp (policy_time, tasks). They run alone, first, as the timing
+# tests above do. No bound changes.
+filter = 'binary_id(una-cli::serve_live) & test(/^(policy_calls_that_work_long_keep_no_other_request_waiting_and_end_at_the_hard_stop|a_policy_call_whose_task_waits_for_a_backend_keeps_no_other_request_waiting)$/)'
+threads-required = "num-cpus"
+priority = 100
+slow-timeout = { period = "120s", terminate-after = 30 }
+
+[[profile.default.overrides]]
 # Five tests bound the wall clock with the capped machine-share pattern (#2163): a control measures how late the
 # machine wakes a thread, a missed bound is taken again only when it woke late, and the test fails as
 # inconclusive after three such attempts. Their names hold none of the words above. Beside the other tests of

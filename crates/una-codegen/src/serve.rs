@@ -61,6 +61,9 @@ pub(crate) fn compile_serve_for(
         name: name.to_owned(),
     };
     let mut emitter = Emitter::new(program, isa)?;
+    // The driver runs each request's `handle` as a started task: set before any body is
+    // compiled, since each policy call reads it.
+    emitter.started_tasks = true;
     let handle_id = emitter.function(&at("handle"))?.entry;
     let on_stop = match function(program, module, "on_stop") {
         Some(on_stop) => Some((on_stop, emitter.function(&at("on_stop"))?.entry)),

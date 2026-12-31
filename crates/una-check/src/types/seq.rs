@@ -55,7 +55,7 @@ impl Checker<'_, '_, '_> {
     ) -> Option<Ty> {
         // Only a receiver of this type has its labels read (#3101).
         if !matches!(
-            self.shape_labeled(target_ty).unlabeled(),
+            self.resolve_unlabeled(target_ty).unlabeled(),
             Ty::Coll(Coll::Stack | Coll::Queue, _)
         ) {
             return None;
@@ -149,7 +149,7 @@ impl Checker<'_, '_, '_> {
         }
         // IF1: the top label covers the length and the positions; what a read gives back
         // carries it, and its elements keep the element position's labels.
-        let top = labeled.top_label();
+        let top = labeled.top_label(self.vars.reader());
         let result = match op {
             SeqOp::PeekFront | SeqOp::PeekBack | SeqOp::PopFront | SeqOp::PopBack => self
                 .prelude_kind_of("Option", vec![element.clone()])
@@ -170,15 +170,16 @@ impl Checker<'_, '_, '_> {
             // place's type. Either way the update runs under the program counter, which stays
             // below the binding's top label (`spec/17 §6` rule 1, IF1).
             let new = match found.first() {
-                Some((_, item)) => {
-                    let item = self.labeled(item);
+                Some((at, found)) => {
+                    let item = self.labeled(found);
                     let element = self.vars.join(&element, &item);
+                    self.stored_flow(&callee, "item", *at, found, &element);
                     Ty::Coll(coll, vec![element].into()).with_label(&top)
                 }
                 None => place_ty.clone(),
             };
             let at = found.first().map_or(span, |(item_span, _)| *item_span);
-            self.rebind(target, place_ty, &new, at);
+            self.rebind_by_call(target, place_ty, &new, at, span);
         }
         Some(result)
     }

@@ -1,0 +1,78 @@
+-- test: a method of a map, a set, a hash map, a hash set, a stack, a queue or a priority queue whose type comes from a generic function, a lambda or a field reads the labels of its receiver, U4001 at a result without them
+-- spec: spec/28 §4
+-- expect: error U4001 at src/m.una:31:44
+-- expect: error U4001 at src/m.una:33:44
+-- expect: error U4001 at src/m.una:35:52
+-- expect: error U4001 at src/m.una:37:58
+-- expect: error U4001 at src/m.una:39:57
+-- expect: error U4001 at src/m.una:45:13
+-- expect: error U4001 at src/m.una:50:52
+-- expect: error U4001 at src/m.una:52:53
+-- expect: error U4001 at src/m.una:54:53
+-- expect: error U4001 at src/m.una:58:22
+-- expect: error U4001 at src/m.una:60:48
+-- expect: error U4001 at src/m.una:62:49
+-- expect: error U4001 at src/m.una:64:39
+-- expect: error U4001 at src/m.una:66:40
+-- expect: error U4001 at src/m.una:68:53
+-- expect: error U4001 at src/m.una:70:44
+-- expect: error U4001 at src/m.una:72:50
+-- expect: error U4001 at src/m.una:74:60
+-- expect: error U4001 at src/m.una:78:22
+module m
+
+import std.collections (HashMap, HashSet, PriorityQueue, Queue, Set, Stack)
+
+pub kind Held[T]
+  value: T
+
+same[T](x: T) -> T = x
+
+map_has(m: Map[secret Int, Int]) -> Bool = same(m).has(key: 2)
+
+map_keys(m: secret Map[Int, Int]) -> Int = same(m).keys().len
+
+map_values(m: Map[Int, secret Int]) -> List[Int] = same(m).values()
+
+map_in_a_lambda(m: Map[secret Int, Int]) -> List[Bool] = [m].map(each: fn(x) -> x.has(key: 2))
+
+map_of_a_field(h: Held[Map[secret Int, Int]]) -> Bool = same(h).value.has(key: 2)
+
+map_in_a_loop(ms: List[Map[secret Int, Int]]) -> Int
+=
+  var total: Int = 0
+  for m in ms
+    total = if same(m).has(key: 2) then 1 else 0
+  total
+
+map_in_a_generic[K: Ord](m: Map[K, Int], k: K) -> Bool = same(m).has(key: k)
+
+map_by_a_caller(m: Map[secret Int, Int]) -> Bool = map_in_a_generic(m, k: 2)
+
+hash_map_has(m: HashMap[secret Int, Int]) -> Bool = same(m).has(key: 2)
+
+hash_map_keys(m: secret HashMap[Int, Int]) -> Int = same(m).keys().len
+
+hash_map_in_a_lambda(m: HashMap[secret Int,
+    Int
+  ]) -> List[Bool] = [m].map(each: fn(x) -> x.has(key: 2))
+
+hash_set_has(s: HashSet[secret Int]) -> Bool = same(s).has(item: 2)
+
+hash_set_items(s: secret HashSet[Int]) -> Int = same(s).items().len
+
+set_has(s: Set[secret Int]) -> Bool = same(s).has(item: 2)
+
+set_items(s: secret Set[Int]) -> Int = same(s).items().len
+
+set_in_a_lambda(s: Set[secret Int]) -> List[Bool] = [s].map(each: fn(x) -> x.has(item: 2))
+
+stack_peek(s: secret Stack[Int]) -> Bool = same(s).peek() is None
+
+queue_items(s: Queue[secret Int]) -> List[Int] = same(s).items()
+
+priority_peek(q: PriorityQueue[Int, secret Int]) -> Bool = same(q).peek() is None
+
+priority_in_a_lambda(q: PriorityQueue[Int,
+    secret Int
+  ]) -> List[Bool] = [q].map(each: fn(x) -> x.peek() is None)

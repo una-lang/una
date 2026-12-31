@@ -321,14 +321,29 @@ impl<'a> Checker<'_, 'a, '_> {
     /// the value flows into the place's fixed type, its refinement is an obligation, and the
     /// program counter stays below the place's label (`spec/17 §5` rule 2, `§6` rule 1).
     pub(crate) fn rebind(&mut self, place: &Expr, place_ty: &Ty, value: &Ty, span: Span) {
+        self.rebind_by_call(place, place_ty, value, span, span);
+    }
+
+    /// [`Self::rebind`] by the built-in method call at `call`, as `edit s.push(item: x)`: the
+    /// labels are checked at `span`, the item that brings them, and the refinement of the place
+    /// is an obligation of the call, whose value is the new collection (`spec/17 §5` rule 2,
+    /// `spec/12 §3`).
+    pub(crate) fn rebind_by_call(
+        &mut self,
+        place: &Expr,
+        place_ty: &Ty,
+        value: &Ty,
+        span: Span,
+        call: Span,
+    ) {
         let shown = self.report.text(place.span).to_owned();
         self.record_edit_bounds(value, place_ty);
         self.flow(span, value, place_ty, &format!("`{shown}`"));
         let top = self.top_of(place_ty);
         // Label premises only where labels are checked: not in a `via` body (`spec/07 §6`
         // rule 6, #384).
-        if self.labels() && !self.ctx.pc.flows_to(&top) {
-            let pc = self.ctx.pc.clone();
+        let pc = self.statement_pc();
+        if self.labels() && !pc.flows_to(&top) {
             self.flow_error(
                 Code::U4001,
                 span,
@@ -351,7 +366,7 @@ impl<'a> Checker<'_, 'a, '_> {
             .and_then(|index| self.locals.get(index))
             .is_some_and(|local| local.refined);
         if refined || self.refined_field(place) {
-            self.obligation(ObligationKind::Refinement, span, None);
+            self.obligation(ObligationKind::Refinement, call, None);
         }
     }
 
