@@ -1,0 +1,11 @@
+ita policy_via_capability_in_closures
+  version 0.1.0
+  edition 0.5
+
+trusted
+  bands
+
+run
+  entry closures
+  grants
+    console

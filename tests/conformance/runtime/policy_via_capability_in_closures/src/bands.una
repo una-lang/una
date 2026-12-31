@@ -1,0 +1,18 @@
+trusted module bands
+
+pub kind Band = Minor | Adult
+
+--- Releases the band of an age and nothing else of it.
+pub policy age_band
+  from secret Int
+  to public Band
+  via noted_band
+  purpose "ticket prices by age band"
+  owner sales
+
+--- The band of `age`, after a line that notes the release.
+noted_band(age: secret Int) -> public Band
+  uses @console: Console[print]
+=
+  @console.print("band released")
+  if age < 18 then Minor else Adult
