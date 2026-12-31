@@ -993,9 +993,17 @@ pub fn neg(a: i64) -> i64 {
     int_word(&-int_value(a))
 }
 
+#[cfg(test)]
+thread_local! {
+    /// The calls of [`div_euclid`] on this thread, which shows the tests the path taken.
+    static BIG_DIVISIONS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
 /// The Euclidean quotient and remainder of `a` by a nonzero `b`, whose remainder is never
 /// negative (`spec/11 §4`), as the interpreter computes them.
 fn div_euclid(a: &BigInt, b: &BigInt) -> (BigInt, BigInt) {
+    #[cfg(test)]
+    BIG_DIVISIONS.with(|count| count.set(count.get() + 1));
     let q = a / b;
     let r = a - &q * b;
     if r.sign() == Sign::Minus {
@@ -1009,10 +1017,29 @@ fn div_euclid(a: &BigInt, b: &BigInt) -> (BigInt, BigInt) {
     }
 }
 
+/// The integers of two words when both are tagged, else `None`. O(1).
+fn tagged_pair(a: i64, b: i64) -> Option<(i64, i64)> {
+    (a & b & 1 == 1).then_some((a >> 1, b >> 1))
+}
+
+/// The word of `op` on two tagged words, without converting them to big integers and back (#3522).
+/// `None`, which leaves the operands to the big-integer path, when a word is a handle, when `op`
+/// has no result (a zero divisor), or when the result leaves the tagged range (only
+/// `SMALL_MIN / -1`). O(1).
+fn on_tagged(a: i64, b: i64, op: fn(i64, i64) -> Option<i64>) -> Option<i64> {
+    let (x, y) = tagged_pair(a, b)?;
+    op(x, y)
+        .filter(|value| (SMALL_MIN..=SMALL_MAX).contains(value))
+        .map(|value| (value << 1) | 1)
+}
+
 /// Euclidean `a / b`. The generated code tests the divisor first and aborts at its site
 /// (`fault_at`); a zero divisor that reaches here anyway, which a proof obligation excludes,
 /// aborts the run with the interpreter's fault (#2461), and gives 0 to a task that stops.
 pub fn div(a: i64, b: i64) -> i64 {
+    if let Some(word) = on_tagged(a, b, i64::checked_div_euclid) {
+        return word;
+    }
     let divisor = int_value(b);
     if divisor.sign() == Sign::NoSign {
         return fault_at(NO_SITE_WORD, Fault::Div);
@@ -1022,6 +1049,9 @@ pub fn div(a: i64, b: i64) -> i64 {
 
 /// Euclidean `a mod b`; a zero divisor aborts as in [`div`].
 pub fn rem(a: i64, b: i64) -> i64 {
+    if let Some(word) = on_tagged(a, b, i64::checked_rem_euclid) {
+        return word;
+    }
     let divisor = int_value(b);
     if divisor.sign() == Sign::NoSign {
         return fault_at(NO_SITE_WORD, Fault::Mod);
@@ -6078,6 +6108,66 @@ mod tests {
         for (a, b, q, r) in [(7, 2, 3, 1), (-7, 2, -4, 1), (7, -2, -3, 1), (-7, -2, 4, 1)] {
             assert_eq!(int(div(n(a), n(b))), q.to_string(), "{a} / {b}");
             assert_eq!(int(rem(n(a), n(b))), r.to_string(), "{a} mod {b}");
+        }
+    }
+
+    /// #3522: on tagged words, machine division gives the word that the big-integer path gives,
+    /// for every sign, at both ends of the tagged range, and on each side of it; and only
+    /// operands or results outside the range leave the machine path.
+    #[test]
+    fn division_on_tagged_words_agrees_with_the_big_integers_3522() {
+        let edge = [
+            SMALL_MIN - 1,
+            SMALL_MIN,
+            SMALL_MIN + 1,
+            -1_000_000_007,
+            -31,
+            -2,
+            -1,
+            0,
+            1,
+            2,
+            31,
+            1_000_000_007,
+            SMALL_MAX - 1,
+            SMALL_MAX,
+            SMALL_MAX + 1,
+        ];
+        let small = |value: i64| (SMALL_MIN..=SMALL_MAX).contains(&value);
+        let big_divisions = |op: fn(i64, i64) -> i64, x: i64, y: i64| {
+            let before = BIG_DIVISIONS.with(std::cell::Cell::get);
+            op(x, y);
+            BIG_DIVISIONS.with(std::cell::Cell::get) - before
+        };
+        for a in edge {
+            for b in edge.into_iter().filter(|b| *b != 0) {
+                let (q, r) = div_euclid(&BigInt::from(a), &BigInt::from(b));
+                assert_canonical(div(n(a), n(b)), &q, "the quotient");
+                assert_canonical(rem(n(a), n(b)), &r, "the remainder");
+                let tagged = small(a) && small(b);
+                let quotient = on_tagged(n(a), n(b), i64::checked_div_euclid);
+                let remainder = on_tagged(n(a), n(b), i64::checked_rem_euclid);
+                assert_eq!(
+                    quotient.is_some(),
+                    tagged && (a, b) != (SMALL_MIN, -1),
+                    "{a} / {b}"
+                );
+                assert_eq!(remainder.is_some(), tagged, "{a} mod {b}");
+                // `div` and `rem` themselves take the machine path exactly there.
+                let (x, y) = (n(a), n(b));
+                assert_eq!(
+                    big_divisions(div, x, y),
+                    usize::from(quotient.is_none()),
+                    "{a} / {b}"
+                );
+                assert_eq!(
+                    big_divisions(rem, x, y),
+                    usize::from(remainder.is_none()),
+                    "{a} mod {b}"
+                );
+            }
+            assert_eq!(on_tagged(n(a), n(0), i64::checked_div_euclid), None);
+            assert_eq!(on_tagged(n(a), n(0), i64::checked_rem_euclid), None);
         }
     }
 
