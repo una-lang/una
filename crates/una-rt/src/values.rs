@@ -643,8 +643,11 @@ pub fn retain(word: i64) {
 
 /// Releases a reference to `word`, and frees what its last reference kept.
 pub fn release(word: i64) {
-    let mut pending = vec![word];
-    while let Some(word) = pending.pop() {
+    // Empty until an object with children is freed, so that the list costs no other release an
+    // allocation.
+    let mut pending = Vec::new();
+    let mut next = Some(word);
+    while let Some(word) = next.take().or_else(|| pending.pop()) {
         let Some(index) = slot(word) else {
             continue;
         };
@@ -4533,6 +4536,31 @@ mod tests {
     }
 
     #[test]
+    #[cfg(debug_assertions)]
+    fn a_release_that_frees_no_children_allocates_nothing() {
+        // #3519: `release` runs at every scope exit, and its work list must cost nothing until
+        // an object with children is freed.
+        let measured = |work: &dyn Fn()| {
+            let before = crate::ffi::thread_allocated();
+            work();
+            crate::ffi::thread_allocated() - before
+        };
+        // The first release makes room in the queue of free slots, which is not `release`'s own.
+        release(text_word("first".to_owned()));
+
+        let immediate = int_word(&BigInt::from(7));
+        assert_eq!(slot(immediate), None);
+        assert_eq!(measured(&|| release(immediate)), 0, "an immediate");
+
+        let shared = text_word("shared".to_owned());
+        retain(shared);
+        assert_eq!(measured(&|| release(shared)), 0, "a reference is left");
+        assert_eq!(text_value(shared), "shared");
+        assert_eq!(measured(&|| release(shared)), 0, "the last reference");
+        assert_eq!(live(), 0);
+    }
+
+    #[test]
     fn a_vec_grows_to_at_most_twice_what_it_needed() {
         // #1506: the bound on a release build's table, `max(4, 2 * need)`, rests on the growth
         // of `Vec`: a push into a full table and a reservation each leave a capacity of at most
@@ -6246,9 +6274,8 @@ mod tests {
                 release(record);
             }
         }
-        // A field that is a handle is released at each edit, and a release may allocate its
-        // work list, of one word here since the text stays held. The storage of the two fields,
-        // two words or more, would pass that bound.
+        // A field that is a handle is released at each edit. The text stays held, so that
+        // release frees nothing and makes no work list (#3519): these edits allocate 0 bytes too.
         let text = text_word("held".to_owned());
         for edits in [8, 64, 512] {
             let record = data(0);
@@ -6260,10 +6287,10 @@ mod tests {
                 push(record, text);
                 push(record, n(1));
             }
-            let bytes = crate::ffi::thread_allocated() - allocated;
-            assert!(
-                bytes <= edits * size_of::<i64>(),
-                "{edits} edits of a record with a text allocated {bytes} bytes"
+            assert_eq!(
+                crate::ffi::thread_allocated() - allocated,
+                0,
+                "{edits} edits of a record with a text"
             );
             assert_eq!(items(record), vec![text, n(1)]);
             release(record);
