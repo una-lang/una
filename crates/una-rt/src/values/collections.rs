@@ -624,7 +624,7 @@ fn set_apply(op: i64, s: i64, a: i64, b: i64, owned: bool) -> i64 {
         .flatten()
     };
     // A receiver that is no set is a fault; it answers as an empty set would.
-    if holds(&MapKey::Int(BigInt::default())).is_none() {
+    if holds(&MapKey::Small(0)).is_none() {
         fault();
         return match op {
             SetOp::Has | SetOp::IsSubset => bool_word(false),
@@ -1269,6 +1269,41 @@ mod tests {
         assert_eq!(collection_len(changed), n(1001));
         release(held);
         release(changed);
+    }
+
+    /// #3609: a set of small and big integers keeps one item per value, ascending, whichever word
+    /// each came in, and its bounds cross both ends of the small range.
+    #[test]
+    fn a_set_of_small_and_big_integers_is_ordered_by_value_3609() {
+        let (least, greatest) = (-(1_i64 << 62), (1_i64 << 62) - 1);
+        let ordered = [least - 1, least, -1, 0, 1, greatest, greatest + 1];
+        let with_op = code(&SetOp::ALL, SetOp::With);
+        let mut s = set_empty();
+        for _ in 0..2 {
+            for i in 0..ordered.len() {
+                let item = n(ordered[i * 3 % ordered.len()]);
+                s = set_op_owned(with_op, s, item, 0);
+                release(item);
+            }
+        }
+        assert_eq!(ints(collection_words(s)), ordered);
+        let between = code(&SetOp::ALL, SetOp::Between);
+        for (i, low) in ordered.iter().enumerate() {
+            for (j, high) in ordered.iter().enumerate() {
+                let (x, y) = (n(*low), n(*high));
+                let listed = set_op(between, s, x, y);
+                let expected = ordered.get(i..=j).unwrap_or_default();
+                assert_eq!(
+                    ints(super::super::list_items(listed)),
+                    expected,
+                    "{low} to {high}"
+                );
+                for word in [listed, x, y] {
+                    release(word);
+                }
+            }
+        }
+        release(s);
     }
 
     #[test]
