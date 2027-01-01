@@ -234,3 +234,9 @@ The design record (#1305) answers them, after the measured prototype of #1306:
 - #1309: an amendment of ADR 0112, check elision without emitted C.
 - #1310: secret values under optimization (timing, zeroization).
 - #1311: an inventory of the C-emission text in accepted records and documents, with a dated note on each.
+
+## Note (2026-12-25): the check points of ADR 0102's amendment (#3520)
+
+- Status: Accepted by the Owner on 2027-01-01, decision 249.
+
+**The memory forms of RB-2 and RP-7.** The closed list gains one form, the check point of ADR 0102's amendment of 2026-12-25: the loads of the `Hot` record that its items 2 and 5 name, one atomic load each of the thread's attention word and of `CHARGED`, and one store, of the call depth in `Hot`. It is the fourth kind of inline store. It uses no handle and no index. The record's own address may be used after a runtime call, since the record never moves (item 5 there); the rule that no address computed before a runtime call is used after it stands for every other address. Every other rule of the list stands. `check-survival` covers the check point: depth, stack, memory, cancellation, the attention word and the hard stop, each with a canary that removes that one test.

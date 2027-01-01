@@ -81,3 +81,9 @@ Rule 2 gains a check point in both engines.
 ## Amendment (2026-10-18, ADR 0117)
 
 Rule 1's cap on the stack reservation holds for every task. The stack a task uses counts toward the memory budget of rule 2, measured at each depth check (ADR 0117 rule 2). The tasks of `first of` and `start` take their depth limit from `--task-depth`.
+
+## Note (2026-12-25): the check points of ADR 0102's amendment (#3520)
+
+- Status: Accepted by the Owner on 2027-01-01, decision 249.
+
+**Rule 4 and the amendment of 2026-10-06.** "The repository writes no `unsafe` for it" no longer holds for `una-rt`: its release build wraps `cap` to keep the count of ADR 0102's amendment of 2026-12-25, in `ffi.rs`. `cap` still enforces the ceiling and stays in the trusted base.

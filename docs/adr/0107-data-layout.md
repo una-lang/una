@@ -629,3 +629,9 @@ Rule 12's steps keep their content, and each stays its own pull request with the
 - Rule 7, item 1: "(`int8_t` … `uint64_t`, `bool` as `uint8_t`)" reads "(`int8_t` … `uint64_t`, `bool` as `uint8_t`, and `double` for `F64`, canonical as ADR 0114 rule 6.1 requires)".
 - Rule 4, the box conversion: besides the `I64` and `U64` values outside the tagged range, every boxing of an `F64` allocates, one object of 8 bytes, as the note of 2026-10-16 states.
 - Rule 4, cost: a value that a direct call passes raw, and that both the caller and the callee need as a word, is boxed in each of them. That is one allocation more than passing one word, for an `F64` and for an `I64` or `U64` outside the tagged range. Results, failures, their order and traces do not change.
+
+## Note (2026-12-25): the check points of ADR 0102's amendment (#3520)
+
+- Status: Accepted by the Owner on 2027-01-01, decision 249.
+
+**Rule 2.** "This is the only access to runtime memory that generated code makes, and ADR 0106's RB-2 names it as its single allowed form of indexing" reads "This and the check points of ADR 0102's amendment of 2026-12-25 are the only accesses to runtime memory that generated code makes, and ADR 0106's RB-2 names this one as its single allowed form of indexing".

@@ -165,3 +165,9 @@ find crates/una-sys/src -name '*.rs' -not -path 'crates/una-sys/src/solver/*' -e
 - `lib.rs` declares the module `solver` without `#[cfg(feature = "solver")]` on the line before it, which would compile the files of `solver` into the base while they count against the other cap.
 
 What the test does not see stays with the review that every change to the crate gets: code placed in another crate, which the workspace's `unsafe_code = "forbid"` and item 3 already cover, and a change of the test's own constant. The constant is the cap of the latest accepted amendment and changes only in the pull request that carries a new dated amendment, with its count and the review of item 3. A change that would take the base code past 1,733 lines needs that amendment before it merges; each pull request that changes the crate states the count in its description, as before.
+
+## Note (2026-12-25): the check points of ADR 0102's amendment (#3520)
+
+- Status: Accepted by the Owner on 2027-01-01, decision 249.
+
+The `unsafe impl GlobalAlloc` of `ffi.rs`, until now in debug builds only, is in every build, for the count of ADR 0102's amendment of 2026-12-25. No place, module, binding, crate or line cap is added.
