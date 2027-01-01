@@ -27,8 +27,9 @@
 //!   allocates nothing per byte, its hash being the loop's state as its raw 64 bits; and a
 //!   64-bit mixer whose values cross a call, a return, a loop and a join raw;
 //! - a damped oscillator on two `F64`s (ADR 0107 rules 1 and 4 and its note of 2026-10-16,
-//!   #3336), whose loop state and intermediate values are raw and never boxed, and the
-//!   logistic map, whose one raw item is boxed once, after the loop;
+//!   #3336), whose loop state and intermediate values are raw and never boxed; the logistic
+//!   map, whose one raw item is boxed once, where its text is made; and a filter whose `F64`s
+//!   cross a call, a return, a loop and a join raw;
 //! - the minimal shapes of #3161 (`at` then `or_else` over a `List[Int]`), #3162 (`==` on
 //!   `Option[U8]`) and an append to a list in a record field across calls (#3026, #3065);
 //! - kernels 2 to 4 of the ADR 0107 amendment of 2026-12-20, item 12: `at` then `or_else` over a
@@ -4112,6 +4113,100 @@ fn a_raw_f64_loop_boxes_its_result_once_3336() {
             count(&report, "retains"),
             count(&report, "releases"),
             count(&report, "runtime calls") - iterations,
+        ));
+    }
+    assert!(
+        fixed.windows(2).all(|pair| pair[0] == pair[1]),
+        "(objects, retains, releases, other runtime calls) by size: {fixed:?}"
+    );
+}
+
+/// A filter (#3336): each iteration passes the loop's state to `damp` and its result back, and
+/// keeps the least value through an `if`. It prints the bits of both, so no word use reads an
+/// `F64`.
+const RAW_CALLS_F64: &str = "module main
+
+--- One step of the filter.
+damp(x: F64, k: F64) -> F64 = x * k + 0.125
+
+--- The bits of the last and of the least value after `n` steps.
+filtered(n: Int) -> Text
+  requires n >= 0
+=
+  var v = 1.0
+  var least = 0.0
+  for i in 0..<n
+    const next = damp(v, k: -0.75)
+    least = if next < least then next else least
+    v = next
+  \"{v.to_bits()} {least.to_bits()}\"
+
+pub main() -> Unit
+  uses @console: Console[print]
+=
+  @console.print(filtered(SIZE))
+";
+
+/// ADR 0107 rules 1, 4, 6 and 7 (#3336), and the scaling test of raw `F64` crossings (una
+/// CLAUDE.md, Performance): in [`RAW_CALLS_F64`] the loop's state, the value of the `if`, and the
+/// arguments and the result of `damp` stay in float registers. At 1,000, 10,000 and 100,000
+/// iterations the run makes as many objects, retains and releases, and an iteration's runtime
+/// calls are its budget and the enter and the leave of its call.
+#[test]
+fn raw_f64_values_cross_calls_loops_and_joins_with_no_allocation_3336() {
+    let kernel = Kernel {
+        name: "raw_calls_f64",
+        source: Source::Shape(RAW_CALLS_F64),
+        sizes: [0, 0],
+        output: ["", ""],
+        counts: [&[], &[]],
+    };
+    let mut fixed = Vec::new();
+    for (size, last, least) in [
+        (
+            1_000_usize,
+            4_589_811_391_665_874_066_u64,
+            13_827_176_755_934_265_344_u64,
+        ),
+        (
+            10_000,
+            4_589_811_391_665_874_066_u64,
+            13_827_176_755_934_265_344_u64,
+        ),
+        (
+            100_000,
+            4_589_811_391_665_874_066_u64,
+            13_827_176_755_934_265_344_u64,
+        ),
+    ] {
+        let (output, report) = run(&kernel, size);
+        assert_eq!(output, format!("{last} {least}\n"), "at {size}");
+        if !cfg!(debug_assertions) {
+            assert!(
+                report.is_empty(),
+                "a release runtime reported counts: {report:?}"
+            );
+            continue;
+        }
+        let iterations = i64::try_from(size).unwrap();
+        for entry in [
+            "una_rt_box_f64",
+            "una_rt_f64_bits",
+            "una_rt_f64_literal",
+            "una_rt_f64_op",
+        ] {
+            assert_eq!(called(&report, entry), 0, "{entry} at {size}: {report:#?}");
+        }
+        assert_eq!(called(&report, "una_rt_budget"), iterations, "{report:#?}");
+        // `damp` once per iteration, and `filtered` once.
+        for entry in ["una_rt_enter", "una_rt_leave"] {
+            assert_eq!(called(&report, entry), iterations + 1, "{report:#?}");
+        }
+        fixed.push((
+            count(&report, "objects allocated"),
+            count(&report, "retains"),
+            count(&report, "releases"),
+            count(&report, "runtime calls") - 3 * iterations,
         ));
     }
     assert!(
