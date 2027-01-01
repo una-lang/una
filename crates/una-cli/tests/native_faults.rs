@@ -1423,6 +1423,91 @@ fn a_join_of_an_outer_raw_wide_value_keeps_it_live_for_a_raw_read_3320() {
     );
 }
 
+/// The helpers of the crossing canaries (#3320): `add`, called with raw arguments and a raw
+/// result; `sum`, a loop whose raw state goes through `add`, with a list of promoted values
+/// alive; `step`, which fails with its raw parameter as the payload; and `climb`, which passes
+/// that failure on out of a loop that holds a raw item, a boxed item and a list.
+const RAW_CROSSINGS: &str = "kind Limit = Past(value: U64) | Unmet
+
+add(x: I64, y: I64) -> I64 = x + y
+
+sum(xs: List[I64]) -> I64
+=
+  var acc: I64 = 0
+  for x in xs
+    acc = add(acc, y: x)
+  acc
+
+step(x: U64, limit: U64) -> U64
+  fails Limit
+=
+  if x > limit then fail Past(value: x) else x.wrapping_add(by: 4611686018427387904)
+
+climb(rounds: Int, limit: U64) -> Text
+  fails Limit
+=
+  var raw: U64 = 1
+  var kept: U64 = 9223372036854775808
+  var made: List[U64] = []
+  for i in 0..<rounds
+    raw = step(raw, limit: limit)
+      if error pass
+    kept = kept.wrapping_add(by: 1)
+    made = made.append(item: kept)
+  \"{raw} {made}\"
+
+told(rounds: Int, limit: U64) -> Text
+=
+  const r = attempt climb(rounds, limit: limit)
+  when r
+    is Ok(line) -> line
+    is Err(e) ->
+      when e
+        is Past(value) -> \"past {value}\"
+        is Unmet -> \"unmet\"
+";
+
+/// ADR 0107 rules 4, 7 and 9 (#3320): an `overflow` fault in a callee reached with raw `I64`
+/// arguments, from a loop whose raw state lies past the tagged range, stops the run with the
+/// interpreter's message, and its twin at the edge of the type runs on.
+#[test]
+fn a_fault_behind_a_raw_64_bit_call_is_the_interpreters_3320() {
+    agree(
+        "wide-call-fault",
+        &module(
+            RAW_CROSSINGS,
+            &[
+                "\"{sum([4611686018427387904, 4611686018427387903])}\"",
+                "\"{sum([9223372036854775807, -1, 2])}\"",
+            ],
+        ),
+        "9223372036854775807\n",
+        Some(&outside("+", "I64")),
+    );
+}
+
+/// ADR 0107 rules 6 and 7 (#3320): a failure whose payload is a raw `U64` past the tagged range
+/// leaves two frames and a loop that hold raw and boxed `U64` values and a list: the payload is
+/// the interpreter's, and the debug runtime, which exits with 0 only when every value is
+/// released once, counts no value left and no use of a released one.
+#[test]
+fn a_failure_leaves_raw_and_boxed_64_bit_values_released_once_3320() {
+    agree(
+        "wide-call-failure",
+        &module(
+            RAW_CROSSINGS,
+            &[
+                "told(2, limit: 18446744073709551615)",
+                "told(5, limit: 9223372036854775808)",
+                "told(5, limit: 0)",
+            ],
+        ),
+        "9223372036854775809 [9223372036854775809, 9223372036854775810]\n\
+         past 9223372036854775809\npast 1\n",
+        None,
+    );
+}
+
 /// A module whose `main` prints `before`, then calls `pick` over `[1.5, 0.25, 2.0]`: in `pick`,
 /// an `if` in an inner loop ends, on one branch, in `r`, a raw `F64` of the outer loop whose
 /// word is a boxed `F64` that the outer scope owns, and `body` reads the join's value `j`
