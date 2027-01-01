@@ -54,7 +54,6 @@ impl Count {
     }
 
     /// The word itself, whose address compiled code reads in the thread's record.
-    #[cfg(test)]
     pub(crate) const fn word(&self) -> &AtomicUsize {
         &self.word
     }

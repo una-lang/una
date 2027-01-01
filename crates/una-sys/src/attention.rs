@@ -20,16 +20,19 @@ static NEXT: AtomicUsize = AtomicUsize::new(1);
 /// The host stop requests that have arrived (ADR 0116 rule 14): sticky, never reset.
 static STOP_REQUESTS: AtomicU32 = AtomicU32::new(0);
 
-/// A thread's attention word: an index into the table.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct Word(usize);
+/// A thread's attention word: an entry of the table.
+#[derive(Clone, Copy, Debug)]
+pub struct Word(&'static AtomicU64);
 
 impl Word {
     /// The word's current value, a relaxed load: the one load of a check point's fast path.
     pub fn load(self) -> u64 {
-        WORDS
-            .get(self.0)
-            .map_or(0, |word| word.load(Ordering::Relaxed))
+        self.0.load(Ordering::Relaxed)
+    }
+
+    /// The word itself, whose address compiled code reads at a check point (ADR 0102, #3520).
+    pub fn cell(self) -> &'static AtomicU64 {
+        self.0
     }
 
     /// The word's value when it differs from `seen`, the value a check point last saw; then the
@@ -46,9 +49,7 @@ impl Word {
 
     /// Raises the word: its thread's next check point takes the slow path.
     pub fn raise(self) {
-        if let Some(word) = WORDS.get(self.0) {
-            word.fetch_add(1, Ordering::Release);
-        }
+        self.0.fetch_add(1, Ordering::Release);
     }
 }
 
@@ -61,13 +62,13 @@ impl Word {
 /// two atomics sequentially, so one of the two always sees the other.
 pub fn register() -> Word {
     let index = NEXT.fetch_add(1, Ordering::SeqCst);
-    if index < ENTRIES {
-        Word(index)
-    } else {
-        // Keep the counter from wrapping around into valid indices again.
-        NEXT.store(ENTRIES, Ordering::SeqCst);
-        Word(0)
+    if let Some(word) = WORDS.get(index) {
+        return Word(word);
     }
+    // Keep the counter from wrapping around into valid indices again.
+    NEXT.store(ENTRIES, Ordering::SeqCst);
+    let [shared, ..] = &WORDS;
+    Word(shared)
 }
 
 /// Raises every word handed out, and entry 0: a loop of atomic adds over the registered

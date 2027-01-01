@@ -1968,31 +1968,46 @@ fn slow_path() {
 /// that the common case needs no borrow of it (ADR 0102). Only `Copy` cells: the thread-local
 /// has no destructor, so its first access registers none, and nothing here allocates, which
 /// would move the point where the memory budget fires.
+///
+/// Compiled code reads the record too, and writes its depth (amendment of 2026-12-25, items 1 and
+/// 5), so its layout is that of [`una_core::check_point`]: every field is one word of 64 bits. Only
+/// the thread that owns the record reads or writes it.
+#[repr(C)]
 struct Hot {
-    /// Whether the thread has a run's state.
-    active: Cell<bool>,
+    /// Whether compiled code may decide a check point itself: exactly when the record is active,
+    /// the thread has its attention word and the clock is not virtual. Only [`Hot::reopen`] writes
+    /// it, after every write of one of the three.
+    open: Flag,
+    /// The thread's attention word, or [`NO_WORD`] before it has one: what compiled code loads.
+    attention: Cell<&'static AtomicU64>,
+    /// The attention word's value at the last check point (see [`Hot::word`]).
+    seen: Cell<u64>,
     /// The current call depth, its one copy.
     depth: Cell<usize>,
-    /// How many policy calls the task is in, those of the task that started it at its `start`
-    /// included, its one copy. Under virtual time, while one is, no check point counts toward
-    /// the turn and a started task is held (`spec/27 §8` rule 2); the real clock does not read
-    /// it. It is the task's, never the worker's: [`swap_slots`] swaps it.
-    in_policy: Cell<usize>,
     max_depth: Cell<usize>,
     stack_base: Cell<usize>,
-    stack_budget: Cell<usize>,
     /// The highest point of the task's stack charged to the memory budget so far, at most
     /// `stack_budget` (ADR 0061 amendment of 2026-10-18): the stack check of a call compares
     /// with it, so the fast path stays one comparison.
     stack_charged: Cell<usize>,
+    /// The process's count of the memory in use ([`crate::charge`]): what compiled code loads.
+    charged: Cell<&'static AtomicUsize>,
     /// The heap the run may hold before a check reports it ([`mem_ceiling`]).
     mem_ceiling: Cell<usize>,
     /// `State::shielded`, and the length of `State::cancel`: no flag is unshielded when
     /// `shielded >= flags`.
     shielded: Cell<usize>,
     flags: Cell<usize>,
-    /// The thread's attention word, and its value at the last check point (ADR 0116 rule 18,
-    /// ADR 0102 amendment of 2026-10-18).
+    /// Whether the thread has a run's state. Written by [`Hot::set_active`].
+    active: Flag,
+    /// How many policy calls the task is in, those of the task that started it at its `start`
+    /// included, its one copy. Under virtual time, while one is, no check point counts toward
+    /// the turn and a started task is held (`spec/27 §8` rule 2); the real clock does not read
+    /// it. It is the task's, never the worker's: [`swap_slots`] swaps it.
+    in_policy: Cell<usize>,
+    stack_budget: Cell<usize>,
+    /// The thread's attention word (ADR 0116 rule 18, ADR 0102 amendment of 2026-10-18), whose
+    /// value at the last check point is `seen`. Written by [`Hot::set_word`].
     ///
     /// Both are the worker thread's, not a task's: [`swap_slots`] does not swap them, and a
     /// task's install keeps `seen` (#1533). The slicer raises a worker's word at the end of the
@@ -2001,36 +2016,123 @@ struct Hot {
     /// attention word" among a task's slots; the code keeps the copy per worker (amendment
     /// draft `docs/plan/0117-seen-value-note-draft.md`).
     word: Cell<Option<una_sys::attention::Word>>,
-    seen: Cell<u64>,
     /// Whether every check point of the thread counts toward its task's turn: on a worker,
     /// under virtual time (ADR 0117 rule 12). Not swapped: it is the worker's.
-    counting: Cell<bool>,
+    counting: Flag,
     /// Whether the run's clock is virtual: then every check point of the thread, on a worker or
     /// not, reads it for the deadlines of its task's `within`s, which no timer sets
     /// (`deadline::virtual_check`, #1823). Set wherever `counting` is, from the same clock, so
-    /// `counting` implies it. Not swapped: the clock is the run's.
-    virtual_clock: Cell<bool>,
+    /// `counting` implies it. Not swapped: the clock is the run's. Written by
+    /// [`Hot::set_virtual_clock`].
+    virtual_clock: Flag,
+}
+
+/// The attention word of a record whose thread has none, which nothing raises: an address that
+/// names no word of a thread, never a null one.
+static NO_WORD: AtomicU64 = AtomicU64::new(0);
+
+/// A yes or no of [`Hot`], in a word of 64 bits as its other fields: 1 or 0.
+#[repr(transparent)]
+struct Flag(Cell<u64>);
+
+impl Flag {
+    /// The flag `no`.
+    const fn no() -> Flag {
+        Flag(Cell::new(0))
+    }
+
+    fn get(&self) -> bool {
+        self.0.get() != 0
+    }
+
+    fn set(&self, to: bool) {
+        self.0.set(u64::from(to));
+    }
+}
+
+/// [`Hot`] is laid out as [`una_core::check_point`] says, which compiled code reads it by: a
+/// build with another layout stops here.
+const _: () = {
+    use std::mem::{offset_of, size_of};
+    use una_core::check_point as at;
+    assert!(offset_of!(Hot, open) == at::OPEN as usize);
+    assert!(offset_of!(Hot, attention) == at::ATTENTION as usize);
+    assert!(offset_of!(Hot, seen) == at::SEEN as usize);
+    assert!(offset_of!(Hot, depth) == at::DEPTH as usize);
+    assert!(offset_of!(Hot, max_depth) == at::MAX_DEPTH as usize);
+    assert!(offset_of!(Hot, stack_base) == at::STACK_BASE as usize);
+    assert!(offset_of!(Hot, stack_charged) == at::STACK_CHARGED as usize);
+    assert!(offset_of!(Hot, charged) == at::CHARGED as usize);
+    assert!(offset_of!(Hot, mem_ceiling) == at::MEM_CEILING as usize);
+    assert!(offset_of!(Hot, shielded) == at::SHIELDED as usize);
+    assert!(offset_of!(Hot, flags) == at::FLAGS as usize);
+    assert!(offset_of!(Hot, active) == at::RUNTIME_ONLY as usize);
+    assert!(offset_of!(Hot, in_policy) == at::RUNTIME_ONLY as usize + 8);
+    assert!(offset_of!(Hot, stack_budget) == at::RUNTIME_ONLY as usize + 16);
+    assert!(offset_of!(Hot, word) == at::RUNTIME_ONLY as usize + 24);
+    assert!(offset_of!(Hot, counting) == at::RUNTIME_ONLY as usize + 32);
+    assert!(offset_of!(Hot, virtual_clock) == at::RUNTIME_ONLY as usize + 40);
+    assert!(size_of::<Hot>() == at::SIZE);
+    assert!(size_of::<usize>() == 8);
+};
+
+/// The address of the calling thread's record, for compiled code (`una_rt_hot_v1`). It holds until
+/// the thread ends: the record is a thread-local with a constant initializer and no destructor,
+/// and a task never changes its thread (ADR 0117 rule 2). O(1).
+pub(crate) fn hot_address() -> usize {
+    HOT.with(|hot| std::ptr::from_ref(hot).expose_provenance())
 }
 
 impl Hot {
     /// The record of a thread without a run's state: every check lets the call proceed.
     const fn inactive() -> Hot {
         Hot {
-            active: Cell::new(false),
+            open: Flag::no(),
+            attention: Cell::new(&NO_WORD),
+            seen: Cell::new(u64::MAX),
             depth: Cell::new(0),
-            in_policy: Cell::new(0),
             max_depth: Cell::new(0),
             stack_base: Cell::new(0),
-            stack_budget: Cell::new(0),
             stack_charged: Cell::new(0),
+            charged: Cell::new(crate::charge::COUNT.word()),
             mem_ceiling: Cell::new(usize::MAX),
             shielded: Cell::new(0),
             flags: Cell::new(0),
+            active: Flag::no(),
+            in_policy: Cell::new(0),
+            stack_budget: Cell::new(0),
             word: Cell::new(None),
-            seen: Cell::new(u64::MAX),
-            counting: Cell::new(false),
-            virtual_clock: Cell::new(false),
+            counting: Flag::no(),
+            virtual_clock: Flag::no(),
         }
+    }
+
+    /// Computes `open`, after a write of `active`, `word` or `virtual_clock`. Under virtual time
+    /// it is never set, so every check point goes to the runtime, which counts it.
+    fn reopen(&self) {
+        let open = self.active.get() && self.word.get().is_some() && !self.virtual_clock.get();
+        self.open.set(open);
+    }
+
+    /// Writes `active`, and returns what it was.
+    fn set_active(&self, active: bool) -> bool {
+        let before = self.active.get();
+        self.active.set(active);
+        self.reopen();
+        before
+    }
+
+    /// Writes the thread's attention word, and its address for compiled code.
+    fn set_word(&self, word: una_sys::attention::Word) {
+        self.word.set(Some(word));
+        self.attention.set(word.cell());
+        self.reopen();
+    }
+
+    /// Writes whether the run's clock is virtual.
+    fn set_virtual_clock(&self, is: bool) {
+        self.virtual_clock.set(is);
+        self.reopen();
     }
 
     /// Whether the thread's attention word changed since the last check point: one relaxed
@@ -2137,7 +2239,7 @@ pub(crate) fn swap_slots(slots: &mut Slots) {
         Err(_) => std::process::abort(),
     });
     HOT.with(|hot| {
-        slots.active = hot.active.replace(slots.active);
+        slots.active = hot.set_active(slots.active);
         let cells = [
             &hot.depth,
             &hot.max_depth,
@@ -2200,7 +2302,7 @@ fn install(state: State, depth: usize) {
         // task kept its worker while another waited, `main` with its cancellation included.
         let registered = hot.word.get();
         let word = registered.unwrap_or_else(una_sys::attention::register);
-        hot.word.set(Some(word));
+        hot.set_word(word);
         // A new word as it stands, read before the hard stop is: a hard stop that comes after
         // the read raises the word, and one that came before it is seen here, with a value no
         // word holds, so the first check point takes the slow path.
@@ -2214,8 +2316,8 @@ fn install(state: State, depth: usize) {
         } else {
             seen
         });
-        hot.virtual_clock.set(clock().is_virtual());
-        hot.active.set(true);
+        hot.set_virtual_clock(clock().is_virtual());
+        hot.set_active(true);
     });
     STATE.with(|cell| *cell.borrow_mut() = Some(state));
 }
@@ -2224,7 +2326,7 @@ fn install(state: State, depth: usize) {
 /// record whose state is gone.
 fn take_state(cell: &mut Option<State>) -> Option<State> {
     HOT.with(|hot| {
-        hot.active.set(false);
+        hot.set_active(false);
         hot.depth.set(0);
         hot.in_policy.set(0);
         hot.max_depth.set(0);
@@ -2251,9 +2353,9 @@ fn take_state(cell: &mut Option<State>) -> Option<State> {
 pub(crate) fn attention_word() -> una_sys::attention::Word {
     HOT.with(|hot| {
         let word = hot.word.get().unwrap_or_else(una_sys::attention::register);
-        hot.word.set(Some(word));
+        hot.set_word(word);
         hot.counting.set(crate::sched::counting());
-        hot.virtual_clock.set(clock().is_virtual());
+        hot.set_virtual_clock(clock().is_virtual());
         word
     })
 }
@@ -4579,10 +4681,10 @@ mod tests {
     /// Runs `f` as a thread of a run whose steps check `ceiling`: what [`try_reserve`] reads of
     /// the thread, set and put back.
     fn with_ceiling<T>(ceiling: usize, f: impl FnOnce() -> T) -> T {
-        let before = HOT.with(|hot| (hot.active.replace(true), hot.mem_ceiling.replace(ceiling)));
+        let before = HOT.with(|hot| (hot.set_active(true), hot.mem_ceiling.replace(ceiling)));
         let out = f();
         HOT.with(|hot| {
-            hot.active.set(before.0);
+            hot.set_active(before.0);
             hot.mem_ceiling.set(before.1);
         });
         out

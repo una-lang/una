@@ -1108,6 +1108,16 @@ pub(crate) fn invoke(closure: i64, arg: Option<i64>, site: usize) -> (i64, i64) 
     (returned.value, returned.status)
 }
 
+/// The address of the calling thread's record of a check point, which compiled code reads by the
+/// offsets of [`una_core::check_point`]. The name's version is that module's: it changes with the
+/// record's layout or the arguments of the functions that enter, leave and check (ADR 0102,
+/// amendment of 2026-12-25, item 5).
+#[unsafe(no_mangle)]
+pub extern "C" fn una_rt_hot_v1() -> i64 {
+    counted!(una_rt_hot_v1);
+    runtime::hot_address().cast_signed() as i64
+}
+
 /// Leaves a call.
 #[unsafe(no_mangle)]
 pub extern "C" fn una_rt_leave() {
