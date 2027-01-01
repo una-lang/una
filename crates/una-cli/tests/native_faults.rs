@@ -1508,6 +1508,57 @@ fn a_failure_leaves_raw_and_boxed_64_bit_values_released_once_3320() {
     );
 }
 
+/// ADR 0107 rules 6 and 7 (#3336): a failure whose payload is a raw `F64` leaves two frames and
+/// a loop that hold a raw item, a boxed item and a list of `F64`s: the payload is the
+/// interpreter's, a NaN among them, and the debug runtime, which exits with 0 only when every
+/// value is released once, counts no value left and no use of a released one.
+#[test]
+fn a_failure_leaves_raw_and_boxed_floats_released_once_3336() {
+    let helpers = "kind Limit = Past(value: F64) | Unmet
+
+step(x: F64, limit: F64) -> F64
+  fails Limit
+=
+  if x > limit then fail Past(value: x) else x * 2.5
+
+climb(rounds: Int, first: F64, limit: F64) -> Text
+  fails Limit
+=
+  var raw = first
+  var kept = 0.5
+  var made: List[F64] = []
+  for i in 0..<rounds
+    raw = step(raw, limit: limit)
+      if error pass
+    kept = kept + 1.0
+    made = made.append(item: kept)
+  \"{raw} {made}\"
+
+told(rounds: Int, first: F64, limit: F64) -> Text
+=
+  const r = attempt climb(rounds, first: first, limit: limit)
+  when r
+    is Ok(line) -> line
+    is Err(e) ->
+      when e
+        is Past(value) -> \"past {value}\"
+        is Unmet -> \"unmet\"
+";
+    agree(
+        "float-call-failure",
+        &module(
+            helpers,
+            &[
+                "told(2, first: 1.0, limit: 100.0)",
+                "told(5, first: 1.0, limit: 2.0)",
+                "told(5, first: nan(), limit: 2.0)",
+            ],
+        ),
+        "6.25 [1.5, 2.5]\npast 2.5\npast nan\n",
+        None,
+    );
+}
+
 /// ADR 0107 rule 6 (#3336): a failure leaves a loop that holds a raw `F64` item, a boxed item
 /// and a list of `F64`s, its payload computed from the raw item: the payload is the
 /// interpreter's, a NaN among them, and the debug runtime, which exits with 0 only when every

@@ -637,10 +637,9 @@ pub(crate) struct Body<'p> {
 }
 
 /// The raw type of a parameter or result of a package function at a direct call (ADR 0107
-/// rules 1, 4 and 7, P2b of #3319): a fixed-width type (`I64` and `U64` since #3320), or
-/// `Bool`, decided from the callee's declared type alone (rule 1), never from a caller's
-/// substituted one. An `F64` (#3336) is raw only inside a body, in a loop's state and in a join
-/// (rule 6): a call passes and returns its word ([`crossing_ty`]).
+/// rules 1, 4 and 7, P2b of #3319): a fixed-width type (`I64` and `U64` since #3320), `F64`
+/// (#3336), or `Bool`, decided from the callee's declared type alone (rule 1), never from a
+/// caller's substituted one.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum RawTy {
     /// A fixed-width type.
@@ -657,7 +656,7 @@ impl RawTy {
     /// ruling Q1 of #3319): `I8`, `I16`, `I32` or `I64` for an integer type of that width, and
     /// `I8` for `Bool`. Inside a body a raw value is a 64-bit value, as in P1: the caller
     /// narrows it at the call, and the callee widens it at its entry; an `I64` or a `U64` is
-    /// passed as it is. An `F64`, which no call passes raw, has the type of its register.
+    /// passed as it is, and an `F64` as an `F64`.
     pub(crate) fn machine(self) -> types::Type {
         match self {
             RawTy::Int(int) => match int.bits() {
@@ -693,8 +692,8 @@ impl RawTy {
     }
 }
 
-/// The raw type of a declared type `ty` ([`RawTy`]): `None` for every type but a fixed-width
-/// type, refined or not, `F64` and `Bool`.
+/// The raw type of a declared parameter or result type `ty` ([`RawTy`]): `None` for every
+/// type but a fixed-width type, refined or not, `F64` and `Bool`.
 pub(crate) fn raw_ty(ty: &Type) -> Option<RawTy> {
     match ty {
         Type::Base {
@@ -705,13 +704,6 @@ pub(crate) fn raw_ty(ty: &Type) -> Option<RawTy> {
         } => Some(RawTy::F64),
         _ => raw_int(ty).map(RawTy::Int),
     }
-}
-
-/// The raw type of a parameter or a result of the declared type `ty` at a direct call:
-/// [`raw_ty`], but `None`, a word, for an `F64`, since rule 7 item 1 of ADR 0107 names the
-/// integer types and `Bool` only.
-pub(crate) fn crossing_ty(ty: &Type) -> Option<RawTy> {
-    raw_ty(ty).filter(|raw| *raw != RawTy::F64)
 }
 
 /// The raw positions of a function or predicate of the package at a direct call (ADR 0107
@@ -1096,8 +1088,9 @@ pub(crate) fn function<'p>(
         // with its canonical word in the raw map. The caller gives no reference with it (the
         // raw entry's ownership masks it, `Emitter::function_entry`). The word of a type of 32
         // bits or fewer is never a handle, so no scope owns it; that of an `I64` or a `U64`
-        // (#3320), made here only when the body reads a word, may be a promoted `Int`, which
-        // this body made and its scope owns. A raw `Bool`, already 0 or 1, is its word.
+        // (#3320), or of an `F64` (#3336), made here only when the body reads a word, may be an
+        // object, which this body made and its scope owns. A raw `Bool`, already 0 or 1, is
+        // its word.
         match body.raw_params.get(index).copied().flatten() {
             Some(raw) => {
                 lowerer.wordless_next = lowerer.wordless.contains(name);
@@ -1174,8 +1167,8 @@ pub(crate) fn function<'p>(
             // type, after the tag 0, with a payload of 0 that is never read. A word that is
             // not the boxing of a raw value is unboxed with its check (rule 9): an integer of
             // 32 bits or fewer is a small integer of the range, never a handle, so nothing is
-            // left to release. The word of an `I64` or a `U64` (#3320), owned here, may be a
-            // promoted `Int`: it is released once its bits are read.
+            // left to release. The word of an `I64` or a `U64` (#3320) or of an `F64` (#3336),
+            // owned here, may be an object: it is released once its bits are read.
             Some(raw) => {
                 let value = lowerer.unboxed_word(result, raw)?;
                 lowerer.release_unboxed(result, raw);
@@ -1230,9 +1223,11 @@ pub(crate) fn function<'p>(
 /// word where only raw values go, with that value (ADR 0107 rule 4: a raw value is boxed at
 /// every word position; P2a of #3319, #3351):
 /// - a call's argument is raw exactly at the positions that `raw_calls` gives for the call,
-///   the `I64` and `U64` parameters of a raw entry (rule 7 item 1, #3320), and a word elsewhere;
+///   the `I64`, `U64` and `F64` parameters of a raw entry (rule 7 item 1, #3320, #3336), and a
+///   word elsewhere;
 /// - a returned value is raw exactly when it is the result, after the tag, of a raw entry
-///   whose result is an `I64` or a `U64` (`raw_result`, rule 7 items 1 and 4, #3320);
+///   whose result is an `I64`, a `U64` or an `F64` (`raw_result`, rule 7 items 1 and 4, #3320,
+///   #3336);
 /// - a branch's condition is a word;
 /// - a block argument of a branch or a jump is raw exactly when the parameter it is passed to
 ///   is in `raw_params`, the raw items of a loop's state and the raw joins (rules 1 and 6,
@@ -1950,7 +1945,9 @@ impl<'p> Lowerer<'_, 'p, '_> {
         };
         let value = match (held, raw, atom) {
             (Some(value), _, _) => value,
-            (None, RawTy::Int(int), Atom::Int(_)) => self.raw_operand(atom, int, env)?,
+            (None, RawTy::Int(_), Atom::Int(_)) | (None, RawTy::F64, Atom::F64(_)) => {
+                self.raw_atom(atom, raw, env)?
+            }
             (None, _, Atom::Var(name)) => {
                 let (word, _) = *env
                     .get(name.as_str())
@@ -1993,7 +1990,11 @@ impl<'p> Lowerer<'_, 'p, '_> {
                     Some(&[item]) => item,
                     Some(_) => return Err(internal("a raw result of more than one value")),
                     None => {
-                        let zero = self.builder.ins().iconst(raw.machine(), 0);
+                        let zero = if raw == RawTy::F64 {
+                            self.builder.ins().f64const(Ieee64::with_bits(0))
+                        } else {
+                            self.builder.ins().iconst(raw.machine(), 0)
+                        };
                         // So that each return of the entry has a raw value there
                         // ([`raw_crossing`], #3320).
                         if raw.is_64_bits() {
@@ -4043,7 +4044,8 @@ impl<'p> Lowerer<'_, 'p, '_> {
     /// At a raw-ABI call (`raw`, P2b of #3319) a raw position is never owned: its value is an
     /// integer or a `Bool`, never a handle, and the raw entry masks it as well
     /// (`Emitter::function_entry`), so neither side counts it. The word that an `I64` or a
-    /// `U64` argument was unboxed from (#3320) stays with the caller's scope, which releases it.
+    /// `U64` argument (#3320), or an `F64` one (#3336), was unboxed from stays with the
+    /// caller's scope, which releases it.
     #[allow(clippy::too_many_arguments)]
     fn give(
         &mut self,
@@ -4301,9 +4303,9 @@ impl<'p> Lowerer<'_, 'p, '_> {
     /// The words of a call's `args` for [`Lowerer::give`], which compares them and hands the
     /// owned ones over: at a raw position of `raw`, the binding's word read with no word use,
     /// since the argument is passed raw and never boxed (ADR 0107 rule 4, P2b of #3319), or
-    /// the raw constant of an `I64` or a `U64` literal (#3320), whose word may be an object of
-    /// the runtime; at any other, its word ([`Lowerer::atom`]). A raw value among them is only
-    /// compared, never counted nor passed in a word position.
+    /// the raw constant of an `I64`, a `U64` (#3320) or an `F64` literal (#3336), whose word may
+    /// be an object of the runtime; at any other, its word ([`Lowerer::atom`]). A raw value
+    /// among them is only compared, never counted nor passed in a word position.
     fn call_words(
         &mut self,
         args: &[Atom],
@@ -4319,8 +4321,8 @@ impl<'p> Lowerer<'_, 'p, '_> {
                         .ok_or_else(|| internal(format!("`{name}` is not bound")))?
                         .0
                 }
-                (Atom::Int(_), Some(RawTy::Int(int))) if wide(int) => {
-                    self.raw_operand(arg, int, env)?
+                (Atom::Int(_) | Atom::F64(_), Some(raw)) if raw.is_64_bits() => {
+                    self.raw_atom(arg, raw, env)?
                 }
                 _ => self.atom(arg, env)?.0,
             };
@@ -8141,12 +8143,19 @@ impl<'p> Lowerer<'_, 'p, '_> {
     /// P2b of #3319), read only after the call's tag is checked: an integer is widened to its
     /// 64-bit raw value, whose canonical word the [`Lowerer::raw`] map ties to it, so a later
     /// raw use reads the raw value and a word use tests the boxing; a `Bool` is widened to its
-    /// word, 0 or 1. An `I64` or a `U64` is boxed only for a binder that a word use reads, and
-    /// the caller's scope owns that word (#3320). So is the word of a raw parameter made, at the
-    /// entry of its body. No call passes an `F64` raw ([`crossing_ty`]). O(1).
+    /// word, 0 or 1. An `I64` or a `U64` (#3320), or an `F64` (#3336), is boxed only for a binder
+    /// that a word use reads, and the caller's scope owns that word. So is the word of a raw
+    /// parameter made, at the entry of its body. O(1).
     fn raw_result_word(&mut self, value: Value, raw: RawTy) -> Result<Value, CodegenError> {
         Ok(match raw {
-            RawTy::F64 => return Err(internal("an `F64` crosses a direct call as a word")),
+            RawTy::F64 => {
+                let value = self.raw_value(value);
+                if std::mem::take(&mut self.wordless_next) {
+                    self.bare(value, raw)
+                } else {
+                    self.boxed_float(value)?
+                }
+            }
             RawTy::Int(int) => {
                 let value = self.widened(value, int);
                 self.boxed(value, int)
@@ -15088,72 +15097,115 @@ mod tests {
         }
     }
 
-    /// ADR 0107 rules 1, 4 and 6 (#3336): an `F64` stays in a float register in a loop's state and
-    /// through a join, with no word between, and crosses a call as a word. `settle(c, xs, x0)`
-    /// takes its state through `* 0.5`, then through an `if` whose other value is -0.0, and
-    /// returns it. In both of its entries the word of `x0` is unboxed once, before the loop, and
-    /// the result is boxed once, after it.
+    /// ADR 0107 rules 1, 4, 6 and 7 (#3336): an `F64` crosses a direct call, a return, a loop's
+    /// state and a join in a float register, with no word between. `damp(x, k) -> F64` is `x *
+    /// k`; `settle(c, xs, x0)` takes its state through `damp`, then through an `if` whose other
+    /// value is -0.0, and returns it. In the word entry of `settle`, whose caller reads a word,
+    /// the one boxing stands after the loop. An `F64` that a word use reads too is boxed once,
+    /// at the entry, and released by the body that boxed it.
     #[test]
-    fn a_raw_f64_stays_in_loops_and_joins_with_no_word_3336() {
+    fn a_raw_f64_crosses_calls_loops_and_joins_with_no_word_3336() {
         let f64_ = || base(Base::F64);
+        let float = |op, args| prim_rhs(Prim::Float(op), args);
+        let list = |item: Type| {
+            base(Base::Named {
+                module: PRELUDE_MODULE.to_owned(),
+                name: "List".to_owned(),
+                args: vec![item],
+            })
+        };
         let literal = |x: f64| Atom::F64(x.to_bits());
-        let ints = base(Base::Named {
-            module: PRELUDE_MODULE.to_owned(),
-            name: "List".to_owned(),
-            args: vec![base(Base::Int)],
-        });
-        let program = package_of(vec![fun_decl(
-            "settle",
-            &[("c", base(Base::Bool)), ("xs", ints), ("x0", f64_())],
-            f64_(),
-            final_loop(
-                &[("v", f64_())],
-                vec![var("x0")],
+        let program = package_of(vec![
+            fun_decl(
+                "damp",
+                &[("x", f64_()), ("k", f64_())],
+                f64_(),
                 bind(
-                    "d",
+                    "r",
                     f64_(),
-                    prim_rhs(
-                        Prim::Float(una_core::FloatOp::Mul),
-                        vec![var("v"), literal(0.5)],
-                    ),
-                    Expr::Let {
-                        name: "j".to_owned(),
-                        ty: f64_(),
-                        value: Box::new(Bound::Expr(Expr::If {
-                            cond: var("c"),
-                            then: Box::new(returned(var("d"))),
-                            otherwise: Box::new(returned(literal(-0.0))),
-                        })),
-                        body: Box::new(state_tuple_tail(vec![var("j")])),
-                        span: span(),
-                        written: false,
-                    },
+                    float(una_core::FloatOp::Mul, vec![var("x"), var("k")]),
+                    returned(var("r")),
                 ),
-                returned(var("last")),
             ),
-        )]);
-        for abi in [Abi::Raw, Abi::Word] {
-            let lowered = lowered_entry(&program, "settle", abi, false);
-            let words = |calls: &[String]| {
-                calls
-                    .iter()
-                    .filter(|call| call.contains("f64"))
-                    .cloned()
-                    .collect::<Vec<_>>()
-            };
-            assert_eq!(
-                words(&lowered.calls),
-                ["una_rt_f64_bits", "una_rt_box_f64"],
-                "{abi:?}"
-            );
-            assert!(words(&lowered.loop_calls).is_empty(), "{abi:?}");
+            fun_decl(
+                "settle",
+                &[
+                    ("c", base(Base::Bool)),
+                    ("xs", list(base(Base::Int))),
+                    ("x0", f64_()),
+                ],
+                f64_(),
+                final_loop(
+                    &[("v", f64_())],
+                    vec![literal(1.5)],
+                    bind(
+                        "d",
+                        f64_(),
+                        call_in_m("damp", vec![var("v"), literal(0.5)]),
+                        Expr::Let {
+                            name: "j".to_owned(),
+                            ty: f64_(),
+                            value: Box::new(Bound::Expr(Expr::If {
+                                cond: var("c"),
+                                then: Box::new(returned(var("d"))),
+                                otherwise: Box::new(returned(literal(-0.0))),
+                            })),
+                            body: Box::new(state_tuple_tail(vec![var("j")])),
+                            span: span(),
+                            written: false,
+                        },
+                    ),
+                    returned(var("last")),
+                ),
+            ),
+            fun_decl(
+                "kept",
+                &[("x", f64_())],
+                f64_(),
+                bind(
+                    "l",
+                    list(f64_()),
+                    Rhs::List(vec![var("x"), var("x")]),
+                    bind(
+                        "y",
+                        f64_(),
+                        float(una_core::FloatOp::Mul, vec![var("x"), literal(2.0)]),
+                        returned(var("y")),
+                    ),
+                ),
+            ),
+        ]);
+        let words = [
+            "una_rt_box_f64",
+            "una_rt_f64_bits",
+            "una_rt_f64_literal",
+            "una_rt_f64_op",
+        ];
+        let worked = |calls: &[String]| {
+            calls
+                .iter()
+                .filter(|call| words.contains(&call.as_str()))
+                .cloned()
+                .collect::<Vec<_>>()
+        };
+        for (name, floats) in [("damp", 2), ("settle", 1)] {
+            let lowered = lowered_entry(&program, name, Abi::Raw, false);
+            assert!(worked(&lowered.calls).is_empty(), "{:?}", lowered.calls);
             let sig = &lowered.func.signature;
-            let mut slots = sig.params.iter().chain(&sig.returns);
-            assert!(
-                slots.all(|slot| slot.value_type != types::F64),
-                "{abi:?}: {sig}"
-            );
+            let returns: Vec<_> = sig.returns.iter().map(|slot| slot.value_type).collect();
+            assert_eq!(returns, [types::I64, types::F64, types::I64], "{name}");
+            let params = sig.params.iter();
+            let raw = params.filter(|slot| slot.value_type == types::F64).count();
+            assert_eq!(raw, floats, "{name}");
         }
+        let word = lowered_entry(&program, "settle", Abi::Word, false);
+        assert_eq!(worked(&word.calls), ["una_rt_box_f64"]);
+        assert!(worked(&word.loop_calls).is_empty(), "{:?}", word.loop_calls);
+        let kept = lowered_entry(&program, "kept", Abi::Raw, false);
+        let calls = |name: &str| kept.calls.iter().filter(|call| *call == name).count();
+        assert_eq!(calls("una_rt_box_f64"), 1, "{:?}", kept.calls);
+        assert_eq!(calls("una_rt_f64_bits"), 0, "{:?}", kept.calls);
+        assert!(calls("una_rt_release") >= 2, "{:?}", kept.calls);
     }
 
     /// ADR 0107 rules 1, 4, 6 and 7 (#3320): a `U64` crosses a direct call, a return, a loop's
