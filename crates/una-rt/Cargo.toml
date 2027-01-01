@@ -40,6 +40,9 @@ count-releases-twice = ["test-hooks"]
 # never reaches the shipped `libuna_rt.a`.
 [dev-dependencies]
 una-http = { workspace = true, features = ["test-hooks"] }
+# The code generator, whose emitted tests of a check point a test runs against the runtime's own
+# (ADR 0102, amendment of 2026-12-25, item 7).
+una-codegen = { workspace = true, features = ["check-point-probe"] }
 
 # The workspace lints, except `unsafe_code`: ADR 0058 allows `unsafe` in one module, the
 # C ABI boundary of `ffi.rs`, which the generated code calls. `deny` lets that module opt in;

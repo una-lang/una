@@ -180,24 +180,45 @@ fn notes(stderr: &str) -> Vec<String> {
         .collect()
 }
 
-/// Builds `source` as the package `name` and runs it with the debug counters on: its exit
-/// code, standard output and standard error.
+/// Builds `source` as the package `name` and runs it with the debug counters on, with every check
+/// point in the runtime (`--virtual-time`) and then with those of calls, returns and iterations
+/// tested in place (ADR 0102, amendment of 2026-12-25, #3520): the first run's exit code,
+/// standard output and standard error. The second one ends the same, with the same objects,
+/// references and runtime calls but for those of the check points.
 fn build_and_run(name: &str, source: &str) -> (Option<i32>, String, String) {
     let dir = scratch(name);
     package(&dir, source);
     let built = una(&dir, &["build", "."]);
     assert_eq!(built.status.code(), Some(0), "{name}: {built:?}");
-    let run = Command::new(dir.join("target/una/cleanup"))
-        .current_dir(&dir)
-        .env("UNA_DEBUG_COUNTERS", "1")
-        .output()
-        .unwrap();
+    let [closed, open] = [&["--virtual-time"][..], &[]].map(|args| {
+        let run = Command::new(dir.join("target/una/cleanup"))
+            .args(args)
+            .current_dir(&dir)
+            .env("UNA_DEBUG_COUNTERS", "1")
+            .output()
+            .unwrap();
+        (
+            run.status.code(),
+            String::from_utf8_lossy(&run.stdout).into_owned(),
+            String::from_utf8_lossy(&run.stderr).into_owned(),
+        )
+    });
     let _ = std::fs::remove_dir_all(&dir);
-    (
-        run.status.code(),
-        String::from_utf8_lossy(&run.stdout).into_owned(),
-        String::from_utf8_lossy(&run.stderr).into_owned(),
-    )
+    let others = |stderr: &str| -> Vec<String> {
+        let of_check_points = [
+            "runtime calls: ",
+            "runtime calls to una_rt_enter: ",
+            "runtime calls to una_rt_leave: ",
+            "runtime calls to una_rt_budget: ",
+        ];
+        notes(stderr)
+            .into_iter()
+            .filter(|line| !of_check_points.iter().any(|name| line.starts_with(name)))
+            .collect()
+    };
+    assert_eq!((closed.0, &closed.1), (open.0, &open.1), "{name}");
+    assert_eq!(others(&closed.2), others(&open.2), "{name}");
+    closed
 }
 
 /// Runs `source` and checks its exit code and output, that the debug runtime found no leak and
@@ -228,6 +249,10 @@ fn check_balance(name: &str, source: &str, code: i32, output: &str, counts: &[&s
     // on without a retain and a release; the balance is again unchanged.
     // #3561 then stopped a lambda's entry from loading the capabilities its body does not read:
     // one `una_rt_field` fewer in `MAIN_FAILS`, whose `keep` is made in the scope of `@console`.
+    // #3520 added the calls of `una_rt_hot_v1`, one per activation that reaches a call or a loop:
+    // in `KINDS`, `main` and, for each of its five values, `looped`, `nested` and `straight`
+    // twice, since `nested` calls it too; in `MAIN_FAILS`, `main`. `check`, `shown` and the
+    // lambdas call nothing.
     assert!(
         report == counts,
         "{name}: the counts are not the pinned ones, which the failure paths before #3345 \
@@ -388,7 +413,7 @@ fn failure_paths_release_each_owned_value_once_3345() {
             "objects allocated: 293",
             "retains: 189",
             "releases: 471",
-            "runtime calls: 1685",
+            "runtime calls: 1706",
             "runtime calls to una_rt_append_owned: 47",
             "runtime calls to una_rt_budget: 45",
             "runtime calls to una_rt_closure: 8",
@@ -402,6 +427,7 @@ fn failure_paths_release_each_owned_value_once_3345() {
             "runtime calls to una_rt_event_end: 5",
             "runtime calls to una_rt_field: 65",
             "runtime calls to una_rt_host_instance: 1",
+            "runtime calls to una_rt_hot_v1: 21",
             "runtime calls to una_rt_int_neg: 11",
             "runtime calls to una_rt_int_text: 65",
             "runtime calls to una_rt_leave: 134",
@@ -521,7 +547,7 @@ fn a_failure_out_of_main_releases_each_owned_value_once_3345() {
             "objects allocated: 18",
             "retains: 8",
             "releases: 21",
-            "runtime calls: 64",
+            "runtime calls: 65",
             "runtime calls to una_rt_closure: 1",
             "runtime calls to una_rt_closure_code: 1",
             "runtime calls to una_rt_console_print: 1",
@@ -532,6 +558,7 @@ fn a_failure_out_of_main_releases_each_owned_value_once_3345() {
             "runtime calls to una_rt_event_end: 1",
             "runtime calls to una_rt_field: 1",
             "runtime calls to una_rt_host_instance: 1",
+            "runtime calls to una_rt_hot_v1: 1",
             "runtime calls to una_rt_int_text: 2",
             "runtime calls to una_rt_leave: 2",
             "runtime calls to una_rt_list: 2",

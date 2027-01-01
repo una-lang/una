@@ -70,7 +70,11 @@ fn extra() -> Vec<Call> {
             ffi::una_rt_push(at(w, 0), at(w, 1));
             0
         }),
-        ("una_rt_enter", 1, |w| ffi::una_rt_enter(at(w, 0))),
+        // The position is a true one, this call's: a drawn one would end the run at once.
+        ("una_rt_enter", 1, |w| {
+            let position = una_rt::runtime::stack_position();
+            ffi::una_rt_enter(at(w, 0), i64::try_from(position).unwrap_or(0))
+        }),
         ("una_rt_leave", 0, |_| {
             ffi::una_rt_leave();
             0

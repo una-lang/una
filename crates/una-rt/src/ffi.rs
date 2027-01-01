@@ -719,12 +719,21 @@ pub extern "C" fn una_rt_push(object: i64, value: i64) {
     values::push(object, value);
 }
 
-/// Enters the call at `site` (U6003 past the maximum depth): 1 when the task must stop
-/// instead ([`runtime::enter`]).
+/// Enters the call at `site` (U6003 past the maximum depth), made at the stack position
+/// `position`, the caller's stack pointer: 1 when the task must stop instead
+/// ([`runtime::enter`]).
 #[unsafe(no_mangle)]
-pub extern "C" fn una_rt_enter(site: i64) -> i64 {
+pub extern "C" fn una_rt_enter(site: i64, position: i64) -> i64 {
     counted!(una_rt_enter);
-    runtime::enter(usize::try_from(site).unwrap_or(usize::MAX))
+    runtime::enter(
+        usize::try_from(site).unwrap_or(usize::MAX),
+        stack_position(position),
+    )
+}
+
+/// The stack position that compiled code passed, as the unsigned number it is.
+fn stack_position(word: i64) -> usize {
+    word.cast_unsigned() as usize
 }
 
 /// Reports that `main` failed with `failure` (U6001), and releases it.
@@ -1129,9 +1138,12 @@ pub extern "C" fn una_rt_leave() {
 /// [`una_rt_enter`] does, counting its frame ([`runtime::enter_raised`], ADR 0117 amendment of
 /// 2026-12-11, D).
 #[unsafe(no_mangle)]
-pub extern "C" fn una_rt_enter_raised(site: i64) -> i64 {
+pub extern "C" fn una_rt_enter_raised(site: i64, position: i64) -> i64 {
     counted!(una_rt_enter_raised);
-    runtime::enter_raised(usize::try_from(site).unwrap_or(usize::MAX))
+    runtime::enter_raised(
+        usize::try_from(site).unwrap_or(usize::MAX),
+        stack_position(position),
+    )
 }
 
 /// Leaves a call that [`una_rt_enter_raised`] entered ([`runtime::leave_raised`]).

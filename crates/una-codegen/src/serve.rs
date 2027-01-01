@@ -199,7 +199,9 @@ impl Emitter<'_> {
             let instances = self.instances(&mut builder, handle)?;
             // The call of `handle` counts toward the maximum depth, as every call does.
             let site_word = builder.ins().iconst(types::I64, site);
-            let stopping = self.runtime_call(&mut builder, "una_rt_enter", &[site_word])?;
+            let position = builder.ins().get_stack_pointer(types::I64);
+            let stopping =
+                self.runtime_call(&mut builder, "una_rt_enter", &[site_word, position])?;
             let refused = builder.create_block();
             let calling = builder.create_block();
             builder.ins().brif(stopping, refused, &[], calling, &[]);

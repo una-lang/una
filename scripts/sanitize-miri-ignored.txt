@@ -102,6 +102,7 @@ runtime::tests::a_stop_that_finds_the_end_claimed_leaves_the_limit_in_place
 runtime::tests::a_stop_that_finds_the_end_claimed_scenario
 runtime::tests::a_table_the_build_did_not_foresee_faults_at_its_site
 runtime::tests::a_table_the_build_did_not_foresee_scenario
+runtime::tests::compiled_code_goes_on_only_where_the_runtime_does
 runtime::tests::refused_steps_never_fail_the_steps_of_sibling_threads
 runtime::tests::refused_steps_never_fail_the_steps_of_sibling_threads_scenario
 runtime::tests::steps_that_fit_only_one_at_a_time_are_never_accepted_together
@@ -112,6 +113,7 @@ runtime::tests::the_count_is_what_the_process_holds_once_its_threads_are_idle
 runtime::tests::the_count_once_idle_scenario
 runtime::tests::the_depth_limit_fires_at_its_exact_call
 runtime::tests::the_depth_limit_scenario
+runtime::tests::the_emitted_tests_scenario
 runtime::tests::the_mechanism_allocates_nothing
 runtime::tests::the_mechanism_allocates_nothing_scenario
 runtime::tests::the_memory_budget_at_a_call_scenario
