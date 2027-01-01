@@ -275,11 +275,39 @@ pub fn sum(desc: i64, xs: i64) -> i64 {
     int_word(&total)
 }
 
+#[cfg(test)]
+thread_local! {
+    /// The lists that this thread sorted by their words, which shows the tests the path taken.
+    static WORD_SORTS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
+/// Whether [`order`] gives every two of `items` the order of their words, with no fault: each
+/// item is a tagged integer that fits `desc`. A tagged word is `2x + 1`, so words are ordered as
+/// their integers are, and equal integers are the same word. O(size(items)).
+fn ordered_as_words(desc: i64, items: &[i64]) -> bool {
+    let tagged = |word: &i64| word & 1 == 1;
+    match Descriptor::from_word(desc) {
+        Some(Descriptor::Int | Descriptor::Decimal(_)) => items.iter().all(tagged),
+        Some(Descriptor::Fixed(int)) => items.iter().all(|x| tagged(x) && in_range(*x, int)),
+        _ => false,
+    }
+}
+
 /// `sort(xs)` of the prelude of edition 0.2: a new list of the elements in ascending order,
 /// equal elements in the order of `xs` (stable).
+///
+/// O(n log n) comparisons, and O(n) when `xs` is in order, in O(n) space. When every item is an
+/// integer held in its own word, one pass over the list finds it, and each comparison is of two
+/// words (#3609).
 pub fn sort(desc: i64, xs: i64) -> i64 {
     let mut items = values::list_items(xs);
-    items.sort_by(|a, b| order(desc, *a, *b).unwrap_or(Ordering::Equal));
+    if ordered_as_words(desc, &items) {
+        #[cfg(test)]
+        WORD_SORTS.with(|count| count.set(count.get() + 1));
+        items.sort();
+    } else {
+        items.sort_by(|a, b| order(desc, *a, *b).unwrap_or(Ordering::Equal));
+    }
     let list = values::list();
     for item in items {
         values::push(list, item);
@@ -382,6 +410,85 @@ mod tests {
             }
         }
         assert_eq!(values::faults(), before);
+    }
+
+    /// #3609: a list of tagged integers is sorted by its words, one that holds a big integer by
+    /// its values, and both give the ascending order of the integers, at both ends of the tagged
+    /// range and with repeated values.
+    #[test]
+    fn integers_are_sorted_as_words_when_all_are_tagged_3609() {
+        let (least, greatest) = (-(1_i64 << 62), (1_i64 << 62) - 1);
+        let small = [
+            300,
+            least,
+            0,
+            greatest,
+            -1,
+            least + 1,
+            1,
+            greatest - 1,
+            -300,
+            0,
+        ];
+        let mixed = [
+            greatest + 1,
+            0,
+            greatest,
+            i64::MIN,
+            greatest + 1,
+            least,
+            least - 1,
+            i64::MAX,
+            -1,
+        ];
+        let before = values::faults();
+        for desc in [
+            Descriptor::Int.word(),
+            Descriptor::Fixed(IntType::I64).word(),
+        ] {
+            for (items, by_words) in [(&small[..], 1), (&mixed[..], 0), (&small[..0], 1)] {
+                let xs = values::list();
+                for word in ints(items) {
+                    values::push(xs, word);
+                    values::release(word);
+                }
+                let count = WORD_SORTS.with(std::cell::Cell::get);
+                let sorted = sort(desc, xs);
+                assert_eq!(
+                    WORD_SORTS.with(std::cell::Cell::get) - count,
+                    by_words,
+                    "{items:?}"
+                );
+                let shown: Vec<BigInt> = values::list_items(sorted)
+                    .into_iter()
+                    .map(int_value)
+                    .collect();
+                let mut expected = items.to_vec();
+                expected.sort_unstable();
+                let expected: Vec<BigInt> = expected.into_iter().map(BigInt::from).collect();
+                assert_eq!(shown, expected, "{items:?}");
+                values::release(sorted);
+                values::release(xs);
+            }
+        }
+        assert_eq!(values::faults(), before);
+    }
+
+    /// #3609: an item that its descriptor does not fit keeps a sort on the path that counts the
+    /// fault.
+    #[test]
+    fn a_sort_of_items_outside_their_type_still_counts_its_fault_3609() {
+        let xs = values::list();
+        for word in ints(&[300, 1]) {
+            values::push(xs, word);
+        }
+        let (before, count) = (values::faults(), WORD_SORTS.with(std::cell::Cell::get));
+        let sorted = sort(Descriptor::Fixed(IntType::U8).word(), xs);
+        assert!(values::faults() > before);
+        assert_eq!(WORD_SORTS.with(std::cell::Cell::get), count);
+        assert_eq!(values::list_items(sorted), values::list_items(xs));
+        values::release(sorted);
+        values::release(xs);
     }
 
     /// #3526: the range test of a fixed-width type gives the same answer on a tagged word as on
