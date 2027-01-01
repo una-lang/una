@@ -431,6 +431,85 @@ fn failure_paths_release_each_owned_value_once_3345() {
     );
 }
 
+/// The four built-in loops over a list with a function that fails at the second element, over no
+/// element, one and four (#3561).
+const LOOPS: &str = r#"module main
+
+pub kind Limit = | Over(note: Text)
+
+--- `x` with a mark, failing at the second element.
+marked(x: Text) -> Text
+  fails Limit
+=
+  if x == "k1" then fail Over(note: "at {x}") else "{x}!"
+
+--- Whether `x` comes before the second element, at which it fails.
+early(x: Text) -> Bool
+  fails Limit
+=
+  if x == "k1" then fail Over(note: "at {x}") else false
+
+--- `line` and `x`, failing at the second element.
+joined(line: Text, x: Text) -> Text
+  fails Limit
+=
+  if x == "k1" then fail Over(note: "{line} {x}") else "{line} {x}"
+
+--- `k0` to `k{n - 1}`.
+named(n: Int) -> List[Text]
+=
+  var xs: List[Text] = []
+  for i in 0..<n
+    xs = xs.append(item: "k{i}")
+  xs
+
+--- What `r` shows.
+shown[T](r: Result[T, Limit]) -> Text
+=
+  when r
+    is Ok(v) -> "ok"
+    is Err(e) ->
+      when e
+        is Over(note) -> note
+
+pub main() -> Unit
+  uses @console: Console[print]
+=
+  for n in [0, 1, 4]
+    const xs = named(n)
+    const a = attempt xs.map(each: marked)
+    const b = attempt xs.filter(keep: early)
+    const c = attempt xs.first_where(keep: early)
+    const d = attempt xs.fold(initial: "s{n}", step: joined)
+    @console.print("{shown(a)}, {shown(b)}, {shown(c)}, {shown(d)}")
+"#;
+
+/// A failure of the function at the second element leaves each of the four loops over a list,
+/// which read the function's code once, before the first element, with each value released once:
+/// the list or the state the loop made, and the element given to the function (#3561). The dense
+/// loops take no function that fails.
+#[test]
+fn a_built_in_loop_that_fails_at_its_second_element_releases_each_value_once_3561() {
+    let (status, stdout, stderr) = build_and_run("loops", LOOPS);
+    assert_eq!(status, Some(0), "{stderr}");
+    assert_eq!(
+        stdout,
+        "ok, ok, ok, ok\nok, ok, ok, ok\nat k1, at k1, at k1, s4 k0 k1\n"
+    );
+    assert!(
+        !stderr.contains("internal error"),
+        "the debug runtime found a counting fault:\n{stderr}"
+    );
+    let report = notes(&stderr);
+    if !cfg!(debug_assertions) {
+        assert!(report.is_empty(), "a release runtime reported counts");
+        return;
+    }
+    // None of the four loops over no element, then each of the four over one and over four.
+    let reads = "runtime calls to una_rt_closure_code: 8";
+    assert!(report.iter().any(|line| line == reads), "{report:#?}");
+}
+
 #[test]
 fn a_failure_out_of_main_releases_each_owned_value_once_3345() {
     check_balance(

@@ -6,7 +6,9 @@
 //! one that gives something else. The changed Core is run by the interpreter, and compiled,
 //! linked and run as `una build` does, so the generated call itself is what runs: in `main`, in
 //! a task, in the loop of `map`, and where `if error use` handles the function's failures, which
-//! the stop is not one of. The unchanged programs run to their end.
+//! the stop is not one of. The unchanged programs run to their end. Each of the eight built-in
+//! loops, which reads its function's code once, before its first element (#3561), stops the same
+//! way with one element, and with none calls nothing and runs on.
 #![cfg(unix)]
 #![allow(
     clippy::expect_used,
@@ -89,6 +91,100 @@ const CHANGES: [(&str, &str, &str); 2] = [
         "arity",
         "pair",
         "a call of a function value that takes another number of arguments",
+    ),
+];
+
+/// What gives the functions of the built-in loops, `one`, `odd` and `two`, whose bodies the tests
+/// replace, the lists and dense values they loop over, and `updated`, which updates one.
+const LOOPS: &str = "module m
+
+pub one() -> fn(F64) -> F64 = fn(x) -> x + 1.0
+
+pub odd() -> fn(F64) -> Bool = fn(x) -> x == 1.0
+
+pub two() -> fn(F64, F64) -> F64 = fn(x, y) -> x + y
+
+pub word() -> Text = \"seven\"
+
+pub listed(n: Nat) -> List[F64] = array_filled(length: n, value: 1.0).to_list()
+
+pub dense(n: Nat) -> Array[F64]
+  ensures result.len == n
+=
+  array_filled(length: n, value: 1.0)
+
+pub updated(n: Nat) -> Int
+=
+  var xs = dense(n)
+  edit xs.update(each: one())
+  xs.len
+
+pub main() -> Unit
+  uses @console: Console[print]
+=
+  @console.print(\"before\")
+";
+
+/// The eight built-in loops over `N` elements: a name, an expression that runs the loop, the text
+/// of the loop's call, the function that gives what it applies, and what the unchanged program
+/// prints with one element and with none.
+const FORMS: [(&str, &str, &str, &str, &str, &str); 8] = [
+    (
+        "map",
+        "listed(N).map(each: one()).len",
+        "listed(1).map",
+        "one",
+        "1",
+        "0",
+    ),
+    (
+        "filter",
+        "listed(N).filter(keep: odd()).len",
+        "listed(1).filter",
+        "odd",
+        "1",
+        "0",
+    ),
+    (
+        "first-where",
+        "listed(N).first_where(keep: odd()).or_else(default: 0.0)",
+        "listed(1).first_where",
+        "odd",
+        "1.0",
+        "0.0",
+    ),
+    (
+        "fold",
+        "listed(N).fold(initial: 0.0, step: two())",
+        "listed(1).fold",
+        "two",
+        "1.0",
+        "0.0",
+    ),
+    (
+        "dense-map",
+        "dense(N).map(each: one()).len",
+        "dense(1).map",
+        "one",
+        "1",
+        "0",
+    ),
+    (
+        "dense-zip-map",
+        "dense(N).zip_map(with: dense(N), each: two()).len",
+        "dense(1).zip_map",
+        "two",
+        "1",
+        "0",
+    ),
+    ("dense-update", "updated(N)", "xs.update", "one", "1", "0"),
+    (
+        "dense-fold",
+        "dense(N).fold(initial: 0.0, step: two())",
+        "dense(1).fold",
+        "two",
+        "1.0",
+        "0.0",
     ),
 ];
 
@@ -283,24 +379,104 @@ fn stops_at_the_call((name, rest, call, printed): (&str, &str, &str, &str)) {
         let at = format!("{name}, {change}");
         let body = function(&mut checked.program, other).body.clone();
         function(&mut checked.program, "pick").body = body;
-        let native = Command::new(built(&checked, &dir)).output().unwrap();
-        let stderr = String::from_utf8_lossy(&native.stderr);
-        assert_eq!(native.status.code(), Some(3), "{at}: {stderr}");
-        assert_eq!(String::from_utf8_lossy(&native.stdout), "before\n", "{at}");
-        for part in [
-            "U8001",
-            &format!("evaluation stopped: {message}"),
-            &format!("src/m.una:{line}:"),
-        ] {
-            assert!(stderr.contains(part), "{at}: no `{part}` in {stderr}");
-        }
-        let (lines, completion) = interpreted(&checked.program);
-        assert_eq!(lines, ["before"], "{at}: {completion:?}");
-        assert!(
-            matches!(&completion, Completion::Aborted(Abort::Fault { message: found, .. }) if found == message),
-            "{at}: {completion:?}"
-        );
+        stops(&at, &checked, &dir, line, message);
     }
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// Runs the changed program in both engines: each prints `before` and stops with `message`, and
+/// native code with U8001, exit code 3 and the call's `line`.
+fn stops(at: &str, checked: &una_cli::Checked, dir: &Path, line: usize, message: &str) {
+    let native = Command::new(built(checked, dir)).output().unwrap();
+    let stderr = String::from_utf8_lossy(&native.stderr);
+    assert_eq!(native.status.code(), Some(3), "{at}: {stderr}");
+    assert_eq!(String::from_utf8_lossy(&native.stdout), "before\n", "{at}");
+    for part in [
+        "U8001",
+        &format!("evaluation stopped: {message}"),
+        &format!("src/m.una:{line}:"),
+    ] {
+        assert!(stderr.contains(part), "{at}: no `{part}` in {stderr}");
+    }
+    let (lines, completion) = interpreted(&checked.program);
+    assert_eq!(lines, ["before"], "{at}: {completion:?}");
+    assert!(
+        matches!(&completion, Completion::Aborted(Abort::Fault { message: found, .. }) if found == message),
+        "{at}: {completion:?}"
+    );
+}
+
+/// Runs the program in both engines: each prints `before`, then `printed`, and ends well.
+fn runs_on(at: &str, checked: &una_cli::Checked, dir: &Path, printed: &[&str]) {
+    let mut expected = vec!["before"];
+    expected.extend(printed);
+    let native = Command::new(built(checked, dir)).output().unwrap();
+    let stderr = String::from_utf8_lossy(&native.stderr);
+    assert_eq!(native.status.code(), Some(0), "{at}: {stderr}");
+    let stdout = String::from_utf8_lossy(&native.stdout);
+    assert_eq!(stdout.lines().collect::<Vec<_>>(), expected, "{at}");
+    let (lines, completion) = interpreted(&checked.program);
+    assert_eq!(lines, expected, "{at}: {completion:?}");
+    assert!(matches!(completion, Completion::Ok(_)), "{completion:?}");
+}
+
+/// The function of [`LOOPS`] that takes another number of arguments than `given` does.
+fn of_another_arity(given: &str) -> &'static str {
+    if given == "two" { "one" } else { "two" }
+}
+
+/// #3561: with one element, each built-in loop stops at its call when its function is no
+/// function, or one of another arity, as it did when it read the code at every element.
+#[test]
+fn a_built_in_loop_with_one_element_stops_at_what_is_no_function_of_its_arity_3561() {
+    for (name, run, call, given, printed, _) in FORMS {
+        let run = run.replace('N', "1");
+        let source = format!("{LOOPS}  @console.print(\"{{{run}}}\")\n");
+        let line = 1 + source[..source.rfind(call).unwrap()].matches('\n').count();
+        let dir = package(&format!("loop-{name}"), &source);
+        let mut checked = una_cli::check(&dir, una_cli::Tier::Zero).unwrap();
+        assert!(checked.diagnostics.is_empty(), "{:?}", checked.diagnostics);
+        runs_on(name, &checked, &dir, &[printed]);
+        let others = ["word", of_another_arity(given)];
+        for ((change, _, message), other) in CHANGES.into_iter().zip(others) {
+            let body = function(&mut checked.program, other).body.clone();
+            function(&mut checked.program, given).body = body;
+            stops(&format!("{name}, {change}"), &checked, &dir, line, message);
+        }
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+}
+
+/// #3561: with no element, a built-in loop applies nothing, so it reads and checks no code: the
+/// same words let the eight of them run on, in both engines.
+#[test]
+fn a_built_in_loop_with_no_element_checks_no_function_3561() {
+    let mut source = LOOPS.to_owned();
+    for (_, run, ..) in FORMS {
+        let run = run.replace('N', "0");
+        source.push_str(&format!("  @console.print(\"{{{run}}}\")\n"));
+    }
+    let printed = FORMS.map(|(.., none)| none);
+    let dir = package("none", &source);
+    let mut checked = una_cli::check(&dir, una_cli::Tier::Zero).unwrap();
+    assert!(checked.diagnostics.is_empty(), "{:?}", checked.diagnostics);
+    runs_on("unchanged", &checked, &dir, &printed);
+    let others: Vec<_> = ["one", "odd", "two"]
+        .iter()
+        .map(|given| {
+            let other = of_another_arity(given);
+            (*given, function(&mut checked.program, other).body.clone())
+        })
+        .collect();
+    for (given, body) in others {
+        function(&mut checked.program, given).body = body;
+    }
+    runs_on("arity", &checked, &dir, &printed);
+    for given in ["one", "odd", "two"] {
+        let body = function(&mut checked.program, "word").body.clone();
+        function(&mut checked.program, given).body = body;
+    }
+    runs_on("kind", &checked, &dir, &printed);
     let _ = std::fs::remove_dir_all(&dir);
 }
 
