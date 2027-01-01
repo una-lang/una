@@ -1,0 +1,194 @@
+-- test: a loop's state and the values of `if` and `when` hold `F64` values raw outside `exact` code (ADR 0107 rules 1, 4 and 6 and its note of 2026-10-16, ADR 0114 rules 5.1, 6.1 and 9.4, #3336) and keep the interpreter's bits, read back through `to_bits`: both zeros, the canonical NaN from any NaN, both infinities, the least subnormal and the greatest finite value; two raw items that change places, a raw item beside a list and one that a word use reads, `skip` and `stop`, `for until`, `for ever` with and without `on stop`, values of `if` and `when` from raw values, parameters, literals and nested branches, a failure out of a loop whose payload is computed from a raw item, with raw and boxed items and a list alive, and a `skip` out of a `tasks` block, in both engines
+-- spec: spec/29 §3, §5, §6, §9
+-- grant: console
+-- expect: run-output "kept: [0, 9223372036854775808, 4607182418800017408, 13830554455654793216, 4591870180066957722, 9218868437227405312, 18442240474082181120, 9221120237041090560, 9221120237041090560, 1, 9218868437227405311]"
+-- expect: run-output "failures: ok 4624985711076966400 [4609434218613702656, 4612811918334230528, 4615063718147915776] over 4618722892845154304 over 9221120237041090560 ok 9223372036854775808 [4609434218613702656, 4612811918334230528, 4615063718147915776]"
+-- expect: run-output "turns: 0 9223372036854775808 9223372036854775808 13830554455654793216 13833932155375321088 13834495105328742400"
+-- expect: run-output "mixed: [4591870180066957722, 4576918229304087676, 4562254508917369341] 4600427019358961664"
+-- expect: run-output "exits: 4591870180066957722 13843220829606772736 7 9223372036854775808 0 1"
+-- expect: run-output "until: 4657027678933614592 4607182418800017408 5035340100504509877"
+-- expect: run-output "ever: 5 13808036457517940736 stopped 13808036457517940736"
+-- expect: run-output "ever plain: 4547007122018943791"
+-- expect: run-output "joins: 4612811918334230528 9223372036854775808 4620130267728707584 4612811918334230528 9221120237041090560 0 9223372036854775808 9223372036854775808 9223372036854775808 9221120237041090560 9223372036854775808 9221120237041090560"
+-- expect: run-output "when: 4603579539098121012 4599075939470750515 0 9223372036854775808"
+-- expect: run-output "tasks: 4599075939470750516 13830554455654793216"
+module holding
+
+pub kind Edge = Over(value: F64) | Refused
+
+pub kind Level = Low | Mid | High(level: F64)
+
+--- `x` through a loop's state and the value of an `if`, four times.
+kept_bits(x: F64) -> F64
+=
+  var v = x
+  for i in 0..<4
+    const same = v * 1.0
+    v = if i mod 2 == 0 then same else v
+  v
+
+--- A failure that leaves a loop with raw items, a boxed item and a list alive; its payload is
+--- computed from a raw item.
+climb(x: F64, limit: F64) -> Text
+  fails Edge
+=
+  var raw = x
+  var kept = 0.5
+  var made: List[F64] = []
+  for i in 0..<3
+    raw = raw * 2.5
+    if raw > limit
+      const past = raw * 1.0
+      fail Over(value: past)
+    kept = kept + 1.0
+    made = made.append(item: kept)
+  "{raw.to_bits()} {bits(made)}"
+
+--- The line of `climb`, or the bits of its failure's payload.
+climbed(x: F64, limit: F64) -> Text
+=
+  const r = attempt climb(x, limit: limit)
+  when r
+    is Ok(line) -> "ok {line}"
+    is Err(e) ->
+      when e
+        is Over(value) -> "over {value.to_bits()}"
+        is Refused -> "refused"
+
+--- Two raw items that change places at every iteration.
+turns(n: Int) -> Text
+=
+  var a = 0.0
+  var b = -0.0
+  for i in 0..<n
+    const before = a
+    a = b
+    b = before * 0.5 - 1.0
+  "{a.to_bits()} {b.to_bits()}"
+
+--- An item that a word use reads, beside a list and a raw item.
+mixed(n: Int) -> Text
+=
+  var v = 1.0
+  var xs: List[F64] = []
+  var w = 3.0
+  for i in 0..<n
+    v = v * 0.1
+    xs = xs.append(item: v)
+    w = w * 0.5
+  "{bits(xs)} {w.to_bits()}"
+
+--- The bits of each item.
+bits(xs: List[F64]) -> List[U64] = xs.map(each: fn(x: F64) -> x.to_bits())
+
+--- `skip` at 0.0, not at -0.0, and `stop` at a NaN, each carrying raw items.
+exits(xs: List[F64]) -> Text
+=
+  var kept = -0.0
+  var low = 0.0
+  var seen = 0
+  for x in xs
+    seen = seen + 1
+    if x.is_positive_zero()
+      skip
+    if x == nan()
+      stop
+    kept = x
+    low = if x < low then x else low
+  "{kept.to_bits()} {low.to_bits()} {seen}"
+
+--- `for until` whose condition reads a raw item; a NaN limit is above every other value.
+until(limit: F64) -> F64
+=
+  var v = 1.0
+  var left: Nat = 60
+  for until v > limit or left == 0 decreases left
+    v = v * 3.0
+    left = left - 1
+  v
+
+--- `for ever` with `on stop`, which reads its `F64` item.
+forever() -> Text
+  diverges
+=
+  var k = 0
+  var v = 1.0
+  var note = ""
+  for ever
+    stop when k == 5
+    k = k + 1
+    v = v * -0.5
+  on stop
+    note = "stopped {v.to_bits()}"
+  "{k} {v.to_bits()} {note}"
+
+--- `for ever` without `on stop`: the raw result of a raw item.
+plain() -> F64
+  diverges
+=
+  var v = 1.0
+  for ever
+    stop when v < 0.001
+    v = v * 0.1
+  v
+
+--- The values of `if`s: raw values, parameters, literals and nested branches.
+joins(x: F64, flag: Bool) -> Text
+=
+  const r = x * 1.0
+  const picked = if flag then r else x
+  const literal = if flag then -0.0 else nan()
+  const deep = if picked > 1.0 then (if flag then picked * 3.0 else 0.0) else picked
+  "{picked.to_bits()} {literal.to_bits()} {deep.to_bits()}"
+
+--- A `when` whose value is raw, in a loop's body, before more of the body.
+levels(ts: List[Level]) -> Text
+=
+  var sum = 0.0
+  var top = -0.0
+  for t in ts
+    const v = when t
+      is High(level) -> level
+      is Mid -> 0.2
+      is Low -> -0.0
+    sum = sum + v
+    top = if v > top then v else top
+  "{sum.to_bits()} {top.to_bits()}"
+
+--- Does nothing.
+noop() -> Unit = unit
+
+--- A `skip` out of a `tasks` block, carrying raw items.
+skipping(n: Int) -> Text
+=
+  var ran = 0.0
+  var turned = -0.0
+  for i in 0..<n
+    ran = ran + 0.1
+    tasks
+      start noop()
+      if i == 1
+        turned = turned + 1.0
+        skip
+    turned = turned * -1.0
+  "{ran.to_bits()} {turned.to_bits()}"
+
+pub main() -> Unit
+  uses @console: Console[print]
+  diverges
+=
+  const payload = f64_from_bits(bits: 18444492273895866369.to_u64())
+  const edges = [0.0, -0.0, 1.0, -1.0, 0.1, infinity(), -infinity(), nan(), payload, 5.0e-324,
+    1.7976931348623157e308
+  ]
+  @console.print("kept: {bits(edges.map(each: kept_bits))}")
+  @console.print("failures: {climbed(1.0, limit: 100.0)} {climbed(1.0, limit: 3.0)} {climbed(nan(), limit: 3.0)} {climbed(-0.0, limit: 0.0)}")
+  @console.print("turns: {turns(0)} {turns(1)} {turns(7)}")
+  @console.print("mixed: {mixed(3)}")
+  @console.print("exits: {exits([1.5, 0.0, -0.0, -7.25, 0.0, 0.1, payload, 9.0])} {exits([0.0])}")
+  @console.print("until: {until(1000.0).to_bits()} {until(-1.0).to_bits()} {until(nan()).to_bits()}")
+  @console.print("ever: {forever()}")
+  @console.print("ever plain: {plain().to_bits()}")
+  @console.print("joins: {joins(2.5, flag: true)} {joins(2.5, flag: false)} {joins(-0.0, flag: true)} {joins(nan(), flag: true)}")
+  @console.print("when: {levels([High(level: 0.1), Mid, Low, High(level: 0.3)])} {levels([])}")
+  @console.print("tasks: {skipping(3)}")
