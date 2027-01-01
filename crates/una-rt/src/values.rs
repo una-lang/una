@@ -1099,9 +1099,25 @@ fn on_tagged(a: i64, b: i64, op: fn(i64, i64) -> Option<i64>) -> Option<i64> {
 /// (`fault_at`); a zero divisor that reaches here anyway, which a proof obligation excludes,
 /// aborts the run with the interpreter's fault (#2461), and gives 0 to a task that stops.
 pub fn div(a: i64, b: i64) -> i64 {
-    if let Some(word) = on_tagged(a, b, i64::checked_div_euclid) {
-        return word;
+    match on_tagged(a, b, i64::checked_div_euclid) {
+        Some(word) => word,
+        None => big_div(a, b),
     }
+}
+
+/// Euclidean `a mod b`; a zero divisor aborts as in [`div`].
+pub fn rem(a: i64, b: i64) -> i64 {
+    match on_tagged(a, b, i64::checked_rem_euclid) {
+        Some(word) => word,
+        None => big_rem(a, b),
+    }
+}
+
+/// [`div`] of the operands that [`on_tagged`] leaves, through big integers. A function of its
+/// own, so that `div` saves no registers for it on the path of two tagged words (#3609).
+#[cold]
+#[inline(never)]
+fn big_div(a: i64, b: i64) -> i64 {
     let divisor = int_value(b);
     if divisor.sign() == Sign::NoSign {
         return fault_at(NO_SITE_WORD, Fault::Div);
@@ -1109,11 +1125,10 @@ pub fn div(a: i64, b: i64) -> i64 {
     int_word(&div_euclid(&int_value(a), &divisor).0)
 }
 
-/// Euclidean `a mod b`; a zero divisor aborts as in [`div`].
-pub fn rem(a: i64, b: i64) -> i64 {
-    if let Some(word) = on_tagged(a, b, i64::checked_rem_euclid) {
-        return word;
-    }
+/// [`rem`] of the operands that [`on_tagged`] leaves, apart as [`big_div`] is.
+#[cold]
+#[inline(never)]
+fn big_rem(a: i64, b: i64) -> i64 {
     let divisor = int_value(b);
     if divisor.sign() == Sign::NoSign {
         return fault_at(NO_SITE_WORD, Fault::Mod);
