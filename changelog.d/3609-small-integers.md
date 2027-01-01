@@ -1,0 +1,3 @@
+- **Map and set keys, `sort`, `len`, and `Int` division and `mod` keep small integers in machine words** (#3609): when an integer is between `-2^62` and `2^62 - 1`, the native runtime keeps a map's key, a set's item or a queue's priority as a word and compares words; `sort` compares words when every item is such an integer; and the length of a list or a map is made without a big integer. Division and `mod` of two such integers, which already used machine words, have their big-integer path in functions of their own. Larger integers keep the earlier paths, and mixed collections are ordered by value. Results, order, checks, faults and traces are unchanged.
+editions: none
+kind: none
