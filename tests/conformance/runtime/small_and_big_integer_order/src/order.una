@@ -1,0 +1,71 @@
+-- test: integers inside, at and outside both ends of the range that a machine word holds are ordered by their values, and equal values are one key, in `sort`, in a map's keys, in a set's items and bounds and in a queue's priorities, whichever mix a collection holds; `len`, `/` and `mod` give the same results there, and both engines agree (#3609)
+-- spec: spec/03 §1
+-- grant: console
+-- expect: run-output "sorted: [-1180591620717411303424, -4611686018427387905, -4611686018427387904, -1, 0, 7, 7, 4611686018427387903, 4611686018427387904, 4611686018427387904, 1180591620717411303424]"
+-- expect: run-output "small: [-4611686018427387904, -1, -1, 0, 7, 4611686018427387903]"
+-- expect: run-output "lengths: 11 11"
+-- expect: run-output "counts: {-1180591620717411303424: 1, -4611686018427387905: 1, -4611686018427387904: 1, -1: 1, 0: 1, 7: 2, 4611686018427387903: 1, 4611686018427387904: 2, 1180591620717411303424: 1} 9"
+-- expect: run-output "has: true false"
+-- expect: run-output "removed: [-1180591620717411303424, -4611686018427387904, -1, 0, 4611686018427387903, 4611686018427387904, 1180591620717411303424]"
+-- expect: run-output "set: {-1180591620717411303424, -4611686018427387905, -4611686018427387904, -1, 0, 7, 4611686018427387903, 4611686018427387904, 1180591620717411303424} 9"
+-- expect: run-output "between: [-4611686018427387905, -4611686018427387904, -1, 0, 7, 4611686018427387903, 4611686018427387904]"
+-- expect: run-output "queue: [9, 2, 6, 4, 1, 7, 10, 3, 0, 8, 5]"
+-- expect: run-output "divided: 2 4611686018427387903"
+-- expect: run-output "divided: 2305843009213693953 1"
+-- expect: run-output "divided: -2305843009213693953 1"
+-- expect: run-output "divided: 1 4611686018427387897"
+-- expect: run-output "divided: 4 1"
+-- expect: run-output "divided: -4 1"
+-- expect: run-output "divided: 0 7"
+-- expect: run-output "divided: -3 1"
+-- expect: run-output "divided: 3 1"
+-- expect: run-output "divided: -1 0"
+-- expect: run-output "divided: -2305843009213693952 0"
+-- expect: run-output "divided: 2305843009213693952 0"
+module order
+
+import std.collections (PriorityQueue, Set, empty_set, lowest_first)
+
+--- Integers inside, at and outside both ends of the range that a machine word holds with its
+--- tag, from `-2^62` to `2^62 - 1`, out of order, two of them twice.
+edges() -> List[Int] = [4611686018427387904, 0, -4611686018427387905, 4611686018427387903, -1,
+  1180591620717411303424, -4611686018427387904, 7, 4611686018427387904, -1180591620717411303424, 7
+]
+
+--- How often each of `xs` occurs.
+counted(xs: List[Int]) -> Map[Int, Int]
+=
+  var counts: Map[Int, Int] = empty_map()
+  for x in xs
+    const seen = counts.get(key: x)
+      if none use 0
+    edit counts.set(key: x, value: seen + 1)
+  counts
+
+pub main() -> Unit
+  uses @console: Console[print]
+=
+  const xs = edges()
+  const ys = xs.sort()
+  @console.print("sorted: {ys}")
+  @console.print("small: {[7, -1, 4611686018427387903, 0, -4611686018427387904, -1].sort()}")
+  @console.print("lengths: {xs.len} {ys.len}")
+  var counts = counted(xs)
+  @console.print("counts: {counts} {counts.len}")
+  @console.print("has: {counts.has(key: 4611686018427387903 + 1)} {counts.has(key: 4611686018427387905)}")
+  edit counts.remove(key: 3 + 4)
+  edit counts.remove(key: -4611686018427387904 - 1)
+  @console.print("removed: {counts.keys()}")
+  var seen: Set[Int] = empty_set()
+  for x in xs
+    edit seen.add(item: x)
+  @console.print("set: {seen} {seen.len}")
+  @console.print("between: {seen.between(low: -4611686018427387905, high: 4611686018427387904)}")
+  var queue: PriorityQueue[Int, Int] = lowest_first()
+  for i in 0..<xs.len
+    edit queue.push(item: i, priority: xs.at(index: i).or_else(default: 0))
+  @console.print("queue: {queue.items()}")
+  for a in [-4611686018427387905, -7, 7, 4611686018427387904]
+    for b in [-4611686018427387904, -2, 2]
+      if b != 0
+        @console.print("divided: {a / b} {a mod b}")

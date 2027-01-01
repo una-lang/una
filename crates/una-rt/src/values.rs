@@ -137,9 +137,12 @@ enum Object {
 /// A map's key, copied out of the heap at insert: an integer, or a text. A variant
 /// without fields is an immediate `index << 1 | 1`, which reads as the integer `index`, in the
 /// order of its declaration. A map holds keys of one type, so no other order applies.
-#[cfg_attr(not(test), derive(PartialOrd, Ord))]
 #[derive(Clone, Debug, PartialEq, Eq)]
 enum MapKey {
+    /// An integer in `[SMALL_MIN, SMALL_MAX]`, which a tagged word holds (#3609).
+    Small(i64),
+    /// An integer outside that range, so that an integer has one key, and equal keys are equal
+    /// integers.
     Int(BigInt),
     Text(String),
     /// An `F64` by the key of totalOrder (ADR 0114 rule 9.5).
@@ -148,33 +151,41 @@ enum MapKey {
 
 #[cfg(test)]
 thread_local! {
-    /// The comparisons of map keys this thread made, in tests: the derived order, counted, so a
-    /// test can bound a map's building by its size (#886).
+    /// The comparisons of map keys this thread made, in tests, so a test can bound a map's
+    /// building by its size (#886).
     pub(crate) static KEY_COMPARISONS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
 }
 
-#[cfg(test)]
 impl Ord for MapKey {
-    fn cmp(&self, other: &MapKey) -> std::cmp::Ordering {
+    /// The order of the keys' values. Two small integers compare in O(1), as words; an integer
+    /// outside the small range is below every small one when negative, and above it otherwise.
+    fn cmp(&self, other: &MapKey) -> Ordering {
+        #[cfg(test)]
         KEY_COMPARISONS.with(|n| n.set(n.get() + 1));
-        // The derived order: by variant in declaration order, then by value.
+        // Keys of different types, which no map holds together, by their type.
         let rank = |key: &MapKey| match key {
-            MapKey::Int(_) => 0,
+            MapKey::Small(_) | MapKey::Int(_) => 0,
             MapKey::Text(_) => 1,
             MapKey::F64(_) => 2,
         };
+        // The order of an integer outside the small range to a small one.
+        let outside = |big: &BigInt| match big.sign() {
+            Sign::Minus => Ordering::Less,
+            Sign::NoSign | Sign::Plus => Ordering::Greater,
+        };
         match (self, other) {
+            (MapKey::Small(a), MapKey::Small(b)) | (MapKey::F64(a), MapKey::F64(b)) => a.cmp(b),
             (MapKey::Int(a), MapKey::Int(b)) => a.cmp(b),
+            (MapKey::Int(a), MapKey::Small(_)) => outside(a),
+            (MapKey::Small(_), MapKey::Int(b)) => outside(b).reverse(),
             (MapKey::Text(a), MapKey::Text(b)) => a.cmp(b),
-            (MapKey::F64(a), MapKey::F64(b)) => a.cmp(b),
             _ => rank(self).cmp(&rank(other)),
         }
     }
 }
 
-#[cfg(test)]
 impl PartialOrd for MapKey {
-    fn partial_cmp(&self, other: &MapKey) -> Option<std::cmp::Ordering> {
+    fn partial_cmp(&self, other: &MapKey) -> Option<Ordering> {
         Some(self.cmp(other))
     }
 }
@@ -183,15 +194,20 @@ impl MapKey {
     /// The key of `word`, a value of an `Ord` type.
     fn of(word: i64) -> MapKey {
         if !is_handle(word) {
-            return MapKey::Int(BigInt::from(word >> 1));
+            return MapKey::Small(word >> 1);
         }
         with(word, |object| match object {
             Object::Text(text) => MapKey::Text(text.as_str().to_owned()),
-            Object::Int(value) => MapKey::Int(value.clone()),
+            // A handle names an integer outside the small range only (EL-2a); one that did not
+            // would still get the key of its value.
+            Object::Int(value) => match tagged_int(value) {
+                Some(small) => MapKey::Small(small >> 1),
+                None => MapKey::Int(value.clone()),
+            },
             Object::F64(x) => MapKey::F64(una_core::float::order_key(*x)),
-            _ => MapKey::Int(BigInt::default()),
+            _ => MapKey::Small(0),
         })
-        .unwrap_or(MapKey::Int(BigInt::default()))
+        .unwrap_or(MapKey::Small(0))
     }
 }
 
@@ -960,9 +976,18 @@ fn tagged_int(value: &BigInt) -> Option<i64> {
     }
 }
 
+#[cfg(test)]
+thread_local! {
+    /// The calls of [`int_word`] on this thread, which shows the tests the results that came
+    /// through a big integer.
+    static BIG_RESULTS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
 /// The word of an integer: tagged when it fits, else a new handle. The normalizing constructor
 /// of EL-2a (ADR 0112 §2): the only maker of an `Object::Int`.
 pub fn int_word(value: &BigInt) -> i64 {
+    #[cfg(test)]
+    BIG_RESULTS.with(|count| count.set(count.get() + 1));
     match tagged_int(value) {
         Some(word) => word,
         None => alloc(Object::Int(value.clone())),
@@ -1074,9 +1099,25 @@ fn on_tagged(a: i64, b: i64, op: fn(i64, i64) -> Option<i64>) -> Option<i64> {
 /// (`fault_at`); a zero divisor that reaches here anyway, which a proof obligation excludes,
 /// aborts the run with the interpreter's fault (#2461), and gives 0 to a task that stops.
 pub fn div(a: i64, b: i64) -> i64 {
-    if let Some(word) = on_tagged(a, b, i64::checked_div_euclid) {
-        return word;
+    match on_tagged(a, b, i64::checked_div_euclid) {
+        Some(word) => word,
+        None => big_div(a, b),
     }
+}
+
+/// Euclidean `a mod b`; a zero divisor aborts as in [`div`].
+pub fn rem(a: i64, b: i64) -> i64 {
+    match on_tagged(a, b, i64::checked_rem_euclid) {
+        Some(word) => word,
+        None => big_rem(a, b),
+    }
+}
+
+/// [`div`] of the operands that [`on_tagged`] leaves, through big integers. A function of its
+/// own, so that `div` saves no registers for it on the path of two tagged words (#3609).
+#[cold]
+#[inline(never)]
+fn big_div(a: i64, b: i64) -> i64 {
     let divisor = int_value(b);
     if divisor.sign() == Sign::NoSign {
         return fault_at(NO_SITE_WORD, Fault::Div);
@@ -1084,11 +1125,10 @@ pub fn div(a: i64, b: i64) -> i64 {
     int_word(&div_euclid(&int_value(a), &divisor).0)
 }
 
-/// Euclidean `a mod b`; a zero divisor aborts as in [`div`].
-pub fn rem(a: i64, b: i64) -> i64 {
-    if let Some(word) = on_tagged(a, b, i64::checked_rem_euclid) {
-        return word;
-    }
+/// [`rem`] of the operands that [`on_tagged`] leaves, apart as [`big_div`] is.
+#[cold]
+#[inline(never)]
+fn big_rem(a: i64, b: i64) -> i64 {
     let divisor = int_value(b);
     if divisor.sign() == Sign::NoSign {
         return fault_at(NO_SITE_WORD, Fault::Mod);
@@ -4424,9 +4464,18 @@ pub fn fixed(op: i64, int: i64, a: i64, b: i64) -> i64 {
     }
 }
 
-/// The length of a list, as an `Int` word.
+/// The `Int` word of a length, made without a big integer: no list or map has as many entries as
+/// a tagged word can count, and one that did would take the path of [`int_word`]. O(1) (#3609).
+fn len_word(len: usize) -> i64 {
+    match i64::try_from(len) {
+        Ok(len) if len <= SMALL_MAX => (len << 1) | 1,
+        _ => int_word(&BigInt::from(len)),
+    }
+}
+
+/// The length of a list, as an `Int` word: O(1).
 pub fn list_len(xs: i64) -> i64 {
-    int_word(&BigInt::from(count(xs)))
+    len_word(with(xs, |object| object.cells().len()).unwrap_or(0))
 }
 
 // ----- maps (`spec/21`) -----
@@ -4524,8 +4573,7 @@ fn map_copy(map: i64) -> i64 {
 
 /// `m.len`: O(1).
 pub fn map_len(map: i64) -> i64 {
-    let len = with_map(map, BTreeMap::len).unwrap_or(0);
-    int_word(&BigInt::from(len))
+    len_word(with_map(map, BTreeMap::len).unwrap_or(0))
 }
 
 /// `m.has(key: k)`: 1 or 0, O(log n).
@@ -7090,6 +7138,127 @@ mod tests {
             assert_eq!(map_len(map), n(i64::from(k)));
             release(map);
         }
+    }
+
+    /// #3609: the length of a list and of a map comes without a big integer, and a length no
+    /// tagged word holds would still come through one.
+    #[test]
+    fn a_length_is_made_without_a_big_integer_3609() {
+        let (xs, map) = (list(), map_empty());
+        for len in 0..4_i64 {
+            let expected = n(len);
+            let before = BIG_RESULTS.with(std::cell::Cell::get);
+            assert_eq!(list_len(xs), expected);
+            assert_eq!(map_len(map), expected);
+            assert_eq!(BIG_RESULTS.with(std::cell::Cell::get), before, "{len}");
+            push(xs, n(7));
+            map_insert(map, n(len), n(7));
+        }
+        // An object with no cells has length 0, as before.
+        let text = text_word("not a list".to_owned());
+        assert_eq!(list_len(text), n(0));
+        let greatest = usize::try_from(SMALL_MAX).unwrap();
+        for len in [greatest - 1, greatest, greatest + 1, usize::MAX] {
+            let (word, expected) = (len_word(len), int_word(&BigInt::from(len)));
+            assert_eq!(int_value(word), BigInt::from(len));
+            assert_eq!(word & 1, expected & 1, "{len}");
+            release(word);
+            release(expected);
+        }
+        for word in [xs, map, text] {
+            release(word);
+        }
+    }
+
+    /// Integers inside, at and outside both ends of the small range, in ascending order.
+    fn edge_integers() -> Vec<BigInt> {
+        let end = BigInt::from(1) << 62_u32;
+        let far = BigInt::from(1) << 70_u32;
+        vec![
+            -&far,
+            BigInt::from(i64::MIN),
+            -&end - 2,
+            -&end - 1,
+            -&end,
+            -&end + 1,
+            BigInt::from(-300),
+            BigInt::from(-1),
+            BigInt::from(0),
+            BigInt::from(1),
+            BigInt::from(300),
+            &end - 2,
+            &end - 1,
+            end.clone(),
+            &end + 1,
+            BigInt::from(i64::MAX),
+            far,
+        ]
+    }
+
+    /// #3609: the keys of two integers are equal and ordered exactly as the integers are, for
+    /// every pair of values inside, at and outside both ends of the small range, and a key holds
+    /// a big integer only where no tagged word holds the value.
+    #[test]
+    fn integer_keys_are_ordered_as_their_integers_3609() {
+        let values = edge_integers();
+        for a in &values {
+            for b in &values {
+                // Two words made apart: equal big values have two handles.
+                let (x, y) = (int_word(a), int_word(b));
+                let (left, right) = (MapKey::of(x), MapKey::of(y));
+                assert_eq!(left.cmp(&right), a.cmp(b), "{a} and {b}");
+                assert_eq!(left == right, a == b, "{a} and {b}");
+                assert_eq!(matches!(left, MapKey::Small(_)), x & 1 == 1, "{a}");
+                assert_eq!(matches!(left, MapKey::Int(_)), x & 1 == 0, "{a}");
+                release(x);
+                release(y);
+            }
+        }
+    }
+
+    /// #3609: a map whose keys mix small and big integers finds, replaces and removes each by its
+    /// value, through another word than the one it was inserted with, and lists them ascending.
+    #[test]
+    fn a_map_of_small_and_big_keys_finds_each_by_its_value_3609() {
+        let values = edge_integers();
+        let count = i64::try_from(values.len()).unwrap();
+        let before = faults();
+        let mut map = map_empty();
+        // Neither ascending nor descending: 5 and the number of values have no common factor.
+        for round in 0..2 {
+            for i in 0..values.len() {
+                let at = i * 5 % values.len();
+                let key = int_word(&values[at]);
+                map = map_with_owned(map, key, n(i64::try_from(at).unwrap() + round));
+                release(key);
+            }
+            assert_eq!(map_len(map), n(count));
+        }
+        let listed: Vec<BigInt> = with_map(map, |entries| {
+            entries.values().map(|(key, _)| *key).collect::<Vec<i64>>()
+        })
+        .unwrap()
+        .into_iter()
+        .map(int_value)
+        .collect();
+        assert_eq!(listed, values);
+        for (at, value) in values.iter().enumerate() {
+            let key = int_word(value);
+            assert_eq!(map_has(map, key), 1, "{value}");
+            let found = map_get(map, key);
+            assert_eq!(
+                field(found, 0),
+                n(i64::try_from(at).unwrap() + 1),
+                "{value}"
+            );
+            release(found);
+            map = map_without_owned(map, key);
+            assert_eq!(map_has(map, key), 0, "{value}");
+            release(key);
+        }
+        assert_eq!(map_len(map), n(0));
+        release(map);
+        assert_eq!(faults(), before);
     }
 
     #[test]
