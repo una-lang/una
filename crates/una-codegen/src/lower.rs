@@ -41,6 +41,7 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
+use cranelift_codegen::cursor::{Cursor, FuncCursor};
 use cranelift_codegen::entity::EntitySet;
 use cranelift_codegen::ir::condcodes::{FloatCC, IntCC};
 use cranelift_codegen::ir::immediates::Ieee64;
@@ -58,6 +59,7 @@ use una_core::{
 use una_syntax::Span;
 
 use crate::abi::{self, Shape};
+use crate::check_point::{self, Check};
 use crate::{Abi, CodegenError, Emitter, describe, range};
 
 /// The integers a tagged word holds: `[-2^62, 2^62)`.
@@ -861,6 +863,12 @@ struct Lowerer<'e, 'p, 'b> {
     /// parameters (ADR 0107 rule 6, amendment of 2026-12-20 on joins, #3359), by block: the
     /// kinds of their items, and whether a branch reached the block. O(log n) per lookup.
     joins: BTreeMap<Block, JoinItems>,
+    /// The address of the thread's record of a check point, once one was lowered
+    /// ([`Lowerer::hot`]).
+    hot: Option<Value>,
+    /// The blocks where the tests of a check point begin, which read `hot`
+    /// ([`check_point::sink`]).
+    points: Vec<Block>,
 }
 
 /// A join block whose parameters are the values of an `if` or a `when` ([`Lowerer::joins`]).
@@ -1040,6 +1048,8 @@ pub(crate) fn function<'p>(
         bools: EntitySet::new(),
         raw_result: body.raw_result,
         joins: BTreeMap::new(),
+        hot: None,
+        points: Vec::new(),
     };
     // A raw result is returned as `[tag, result, payload]` in registers, never by a marked
     // function, whose result is a tuple; any other entry but a marked one is a `Pair`.
@@ -1200,6 +1210,9 @@ pub(crate) fn function<'p>(
     let two = lowerer.builder.ins().iconst(types::I64, 2);
     lowerer.give_back(two, None, word)?;
     lowerer.builder.seal_all_blocks();
+    if let Some(hot) = lowerer.hot {
+        check_point::sink(lowerer.builder.func, hot, &lowerer.points);
+    }
     // ADR 0107 rule 4 (P2a of #3319, #3351): a raw value never crosses into a word position,
     // and a word never into a raw block parameter (#3353).
     if let Some((inst, value)) = raw_crossing(
@@ -2651,8 +2664,7 @@ impl<'p> Lowerer<'_, 'p, '_> {
         };
         let mut owned = Self::owned_items(&current, &kinds, &raws);
         // The iteration's budget: a stop there leaves as a failure of the body would.
-        let budget = self.call("una_rt_budget", &[site])?;
-        self.stop_or_fail(budget, &owned, &nested);
+        self.iteration(site, &owned, &nested)?;
         self.tail = Tail::Loop;
         if let Some(tuple) = self.expr(body, &mut inner, &mut owned, &nested)? {
             self.unpack_state(tuple, &kinds, &raws, following)?;
@@ -2964,8 +2976,7 @@ impl<'p> Lowerer<'_, 'p, '_> {
             base: 0,
         });
         let mut owned = owned_state;
-        let stopping = self.call("una_rt_budget", &[site])?;
-        self.stop_or_fail(stopping, &owned, &nested);
+        self.iteration(site, &owned, &nested)?;
         self.tail = Tail::Loop;
         if let Some(tuple) = self.expr(body, &mut inner, &mut owned, &nested)? {
             self.unpack_state(tuple, &kinds, &raws, following)?;
@@ -3192,8 +3203,7 @@ impl<'p> Lowerer<'_, 'p, '_> {
         let mut owned = Self::owned_items(&current, &kinds, &raws);
         // The iteration's budget: a stop there leaves as a failure of the body would, the state
         // and a range's cursor released.
-        let budget = self.call("una_rt_budget", &[site])?;
-        self.stop_or_fail(budget, &owned, &nested);
+        self.iteration(site, &owned, &nested)?;
         self.tail = Tail::Loop;
         if let Some(tuple) = self.expr(body, &mut inner, &mut owned, &nested)? {
             self.unpack_state(tuple, &kinds, &raws, following)?;
@@ -4238,7 +4248,7 @@ impl<'p> Lowerer<'_, 'p, '_> {
         } else {
             "una_rt_leave"
         };
-        self.runtime(leave, &[]);
+        self.leave(leave)?;
         // A callee that stopped returns [`STOPPED`] with status 2, a failure to pass on.
         // Every callee returns whether it failed, 0 when it cannot: a function with `fails of
         // p` fails when the function value given for `p` does, which its declaration does not
@@ -4653,9 +4663,9 @@ impl<'p> Lowerer<'_, 'p, '_> {
         // cancellations, or inside it, ends the operation with [`STOPPED`] and status 2, which
         // leaves its event as it was, `aborted`, and goes on as a failure.
         let (enter, leave) = self.entry(call_site);
-        let stopping = self.call(enter, &[call_site])?;
         let refused = self.builder.create_block();
         let calling = self.builder.create_block();
+        let stopping = self.entered(enter, call_site, calling)?;
         self.builder
             .ins()
             .brif(stopping, refused, &[], calling, &[]);
@@ -4667,7 +4677,7 @@ impl<'p> Lowerer<'_, 'p, '_> {
         self.builder.switch_to_block(calling);
         let call = self.builder.ins().call_indirect(signature, code, &operands);
         let results = self.builder.inst_results(call).to_vec();
-        self.runtime(leave, &[]);
+        self.leave(leave)?;
         self.runtime("una_rt_operation_end", &[]);
         let (Some(&value), Some(&failed)) = (results.first(), results.get(1)) else {
             return Err(internal("an operation lost its result"));
@@ -5944,9 +5954,9 @@ impl<'p> Lowerer<'_, 'p, '_> {
         self.builder.append_block_param(returned, types::I64);
         self.builder.append_block_param(returned, types::I64);
         let (enter, leave) = self.entry(site);
-        let stopping = self.call(enter, &[site])?;
         let refused = self.builder.create_block();
         let calling = self.builder.create_block();
+        let stopping = self.entered(enter, site, calling)?;
         self.builder
             .ins()
             .brif(stopping, refused, &[], calling, &[]);
@@ -5962,7 +5972,7 @@ impl<'p> Lowerer<'_, 'p, '_> {
         self.builder.switch_to_block(calling);
         let call = self.builder.ins().call_indirect(signature, code, &values);
         let results = self.builder.inst_results(call).to_vec();
-        self.runtime(leave, &[]);
+        self.leave(leave)?;
         match (results.first(), results.get(1)) {
             (Some(&value), Some(&failed)) => {
                 self.builder
@@ -5984,9 +5994,108 @@ impl<'p> Lowerer<'_, 'p, '_> {
     fn enter(&mut self, site: Value, scope: &Scope, catch: &Catch) -> Result<(), CodegenError> {
         let (enter, _) = self.entry(site);
         self.entered_raised.push(enter == "una_rt_enter_raised");
-        let stopping = self.call(enter, &[site])?;
-        self.stop_or_fail(stopping, scope, catch);
+        let next = self.builder.create_block();
+        let stopping = self.entered(enter, site, next)?;
+        self.stop_or_go_on(stopping, next, scope, catch);
         Ok(())
+    }
+
+    /// The word of the runtime function `enter`, which enters the call at `site`, not 0 when the
+    /// task stops instead. The check point of a call (`spec/11 §7`) is first tested in place
+    /// (ADR 0102, amendment of 2026-12-25): the code goes straight to `next`, the call entered,
+    /// when every test passes, and the word is that of the other path, which this leaves as the
+    /// current block. A call under a raised program counter is always the runtime's.
+    fn entered(
+        &mut self,
+        enter: &'static str,
+        site: Value,
+        next: Block,
+    ) -> Result<Value, CodegenError> {
+        // Read once: the tests and the runtime judge the same position (item 3).
+        let mut position = self.builder.ins().get_stack_pointer(types::I64);
+        if enter == "una_rt_enter" {
+            let ask = self.check_point(Check::Enter(position), next)?;
+            position = self
+                .builder
+                .block_params(ask)
+                .first()
+                .copied()
+                .ok_or_else(|| internal("a call's check point lost its stack position"))?;
+        }
+        self.call(enter, &[site, position])
+    }
+
+    /// Leaves a call by the runtime function `leave`, or in place when that is `una_rt_leave`.
+    fn leave(&mut self, leave: &'static str) -> Result<(), CodegenError> {
+        if leave != "una_rt_leave" {
+            self.runtime(leave, &[]);
+            return Ok(());
+        }
+        let next = self.builder.create_block();
+        self.check_point(Check::Leave, next)?;
+        self.runtime(leave, &[]);
+        self.builder.ins().jump(next, &[]);
+        self.builder.switch_to_block(next);
+        Ok(())
+    }
+
+    /// The check point of an iteration of the loop at `site` (ADR 0061 rule 2), in place or by the
+    /// runtime: a stop there leaves the body as its failure does, with the words of `scope`.
+    fn iteration(&mut self, site: Value, scope: &Scope, catch: &Catch) -> Result<(), CodegenError> {
+        let next = self.builder.create_block();
+        self.check_point(Check::Iteration, next)?;
+        let stopping = self.call("una_rt_budget", &[site])?;
+        self.stop_or_go_on(stopping, next, scope, catch);
+        Ok(())
+    }
+
+    /// The tests of `check` in place: to `next` when all pass, and else on, in the block it gives,
+    /// where nothing has changed and the runtime is called.
+    fn check_point(&mut self, check: Check, next: Block) -> Result<Block, CodegenError> {
+        let hot = self.hot()?;
+        let ask = self.builder.create_block();
+        self.points.extend(self.builder.current_block());
+        check_point::emit(&mut self.builder, hot, check, next, ask);
+        self.builder.switch_to_block(ask);
+        Ok(ask)
+    }
+
+    /// The address of the thread's record of a check point: read at most once per activation, at
+    /// the function's entry, from where [`check_point::sink`] moves it nearer to the check points
+    /// once all are known, and only in a function with one. It holds across every call,
+    /// since the record never moves and a task never changes its thread (item 5).
+    fn hot(&mut self) -> Result<Value, CodegenError> {
+        if let Some(hot) = self.hot {
+            return Ok(hot);
+        }
+        let id = *self
+            .emitter
+            .runtime
+            .get(una_core::check_point::RECORD)
+            .ok_or_else(|| internal("the record of a check point is not imported"))?;
+        let callee = self
+            .emitter
+            .module
+            .declare_func_in_func(id, self.builder.func);
+        self.builder.ensure_inserted_block();
+        let entry = self
+            .builder
+            .func
+            .layout
+            .entry_block()
+            .ok_or_else(|| internal("a function with a check point has no entry block"))?;
+        let mut cursor = FuncCursor::new(self.builder.func).at_first_insertion_point(entry);
+        let call = cursor.ins().call(callee, &[]);
+        let hot = self
+            .builder
+            .func
+            .dfg
+            .inst_results(call)
+            .first()
+            .copied()
+            .ok_or_else(|| internal("the record of a check point has no address"))?;
+        self.hot = Some(hot);
+        Ok(hot)
     }
 
     /// `set` of the prelude, by `function` (`una_rt_set` or `una_rt_set_owned`), at the call's
@@ -6076,8 +6185,13 @@ impl<'p> Lowerer<'_, 'p, '_> {
     /// words of `scope` since `catch` was installed are released, as a failure releases them
     /// (`spec/19 §6` rule 4).
     fn stop_or_fail(&mut self, stopping: Value, scope: &Scope, catch: &Catch) {
-        let failing = self.builder.create_block();
         let next = self.builder.create_block();
+        self.stop_or_go_on(stopping, next, scope, catch);
+    }
+
+    /// [`Lowerer::stop_or_fail`] that goes on in `next`.
+    fn stop_or_go_on(&mut self, stopping: Value, next: Block, scope: &Scope, catch: &Catch) {
+        let failing = self.builder.create_block();
         self.builder.ins().brif(stopping, failing, &[], next, &[]);
         self.builder.switch_to_block(failing);
         let word = self.builder.ins().iconst(types::I64, STOPPED);
@@ -13822,6 +13936,16 @@ mod tests {
     /// and no check of a word (`trapz`, `trapnz`); `add` holds its one `overflow` test. The
     /// instruction counts are pinned (ruling Q10: the counted tests of the raw call path). The
     /// word entries of the same functions, which tag and untag, are the measure before P2b.
+    ///
+    /// Since #3520 a call is entered and left in place (ADR 0102, amendment of 2026-12-25, items 2
+    /// and 3). The record's address is one call and the stack position one read. Entering is 32:
+    /// `open` 2, the attention word 5, the depth 4, the stack 3 and 4 (its base is loaded once),
+    /// the memory 5, the cancellation 4, and the new depth with the jump 5. Leaving is 8. Those 42
+    /// replace the site, the call and the branch of `una_rt_enter` and the call of
+    /// `una_rt_leave`: 38 more on the path a run takes. The two calls are now in cold blocks, of 5
+    /// instructions, and a third one, of 2, reads the stack position for a test that fails before
+    /// the stack's: 45 more in all. A word entry has 2 fewer, since it shares two constants with
+    /// its tagging.
     #[test]
     fn the_raw_call_path_boxes_nothing_p2b() {
         let program = raw_calls();
@@ -13862,10 +13986,10 @@ mod tests {
             counts,
             [
                 ("add", Abi::Raw, 13, 18, 0),
-                ("twice", Abi::Raw, 18, 18, 0),
-                ("pass", Abi::Raw, 19, 19, 0),
+                ("twice", Abi::Raw, 56, 63, 0),
+                ("pass", Abi::Raw, 57, 64, 0),
                 ("add", Abi::Word, 15, 20, 0),
-                ("twice", Abi::Word, 37, 37, 2),
+                ("twice", Abi::Word, 73, 80, 2),
             ],
             "(name, entry, hot instructions, instructions, boxing instructions)"
         );
@@ -15044,6 +15168,181 @@ mod tests {
                 ),
             ),
         ])
+    }
+
+    /// ADR 0102, amendment of 2026-12-25, item 3: in the optimized code of a call, every path to
+    /// `una_rt_enter` reads the stack pointer once, and passes the value it tested, when it got as
+    /// far as the test of the stack.
+    #[test]
+    fn a_call_passes_the_runtime_the_stack_position_it_tested_3520() {
+        use cranelift_codegen::dominator_tree::DominatorTree;
+        use cranelift_codegen::flowgraph::ControlFlowGraph;
+        use cranelift_codegen::ir::{BlockArg, InstructionData, Opcode};
+
+        let program = raw_calls();
+        for abi in [Abi::Raw, Abi::Word] {
+            let func = lowered_entry(&program, "twice", abi, true).func;
+            let cfg = ControlFlowGraph::with_function(&func);
+            let domtree = DominatorTree::with_function(&func, &cfg);
+            let insts: Vec<_> = func
+                .layout
+                .blocks()
+                .flat_map(|block| {
+                    func.layout
+                        .block_insts(block)
+                        .map(move |inst| (block, inst))
+                })
+                .collect();
+            let reads: Vec<_> = insts
+                .iter()
+                .filter(|&&(_, inst)| func.dfg.insts[inst].opcode() == Opcode::GetStackPointer)
+                .map(|&(block, inst)| (block, func.dfg.first_result(inst)))
+                .collect();
+            let (cold, hot): (Vec<_>, Vec<_>) = reads
+                .into_iter()
+                .partition(|&(block, _)| func.layout.is_cold(block));
+            let (&[(unread, late)], &[(testing, tested)]) = (&cold[..], &hot[..]) else {
+                panic!("{abi:?}: not one read on each side:\n{func}");
+            };
+            // No path that has read the position reaches the cold read.
+            assert!(
+                cfg.pred_iter(unread)
+                    .all(|from| !domtree.block_dominates(testing, from.block)),
+                "{abi:?}: a path reads twice:\n{func}"
+            );
+            // The one call with two arguments in a cold block is `una_rt_enter`'s.
+            let (ask, passed) = insts
+                .iter()
+                .find_map(|&(block, inst)| match func.dfg.insts[inst] {
+                    InstructionData::Call { .. } if func.layout.is_cold(block) => {
+                        let &[_, position] = func.dfg.inst_args(inst) else {
+                            return None;
+                        };
+                        Some((block, func.dfg.resolve_aliases(position)))
+                    }
+                    _ => None,
+                })
+                .unwrap();
+            assert_eq!(func.dfg.block_params(ask), [passed], "{abi:?}:\n{func}");
+            let mut from_tests = 0;
+            for &(block, inst) in &insts {
+                let calls = func.dfg.insts[inst]
+                    .branch_destination(&func.dfg.jump_tables, &func.dfg.exception_tables);
+                for call in calls {
+                    if call.block(&func.dfg.value_lists) != ask {
+                        continue;
+                    }
+                    let expected = if block == unread { late } else { tested };
+                    from_tests += usize::from(block != unread);
+                    let given: Vec<_> = call.args(&func.dfg.value_lists).collect();
+                    assert_eq!(given, [BlockArg::Value(expected)], "{abi:?}:\n{func}");
+                }
+            }
+            // The position against the base, the stack, the memory and the cancellation.
+            assert_eq!(from_tests, 4, "{abi:?}:\n{func}");
+        }
+    }
+
+    /// ADR 0102, amendment of 2026-12-25, items 6 and 10: in the optimized code of a loop, both
+    /// shared words of its check point are loaded atomically inside the loop, once each, and no
+    /// load through an address that the record holds runs before the test of `open` has passed.
+    /// The record's address is read once, outside the loop.
+    #[test]
+    fn a_loop_loads_both_shared_words_in_it_only_behind_the_test_of_open_3520() {
+        use cranelift_codegen::dominator_tree::DominatorTree;
+        use cranelift_codegen::flowgraph::ControlFlowGraph;
+        use cranelift_codegen::ir::{Inst, InstructionData, Opcode, Value};
+        use una_core::check_point as at;
+
+        let u64_ = || fixed(IntType::U64);
+        let ints = base(Base::Named {
+            module: PRELUDE_MODULE.to_owned(),
+            name: "List".to_owned(),
+            args: vec![base(Base::Int)],
+        });
+        let program = package_of(vec![fun_decl(
+            "looped",
+            &[("x", u64_()), ("xs", ints)],
+            u64_(),
+            final_loop(
+                &[("h", u64_())],
+                vec![var("x")],
+                bind(
+                    "h1",
+                    u64_(),
+                    wrapped(IntType::U64, "h", "1"),
+                    state_tuple_tail(vec![var("h1")]),
+                ),
+                returned(var("last")),
+            ),
+        )]);
+        let lowered = lowered(&program, "looped", false, true);
+        let named = |calls: &[String], name: &str| calls.iter().filter(|c| *c == name).count();
+        assert_eq!(named(&lowered.calls, at::RECORD), 1, "{:?}", lowered.calls);
+        assert_eq!(named(&lowered.loop_calls, at::RECORD), 0);
+
+        let func = &lowered.func;
+        let cfg = ControlFlowGraph::with_function(func);
+        let domtree = DominatorTree::with_function(func, &cfg);
+        let loops = loop_blocks(func);
+        // The load that makes `value`, if one does: its instruction, its base and its offset.
+        let load_of = |value: Value| -> Option<(Inst, Value, i32)> {
+            let inst = func.dfg.value_def(func.dfg.resolve_aliases(value)).inst()?;
+            match func.dfg.insts[inst] {
+                InstructionData::Load {
+                    opcode: Opcode::Load,
+                    arg,
+                    offset,
+                    ..
+                } => Some((inst, func.dfg.resolve_aliases(arg), offset.into())),
+                _ => None,
+            }
+        };
+        let insts: Vec<_> = func
+            .layout
+            .blocks()
+            .flat_map(|block| {
+                func.layout
+                    .block_insts(block)
+                    .map(move |inst| (block, inst))
+            })
+            .collect();
+        // The blocks that a test of `open` leads to when it passes.
+        let opened: Vec<_> = insts
+            .iter()
+            .filter_map(|&(_, inst)| {
+                let InstructionData::Brif { arg, blocks, .. } = func.dfg.insts[inst] else {
+                    return None;
+                };
+                let (_, _, offset) = load_of(arg)?;
+                (offset == at::OPEN).then(|| blocks[0].block(&func.dfg.value_lists))
+            })
+            .collect();
+        assert_eq!(opened.len(), 1, "{func}");
+        let (mut shared, mut addressed) = (Vec::new(), 0);
+        for &(block, inst) in &insts {
+            let opcode = func.dfg.insts[inst].opcode();
+            if !opcode.can_load() || opcode.is_call() {
+                continue;
+            }
+            let Some((_, _, field)) = func.dfg.inst_args(inst).first().and_then(|&a| load_of(a))
+            else {
+                continue;
+            };
+            addressed += 1;
+            assert!(
+                opened
+                    .iter()
+                    .any(|&open| domtree.block_dominates(open, block)),
+                "{inst} is not behind the test of `open`: {func}"
+            );
+            assert_eq!(opcode, Opcode::AtomicLoad, "{func}");
+            assert!(loops.contains(&block), "{inst} left the loop: {func}");
+            shared.push(field);
+        }
+        shared.sort_unstable();
+        assert_eq!(addressed, 2, "{func}");
+        assert_eq!(shared, [at::ATTENTION, at::CHARGED], "{func}");
     }
 
     /// Each of the eight built-in loops reads the code of its function once, outside the loop

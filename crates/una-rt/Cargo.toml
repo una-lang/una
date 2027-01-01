@@ -29,11 +29,20 @@ una-sys.workspace = true
 # place of listeners (`serve::script`). It compiles una-http's test hooks, whose marker
 # scripts/check-release.sh refuses in a shipped `libuna_rt.a`.
 test-hooks = ["una-http/test-hooks"]
+# Two faults of the count of the memory in use, for the tests of its cross-check (ADR 0102,
+# amendment of 2026-12-25, item 10): a count that leaves out half of what is allocated, and one
+# that counts releases twice. Each includes `test-hooks`, so the same marker refuses it in a
+# shipped library.
+count-omits = ["test-hooks"]
+count-releases-twice = ["test-hooks"]
 
 # The tests of the request pool use the test-only hooks of una-http (#1148); a dev-dependency
 # never reaches the shipped `libuna_rt.a`.
 [dev-dependencies]
 una-http = { workspace = true, features = ["test-hooks"] }
+# The code generator, whose emitted tests of a check point a test runs against the runtime's own
+# (ADR 0102, amendment of 2026-12-25, item 7).
+una-codegen = { workspace = true, features = ["check-point-probe"] }
 
 # The workspace lints, except `unsafe_code`: ADR 0058 allows `unsafe` in one module, the
 # C ABI boundary of `ffi.rs`, which the generated code calls. `deny` lets that module opt in;

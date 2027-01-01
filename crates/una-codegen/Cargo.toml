@@ -23,6 +23,10 @@ serde_json.workspace = true
 # one, or `none` (a reference that breaks rule 6.1). No shipped `una` enables it; without it the
 # function does not exist and the default holds.
 f64-canonical-modes = []
+# The test of `una-rt` that compiles the inline tests of a check point for each target it can run
+# and holds them to the runtime's own (ADR 0102, amendment of 2026-12-25, item 7) only:
+# `check_point::probe`. No shipped `una` enables it.
+check-point-probe = ["cranelift-codegen/x86", "cranelift-codegen/arm64"]
 
 [dev-dependencies]
 # The x86-64 and aarch64 backends of Cranelift for the tests only, which compile the entries of

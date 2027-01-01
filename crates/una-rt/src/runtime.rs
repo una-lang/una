@@ -61,6 +61,7 @@ thread_local! {
 /// Ends `bytes` of stack charge: once the stack that held them is cleared or unmapped.
 pub(crate) fn release_stack_charge(bytes: usize) {
     STACK_CHARGE.fetch_sub(bytes, Ordering::Relaxed);
+    crate::charge::COUNT.sub(bytes);
 }
 
 /// The step of the stack charge: [`STACK_STEP`], or the page size when it is larger, since a
@@ -70,9 +71,45 @@ fn stack_step() -> usize {
     *STEP.get_or_init(|| STACK_STEP.max(una_sys::coroutine::page_size()))
 }
 
-/// What the run holds against its memory budget: the heap, and the stacks its tasks used.
+/// The threads of a run that are one each, whatever its options: `main`'s, the process's first,
+/// the watcher of stops, the slicer, the timer, the reactor, and two to spare.
+const SINGLE_THREADS: usize = 8;
+
+/// The most threads that a run may use: its workers, its helpers, those of the two resolver pools
+/// and its serve threads, which the options bound, and the [`SINGLE_THREADS`]. O(1).
+fn threads_at_most(tasks: &una_interp::Concurrency, serve_threads: usize) -> usize {
+    [
+        tasks.workers,
+        tasks.io_threads,
+        tasks.file_threads,
+        una_http::resolve::lookup_pool_size(tasks.io_threads),
+        una_http::resolve::connect_pool_size(tasks.io_threads),
+        serve_threads,
+    ]
+    .into_iter()
+    .fold(SINGLE_THREADS, usize::saturating_add)
+}
+
+/// What the run holds against its memory budget: the heap, and the stacks its tasks used. Each
+/// reading holds the word of compiled code to the exact figure (ADR 0102, amendment of
+/// 2026-12-25, item 4).
 fn charged() -> usize {
-    heap_charged().saturating_add(STACK_CHARGE.load(Ordering::Relaxed))
+    let (held, heap) = heap_held();
+    let stack = STACK_CHARGE.load(Ordering::Relaxed);
+    crate::charge::COUNT.check(held.saturating_add(stack), || Some(in_use()));
+    heap.saturating_add(stack)
+}
+
+/// The exact figure of what [`crate::charge`] counts: the bytes held from the allocator, and the
+/// stacks' charge.
+fn in_use() -> usize {
+    crate::held().saturating_add(STACK_CHARGE.load(Ordering::Relaxed))
+}
+
+/// [`in_use`] for the allocator's wrapper, which never waits: `None` when the bytes held cannot be
+/// read at once ([`crate::held_now`]).
+pub(crate) fn in_use_now() -> Option<usize> {
+    crate::held_now().map(|held| held.saturating_add(STACK_CHARGE.load(Ordering::Relaxed)))
 }
 
 /// The most bytes [`heap_charged`] credits a debug build: a quarter of the run's budget, set
@@ -98,13 +135,19 @@ static CREDIT_LIMIT: AtomicUsize = AtomicUsize::new(0);
 /// back here, for any number of heaps changing meanwhile. A change seen in one read and not the
 /// other only charges more.
 fn heap_charged() -> usize {
+    heap_held().1
+}
+
+/// The bytes the process holds, and what [`heap_charged`] charges of them, from one reading.
+fn heap_held() -> (usize, usize) {
     if !cfg!(debug_assertions) {
-        return crate::held();
+        let held = crate::held();
+        return (held, held);
     }
     let added = values::credit_added_bytes();
     let held = crate::held();
     let removed = values::credit_removed_bytes();
-    held.saturating_sub(capped_credit(added, removed))
+    (held, held.saturating_sub(capped_credit(added, removed)))
 }
 
 /// The credit [`heap_charged`] subtracts, from the bytes credited ever and taken back.
@@ -128,8 +171,10 @@ fn charge_stack(hot: &Hot, used: usize) -> bool {
         .min(budget);
     let charged = hot.stack_charged.get();
     if target > charged {
+        crate::charge::COUNT.add(target - charged);
         STACK_CHARGE.fetch_add(target - charged, Ordering::Relaxed);
         hot.stack_charged.set(target);
+        crate::charge::COUNT.check(in_use(), || Some(in_use()));
     }
     true
 }
@@ -1923,31 +1968,46 @@ fn slow_path() {
 /// that the common case needs no borrow of it (ADR 0102). Only `Copy` cells: the thread-local
 /// has no destructor, so its first access registers none, and nothing here allocates, which
 /// would move the point where the memory budget fires.
+///
+/// Compiled code reads the record too, and writes its depth (amendment of 2026-12-25, items 1 and
+/// 5), so its layout is that of [`una_core::check_point`]: every field is one word of 64 bits. Only
+/// the thread that owns the record reads or writes it.
+#[repr(C)]
 struct Hot {
-    /// Whether the thread has a run's state.
-    active: Cell<bool>,
+    /// Whether compiled code may decide a check point itself: exactly when the record is active,
+    /// the thread has its attention word and the clock is not virtual. Only [`Hot::reopen`] writes
+    /// it, after every write of one of the three.
+    open: Flag,
+    /// The thread's attention word, or [`NO_WORD`] before it has one: what compiled code loads.
+    attention: Cell<&'static AtomicU64>,
+    /// The attention word's value at the last check point (see [`Hot::word`]).
+    seen: Cell<u64>,
     /// The current call depth, its one copy.
     depth: Cell<usize>,
-    /// How many policy calls the task is in, those of the task that started it at its `start`
-    /// included, its one copy. Under virtual time, while one is, no check point counts toward
-    /// the turn and a started task is held (`spec/27 §8` rule 2); the real clock does not read
-    /// it. It is the task's, never the worker's: [`swap_slots`] swaps it.
-    in_policy: Cell<usize>,
     max_depth: Cell<usize>,
     stack_base: Cell<usize>,
-    stack_budget: Cell<usize>,
     /// The highest point of the task's stack charged to the memory budget so far, at most
     /// `stack_budget` (ADR 0061 amendment of 2026-10-18): the stack check of a call compares
     /// with it, so the fast path stays one comparison.
     stack_charged: Cell<usize>,
+    /// The process's count of the memory in use ([`crate::charge`]): what compiled code loads.
+    charged: Cell<&'static AtomicUsize>,
     /// The heap the run may hold before a check reports it ([`mem_ceiling`]).
     mem_ceiling: Cell<usize>,
     /// `State::shielded`, and the length of `State::cancel`: no flag is unshielded when
     /// `shielded >= flags`.
     shielded: Cell<usize>,
     flags: Cell<usize>,
-    /// The thread's attention word, and its value at the last check point (ADR 0116 rule 18,
-    /// ADR 0102 amendment of 2026-10-18).
+    /// Whether the thread has a run's state. Written by [`Hot::set_active`].
+    active: Flag,
+    /// How many policy calls the task is in, those of the task that started it at its `start`
+    /// included, its one copy. Under virtual time, while one is, no check point counts toward
+    /// the turn and a started task is held (`spec/27 §8` rule 2); the real clock does not read
+    /// it. It is the task's, never the worker's: [`swap_slots`] swaps it.
+    in_policy: Cell<usize>,
+    stack_budget: Cell<usize>,
+    /// The thread's attention word (ADR 0116 rule 18, ADR 0102 amendment of 2026-10-18), whose
+    /// value at the last check point is `seen`. Written by [`Hot::set_word`].
     ///
     /// Both are the worker thread's, not a task's: [`swap_slots`] does not swap them, and a
     /// task's install keeps `seen` (#1533). The slicer raises a worker's word at the end of the
@@ -1956,36 +2016,123 @@ struct Hot {
     /// attention word" among a task's slots; the code keeps the copy per worker (amendment
     /// draft `docs/plan/0117-seen-value-note-draft.md`).
     word: Cell<Option<una_sys::attention::Word>>,
-    seen: Cell<u64>,
     /// Whether every check point of the thread counts toward its task's turn: on a worker,
     /// under virtual time (ADR 0117 rule 12). Not swapped: it is the worker's.
-    counting: Cell<bool>,
+    counting: Flag,
     /// Whether the run's clock is virtual: then every check point of the thread, on a worker or
     /// not, reads it for the deadlines of its task's `within`s, which no timer sets
     /// (`deadline::virtual_check`, #1823). Set wherever `counting` is, from the same clock, so
-    /// `counting` implies it. Not swapped: the clock is the run's.
-    virtual_clock: Cell<bool>,
+    /// `counting` implies it. Not swapped: the clock is the run's. Written by
+    /// [`Hot::set_virtual_clock`].
+    virtual_clock: Flag,
+}
+
+/// The attention word of a record whose thread has none, which nothing raises: an address that
+/// names no word of a thread, never a null one.
+static NO_WORD: AtomicU64 = AtomicU64::new(0);
+
+/// A yes or no of [`Hot`], in a word of 64 bits as its other fields: 1 or 0.
+#[repr(transparent)]
+struct Flag(Cell<u64>);
+
+impl Flag {
+    /// The flag `no`.
+    const fn no() -> Flag {
+        Flag(Cell::new(0))
+    }
+
+    fn get(&self) -> bool {
+        self.0.get() != 0
+    }
+
+    fn set(&self, to: bool) {
+        self.0.set(u64::from(to));
+    }
+}
+
+/// [`Hot`] is laid out as [`una_core::check_point`] says, which compiled code reads it by: a
+/// build with another layout stops here.
+const _: () = {
+    use std::mem::{offset_of, size_of};
+    use una_core::check_point as at;
+    assert!(offset_of!(Hot, open) == at::OPEN as usize);
+    assert!(offset_of!(Hot, attention) == at::ATTENTION as usize);
+    assert!(offset_of!(Hot, seen) == at::SEEN as usize);
+    assert!(offset_of!(Hot, depth) == at::DEPTH as usize);
+    assert!(offset_of!(Hot, max_depth) == at::MAX_DEPTH as usize);
+    assert!(offset_of!(Hot, stack_base) == at::STACK_BASE as usize);
+    assert!(offset_of!(Hot, stack_charged) == at::STACK_CHARGED as usize);
+    assert!(offset_of!(Hot, charged) == at::CHARGED as usize);
+    assert!(offset_of!(Hot, mem_ceiling) == at::MEM_CEILING as usize);
+    assert!(offset_of!(Hot, shielded) == at::SHIELDED as usize);
+    assert!(offset_of!(Hot, flags) == at::FLAGS as usize);
+    assert!(offset_of!(Hot, active) == at::RUNTIME_ONLY as usize);
+    assert!(offset_of!(Hot, in_policy) == at::RUNTIME_ONLY as usize + 8);
+    assert!(offset_of!(Hot, stack_budget) == at::RUNTIME_ONLY as usize + 16);
+    assert!(offset_of!(Hot, word) == at::RUNTIME_ONLY as usize + 24);
+    assert!(offset_of!(Hot, counting) == at::RUNTIME_ONLY as usize + 32);
+    assert!(offset_of!(Hot, virtual_clock) == at::RUNTIME_ONLY as usize + 40);
+    assert!(size_of::<Hot>() == at::SIZE);
+    assert!(size_of::<usize>() == 8);
+};
+
+/// The address of the calling thread's record, for compiled code (`una_rt_hot_v1`). It holds until
+/// the thread ends: the record is a thread-local with a constant initializer and no destructor,
+/// and a task never changes its thread (ADR 0117 rule 2). O(1).
+pub(crate) fn hot_address() -> usize {
+    HOT.with(|hot| std::ptr::from_ref(hot).expose_provenance())
 }
 
 impl Hot {
     /// The record of a thread without a run's state: every check lets the call proceed.
     const fn inactive() -> Hot {
         Hot {
-            active: Cell::new(false),
+            open: Flag::no(),
+            attention: Cell::new(&NO_WORD),
+            seen: Cell::new(u64::MAX),
             depth: Cell::new(0),
-            in_policy: Cell::new(0),
             max_depth: Cell::new(0),
             stack_base: Cell::new(0),
-            stack_budget: Cell::new(0),
             stack_charged: Cell::new(0),
+            charged: Cell::new(crate::charge::COUNT.word()),
             mem_ceiling: Cell::new(usize::MAX),
             shielded: Cell::new(0),
             flags: Cell::new(0),
+            active: Flag::no(),
+            in_policy: Cell::new(0),
+            stack_budget: Cell::new(0),
             word: Cell::new(None),
-            seen: Cell::new(u64::MAX),
-            counting: Cell::new(false),
-            virtual_clock: Cell::new(false),
+            counting: Flag::no(),
+            virtual_clock: Flag::no(),
         }
+    }
+
+    /// Computes `open`, after a write of `active`, `word` or `virtual_clock`. Under virtual time
+    /// it is never set, so every check point goes to the runtime, which counts it.
+    fn reopen(&self) {
+        let open = self.active.get() && self.word.get().is_some() && !self.virtual_clock.get();
+        self.open.set(open);
+    }
+
+    /// Writes `active`, and returns what it was.
+    fn set_active(&self, active: bool) -> bool {
+        let before = self.active.get();
+        self.active.set(active);
+        self.reopen();
+        before
+    }
+
+    /// Writes the thread's attention word, and its address for compiled code.
+    fn set_word(&self, word: una_sys::attention::Word) {
+        self.word.set(Some(word));
+        self.attention.set(word.cell());
+        self.reopen();
+    }
+
+    /// Writes whether the run's clock is virtual.
+    fn set_virtual_clock(&self, is: bool) {
+        self.virtual_clock.set(is);
+        self.reopen();
     }
 
     /// Whether the thread's attention word changed since the last check point: one relaxed
@@ -2026,6 +2173,50 @@ impl Hot {
     fn cancelled(&self) -> bool {
         self.shielded.get() < self.flags.get()
             && STATE.with(|cell| cell.borrow().as_ref().is_some_and(State::cancelled))
+    }
+
+    /// The fast path of [`enter`]: whether the call at the stack position `position` goes on with
+    /// `held` bytes in use, and then enters it. Compiled code tests the same conditions in place,
+    /// and a test holds it to this function: whenever it goes on, this does too, and leaves the
+    /// record the same (ADR 0102, amendment of 2026-12-25, item 7).
+    fn enters(&self, position: usize, held: usize) -> bool {
+        if !self.active.get() {
+            return true;
+        }
+        // The attention word first: under virtual time each check point counts toward its
+        // task's turn, whatever the other conditions say (ADR 0117 rule 12).
+        let attention = self.attention();
+        let depth = self.depth.get();
+        let used = self.stack_base.get().abs_diff(position);
+        let clear = !attention
+            && depth < self.max_depth.get()
+            && (used <= self.stack_charged.get() || charge_stack(self, used))
+            && held <= self.mem_ceiling.get()
+            && !self.cancelled();
+        if clear {
+            // No borrow of the state runs compiled code (ADR 0102 rule 2).
+            debug_assert!(STATE.with(|cell| cell.try_borrow_mut().is_ok()));
+            self.depth.set(depth + 1);
+        }
+        clear
+    }
+
+    /// The fast path of [`budget`]: whether the iteration goes on with `held` bytes in use, as
+    /// [`Hot::enters`].
+    fn iterates(&self, held: usize) -> bool {
+        if !self.active.get() {
+            return true;
+        }
+        // The attention word first, as in [`Hot::enters`].
+        let attention = self.attention();
+        !attention && held <= self.mem_ceiling.get() && !self.cancelled()
+    }
+
+    /// [`leave`] on this record.
+    fn leaves(&self) {
+        if self.active.get() {
+            self.depth.set(self.depth.get().saturating_sub(1));
+        }
     }
 }
 
@@ -2092,7 +2283,7 @@ pub(crate) fn swap_slots(slots: &mut Slots) {
         Err(_) => std::process::abort(),
     });
     HOT.with(|hot| {
-        slots.active = hot.active.replace(slots.active);
+        slots.active = hot.set_active(slots.active);
         let cells = [
             &hot.depth,
             &hot.max_depth,
@@ -2155,7 +2346,7 @@ fn install(state: State, depth: usize) {
         // task kept its worker while another waited, `main` with its cancellation included.
         let registered = hot.word.get();
         let word = registered.unwrap_or_else(una_sys::attention::register);
-        hot.word.set(Some(word));
+        hot.set_word(word);
         // A new word as it stands, read before the hard stop is: a hard stop that comes after
         // the read raises the word, and one that came before it is seen here, with a value no
         // word holds, so the first check point takes the slow path.
@@ -2169,8 +2360,8 @@ fn install(state: State, depth: usize) {
         } else {
             seen
         });
-        hot.virtual_clock.set(clock().is_virtual());
-        hot.active.set(true);
+        hot.set_virtual_clock(clock().is_virtual());
+        hot.set_active(true);
     });
     STATE.with(|cell| *cell.borrow_mut() = Some(state));
 }
@@ -2179,7 +2370,7 @@ fn install(state: State, depth: usize) {
 /// record whose state is gone.
 fn take_state(cell: &mut Option<State>) -> Option<State> {
     HOT.with(|hot| {
-        hot.active.set(false);
+        hot.set_active(false);
         hot.depth.set(0);
         hot.in_policy.set(0);
         hot.max_depth.set(0);
@@ -2206,9 +2397,9 @@ fn take_state(cell: &mut Option<State>) -> Option<State> {
 pub(crate) fn attention_word() -> una_sys::attention::Word {
     HOT.with(|hot| {
         let word = hot.word.get().unwrap_or_else(una_sys::attention::register);
-        hot.word.set(Some(word));
+        hot.set_word(word);
         hot.counting.set(crate::sched::counting());
-        hot.virtual_clock.set(clock().is_virtual());
+        hot.set_virtual_clock(clock().is_virtual());
         word
     })
 }
@@ -2819,6 +3010,7 @@ pub fn start(args: &[String], meta: &str, entry: impl FnOnce() -> i64 + Send + '
     // runs on the thread or coroutine that then runs `main`.
     let warm = threads;
     let workers = state.concurrency.workers;
+    let threads_at_most = threads_at_most(&state.concurrency, options.serve_threads);
     let main = move || {
         if floats {
             crate::ffi::write_float_environment();
@@ -2833,6 +3025,7 @@ pub fn start(args: &[String], meta: &str, entry: impl FnOnce() -> i64 + Send + '
         // The budget's baseline is measured as the budget charges (`heap_charged`), and the
         // hard ceiling's on the bytes really held.
         CREDIT_LIMIT.store(budget / 4, Ordering::Relaxed);
+        crate::charge::COUNT.start(budget, threads_at_most);
         state.baseline = heap_charged();
         let mut held_baseline = crate::held();
         install(state, 0);
@@ -3203,7 +3396,7 @@ const STACK_RESERVE: usize = 8 * 1024 * 1024;
 /// the stack, so that the distance between two such addresses charged a run with up to 1 MiB
 /// of stack it never used (#3222).
 #[inline(always)]
-fn stack_position() -> usize {
+pub fn stack_position() -> usize {
     una_sys::coroutine::stack_pointer()
 }
 
@@ -3215,33 +3408,19 @@ fn stack_position() -> usize {
 ///
 /// Returns 1 when the task must stop instead of making the call: it was cancelled, or, in a
 /// task, the abort stops it and goes to its block (`tasks`). Returns 0 otherwise.
-pub fn enter(site: usize) -> i64 {
-    let position = stack_position();
+///
+/// `position` is the caller's stack pointer, which compiled code read once, for its own test of
+/// the stack and for this one (ADR 0102, amendment of 2026-12-25, item 3). A caller inside the
+/// runtime passes its own, [`stack_position`]. A position below this function's own stack pointer
+/// is no caller's: a debug build counts a fault, as for a wrong handle.
+pub fn enter(site: usize, position: usize) -> i64 {
+    if cfg!(debug_assertions) && position < stack_position() {
+        values::fault();
+    }
     let held = charged();
     // ADR 0102: the conjunction of the negated abort conditions, on `Hot`; when it fails, the
     // check below decides, with the same position and `held`.
-    let proceed = HOT.with(|hot| {
-        if !hot.active.get() {
-            return true;
-        }
-        // The attention word first: under virtual time each check point counts toward its
-        // task's turn, whatever the other conditions say (ADR 0117 rule 12).
-        let attention = hot.attention();
-        let depth = hot.depth.get();
-        let used = hot.stack_base.get().abs_diff(position);
-        let clear = !attention
-            && depth < hot.max_depth.get()
-            && (used <= hot.stack_charged.get() || charge_stack(hot, used))
-            && held <= hot.mem_ceiling.get()
-            && !hot.cancelled();
-        if clear {
-            // No borrow of the state runs compiled code (ADR 0102 rule 2).
-            debug_assert!(STATE.with(|cell| cell.try_borrow_mut().is_ok()));
-            hot.depth.set(depth + 1);
-        }
-        clear
-    });
-    if proceed {
+    if HOT.with(|hot| hot.enters(position, held)) {
         return 0;
     }
     slow_path();
@@ -3303,15 +3482,7 @@ pub fn enter(site: usize) -> i64 {
 pub fn budget(site: usize) -> i64 {
     let held = charged();
     // ADR 0102: the negated abort conditions, on `Hot`.
-    let proceed = HOT.with(|hot| {
-        if !hot.active.get() {
-            return true;
-        }
-        // The attention word first, as in [`enter`].
-        let attention = hot.attention();
-        !attention && held <= hot.mem_ceiling.get() && !hot.cancelled()
-    });
-    if proceed {
+    if HOT.with(|hot| hot.iterates(held)) {
         return 0;
     }
     slow_path();
@@ -3903,9 +4074,9 @@ pub fn main_failed(failure: i64) {
 /// first, so that a task too deep at this call, or under it, ends alone with no `aborted` event
 /// and no line on stderr. A call the runtime refuses is not entered, so the count goes back
 /// down. Only the calls the checker marks take this path: O(1), and nothing on the others.
-pub fn enter_raised(site: usize) -> i64 {
+pub fn enter_raised(site: usize, position: usize) -> i64 {
     with_state(|state| state.raised = state.raised.saturating_add(1));
-    let stopping = enter(site);
+    let stopping = enter(site, position);
     if stopping != 0 {
         with_state(|state| state.raised = state.raised.saturating_sub(1));
     }
@@ -3920,16 +4091,17 @@ pub fn leave_raised() {
 
 /// Leaves a call.
 pub fn leave() {
-    HOT.with(|hot| {
-        if hot.active.get() {
-            hot.depth.set(hot.depth.get().saturating_sub(1));
-        }
-    });
+    HOT.with(Hot::leaves);
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Enters the call at the first site from here, as a function of the runtime does.
+    fn enter_here() -> i64 {
+        enter(0, stack_position())
+    }
 
     /// The stack position `levels` calls below the caller, each frame holding 1 KiB whose
     /// address is taken: a local that AddressSanitizer's detection of stack use after return
@@ -4532,10 +4704,10 @@ mod tests {
     /// Runs `f` as a thread of a run whose steps check `ceiling`: what [`try_reserve`] reads of
     /// the thread, set and put back.
     fn with_ceiling<T>(ceiling: usize, f: impl FnOnce() -> T) -> T {
-        let before = HOT.with(|hot| (hot.active.replace(true), hot.mem_ceiling.replace(ceiling)));
+        let before = HOT.with(|hot| (hot.set_active(true), hot.mem_ceiling.replace(ceiling)));
         let out = f();
         HOT.with(|hot| {
-            hot.active.set(before.0);
+            hot.set_active(before.0);
             hot.mem_ceiling.set(before.1);
         });
         out
@@ -5016,13 +5188,13 @@ mod tests {
         // `--max-depth 5`: five calls in, then one call out and in again, then the sixth call.
         start(&strings(&["--max-depth", "5"]), SITE_META, || {
             for _ in 0..5 {
-                assert_eq!(enter(0), 0);
+                assert_eq!(enter_here(), 0);
                 eprintln!("{STEP}");
             }
             leave();
-            assert_eq!(enter(0), 0);
+            assert_eq!(enter_here(), 0);
             eprintln!("{STEP}");
-            enter(0);
+            enter_here();
             eprintln!("{STEP}: past the limit");
             0
         });
@@ -5095,7 +5267,7 @@ mod tests {
     #[test]
     #[ignore = "run by `the_memory_budget_fires_at_its_exact_byte`, in a process of its own"]
     fn the_memory_budget_at_a_call_scenario() {
-        memory_scenario(|| enter(0));
+        memory_scenario(enter_here);
     }
 
     #[test]
@@ -5124,6 +5296,304 @@ mod tests {
         }
     }
 
+    /// The records of [`the_emitted_tests_scenario`], and their stack positions: one whose every
+    /// test passes, then that one with each pair of its fields moved to the edges of their
+    /// conditions.
+    fn edge_cases(word: u64) -> Vec<una_codegen::check_point::probe::Case> {
+        use una_codegen::check_point::probe::Case;
+        use una_core::check_point as at;
+        let field = |offset: i32| usize::try_from(offset).unwrap() / 8;
+        // Each limit, and what is compared with it.
+        let (base, charged, depth, memory, flags) = (1u64 << 40, 4096, 5, 1 << 20, 2);
+        let mut record = [0; una_codegen::check_point::probe::WORDS];
+        for (offset, value) in [
+            (at::OPEN, 1),
+            (at::ATTENTION, word),
+            (at::SEEN, word),
+            (at::DEPTH, 2),
+            (at::MAX_DEPTH, depth),
+            (at::STACK_BASE, base),
+            (at::STACK_CHARGED, charged),
+            (at::CHARGED, memory),
+            (at::MEM_CEILING, memory),
+            (at::SHIELDED, flags),
+            (at::FLAGS, flags),
+        ] {
+            record[field(offset)] = value;
+        }
+        let passing = Case {
+            record,
+            position: base - charged,
+        };
+        let around = |limit: u64| {
+            [0, 1, limit - 1, limit, limit + 1, 1 << 63, u64::MAX]
+                .into_iter()
+                .collect::<std::collections::BTreeSet<u64>>()
+        };
+        let edges: Vec<(Option<usize>, u64)> = [
+            (Some(at::OPEN), 1),
+            (Some(at::SEEN), word),
+            (Some(at::DEPTH), depth),
+            (Some(at::MAX_DEPTH), 2),
+            (Some(at::STACK_BASE), base - charged),
+            (Some(at::STACK_BASE), base),
+            (Some(at::STACK_CHARGED), charged),
+            (Some(at::CHARGED), memory),
+            (Some(at::MEM_CEILING), memory),
+            (Some(at::SHIELDED), flags),
+            (Some(at::FLAGS), flags),
+            (None, base - charged),
+            (None, base),
+        ]
+        .into_iter()
+        .flat_map(|(offset, limit)| {
+            let field = offset.map(field);
+            around(limit).into_iter().map(move |value| (field, value))
+        })
+        .collect();
+        let moved = |case: &Case, (field, value): (Option<usize>, u64)| {
+            let mut case = case.clone();
+            match field {
+                Some(field) => case.record[field] = value,
+                None => case.position = value,
+            }
+            case
+        };
+        let mut cases = vec![passing.clone()];
+        for (index, &first) in edges.iter().enumerate() {
+            let one = moved(&passing, first);
+            cases.extend(edges[index + 1..].iter().map(|&second| moved(&one, second)));
+            cases.push(one);
+        }
+        // The runtime's own fields: an open record is active on the real clock. A closed one is
+        // either inactive, where the runtime does nothing, or active on the virtual clock, where
+        // every check point is the runtime's to count.
+        let (active, virtual_clock) = (field(at::RUNTIME_ONLY), field(at::RUNTIME_ONLY) + 5);
+        let mut counted = Vec::new();
+        for case in &mut cases {
+            if case.record[field(at::OPEN)] != 0 {
+                case.record[active] = 1;
+            } else {
+                let mut case = case.clone();
+                case.record[active] = 1;
+                case.record[virtual_clock] = 1;
+                counted.push(case);
+            }
+        }
+        cases.extend(counted);
+        cases
+    }
+
+    /// The record of `case` in the runtime, whose attention word is `word`.
+    fn record_of(
+        case: &una_codegen::check_point::probe::Case,
+        word: una_sys::attention::Word,
+    ) -> Hot {
+        use una_core::check_point as at;
+        let value = |offset: i32| case.record[usize::try_from(offset).unwrap() / 8];
+        let size = |offset: i32| usize::try_from(value(offset)).unwrap();
+        let hot = Hot::inactive();
+        hot.set_word(word);
+        hot.set_active(value(at::RUNTIME_ONLY) != 0);
+        hot.set_virtual_clock(value(at::RUNTIME_ONLY + 40) != 0);
+        assert_eq!(hot.open.get(), value(at::OPEN) != 0);
+        hot.seen.set(value(at::SEEN));
+        hot.depth.set(size(at::DEPTH));
+        hot.max_depth.set(size(at::MAX_DEPTH));
+        hot.stack_base.set(size(at::STACK_BASE));
+        hot.stack_charged.set(size(at::STACK_CHARGED));
+        hot.mem_ceiling.set(size(at::MEM_CEILING));
+        hot.shielded.set(size(at::SHIELDED));
+        hot.flags.set(size(at::FLAGS));
+        hot
+    }
+
+    /// The fields of `hot` that compiled code could have changed, in the record's order, without
+    /// the two addresses.
+    fn fields_of(hot: &Hot) -> Vec<(i32, usize)> {
+        use una_core::check_point as at;
+        vec![
+            (at::SEEN, usize::try_from(hot.seen.get()).unwrap()),
+            (at::DEPTH, hot.depth.get()),
+            (at::MAX_DEPTH, hot.max_depth.get()),
+            (at::STACK_BASE, hot.stack_base.get()),
+            (at::STACK_CHARGED, hot.stack_charged.get()),
+            (at::MEM_CEILING, hot.mem_ceiling.get()),
+            (at::SHIELDED, hot.shielded.get()),
+            (at::FLAGS, hot.flags.get()),
+        ]
+    }
+
+    /// The targets this machine runs: its own, and x86-64 on an Apple machine that translates it.
+    fn targets() -> Vec<(String, Vec<&'static str>)> {
+        let host = una_codegen::host_target();
+        let mut targets = vec![(host.clone(), Vec::new())];
+        if host == "aarch64-apple-darwin" {
+            let translated = std::process::Command::new("/usr/bin/arch")
+                .args(["-x86_64", "/usr/bin/true"])
+                .output()
+                .is_ok_and(|output| output.status.success());
+            if translated {
+                targets.push(("x86_64-apple-darwin".to_owned(), vec!["-arch", "x86_64"]));
+            }
+        }
+        targets
+    }
+
+    /// Links `object` and runs it: what it wrote, as words.
+    fn answers(target: &str, flags: &[&str], object: &[u8]) -> Vec<u64> {
+        let dir = std::env::temp_dir().join(format!("una-probe-{}-{target}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let (from, to) = (dir.join("probe.o"), dir.join("probe"));
+        std::fs::write(&from, object).unwrap();
+        let linked = std::process::Command::new("cc")
+            .args(flags)
+            .arg(&from)
+            .arg("-o")
+            .arg(&to)
+            .output()
+            .unwrap();
+        assert!(linked.status.success(), "{target}: {linked:?}");
+        let ran = std::process::Command::new(&to).output().unwrap();
+        assert!(ran.status.success(), "{target}: {:?}", ran.status);
+        std::fs::remove_dir_all(&dir).unwrap();
+        ran.stdout
+            .as_chunks::<8>()
+            .0
+            .iter()
+            .map(|word| u64::from_le_bytes(*word))
+            .collect()
+    }
+
+    #[test]
+    #[ignore = "run by `compiled_code_goes_on_only_where_the_runtime_does`, in a process of its own"]
+    fn the_emitted_tests_scenario() {
+        use una_codegen::check_point::probe::{Point, WORDS, object, variants};
+        use una_core::check_point as at;
+        // A state with a cancellation that has come, so that a flag left unshielded cancels.
+        install_test_state_as("1".to_owned(), false, "src/t.una".to_owned());
+        cancel_test_task(Arc::new(AtomicUsize::new(0)));
+        let word = una_sys::attention::register();
+        (0..3).for_each(|_| word.raise());
+        let cases = edge_cases(word.load());
+        for (target, flags) in targets() {
+            let words = answers(&target, &flags, &object(&target, &cases).unwrap());
+            let variants = variants();
+            assert_eq!(words.len(), variants.len() * cases.len() * (WORDS + 1));
+            let mut rows = words.as_chunks::<{ WORDS + 1 }>().0.iter();
+            for (point, omitted) in variants {
+                let (mut went_on, mut wrong) = (0, Vec::new());
+                for case in &cases {
+                    let row = rows.next().unwrap();
+                    if row[0] == 0 {
+                        // Nothing may have changed before the runtime is asked.
+                        let mut before = case.record;
+                        for shared in [at::ATTENTION, at::CHARGED] {
+                            before[usize::try_from(shared).unwrap() / 8] = 0;
+                        }
+                        assert_eq!(row[1..], before, "{target} {point:?} {omitted:?}");
+                        continue;
+                    }
+                    went_on += 1;
+                    let hot = record_of(case, word);
+                    let held = case.record[usize::try_from(at::CHARGED).unwrap() / 8];
+                    let held = usize::try_from(held).unwrap();
+                    // Under virtual time the runtime counts every check point (ADR 0117 rule 12),
+                    // so none may pass without it.
+                    let counted = hot.virtual_clock.get();
+                    let agrees = match point {
+                        Point::Enter => hot.enters(usize::try_from(case.position).unwrap(), held),
+                        Point::Iteration => hot.iterates(held),
+                        Point::Leave => {
+                            hot.leaves();
+                            true
+                        }
+                    };
+                    let same = fields_of(&hot).into_iter().all(|(offset, value)| {
+                        row[1 + usize::try_from(offset).unwrap() / 8]
+                            == u64::try_from(value).unwrap()
+                    });
+                    if counted || !(agrees && same) {
+                        wrong.push(case);
+                    }
+                }
+                assert!(went_on > 0, "{target} {point:?} {omitted:?}: never goes on");
+                match omitted {
+                    None => assert!(wrong.is_empty(), "{target} {point:?}: {:x?}", wrong[0]),
+                    // The canary: without this condition, some record shows the difference.
+                    Some(omitted) => {
+                        assert!(
+                            !wrong.is_empty(),
+                            "{target} {point:?}: {omitted:?} not missed"
+                        );
+                    }
+                }
+            }
+            eprintln!("{STEP} {target}");
+        }
+        leave_task();
+    }
+
+    #[test]
+    #[cfg_attr(miri, ignore = "runs a process of its own, which Miri cannot")]
+    fn compiled_code_goes_on_only_where_the_runtime_does() {
+        // ADR 0102, amendment of 2026-12-25, item 7: the tests that compiled code runs in place,
+        // emitted by the code generator for each target this machine runs, over the edges of every
+        // condition. Whenever they say "go on" the runtime's fast path does, and only the call
+        // depth has changed, as it changes it. Without any one condition that is no longer so.
+        let (code, stderr) = scenario("the_emitted_tests_scenario");
+        assert_eq!(code, Some(0), "{stderr}");
+        assert!(steps(&stderr) >= 1, "{stderr}");
+    }
+
+    #[test]
+    #[ignore = "run by `the_count_is_what_the_process_holds_once_its_threads_are_idle`, in a process of its own"]
+    fn the_count_once_idle_scenario() {
+        start(&[], SITE_META, || {
+            let same = || crate::charge::COUNT.word().load(Ordering::Relaxed) == in_use();
+            let before = same();
+            let threads: Vec<_> = (0..8usize)
+                .map(|thread| {
+                    std::thread::spawn(move || {
+                        let mut kept: Vec<Vec<u8>> = Vec::new();
+                        for size in 1..2_000 {
+                            kept.push(vec![0; size]);
+                            if size % (thread + 2) == 0 {
+                                kept.truncate(kept.len() / 2);
+                            }
+                            if let Some(last) = kept.last_mut() {
+                                last.shrink_to(size / 2);
+                                last.reserve(3 * size);
+                            }
+                        }
+                        kept
+                    })
+                })
+                .collect();
+            let kept: Vec<_> = threads.into_iter().map(|t| t.join().unwrap()).collect();
+            let holding = same();
+            // A step of the stack charge, and its release.
+            let charged = HOT.with(|hot| charge_stack(hot, 3 * stack_step()));
+            let stack = STACK_CHARGE.load(Ordering::Relaxed) >= 3 * stack_step() && same();
+            drop(kept);
+            eprintln!("{STEP} {before} {holding} {charged} {stack} {}", same());
+            0
+        });
+    }
+
+    #[test]
+    #[cfg_attr(miri, ignore = "runs a process of its own, which Miri cannot")]
+    fn the_count_is_what_the_process_holds_once_its_threads_are_idle() {
+        // ADR 0102, amendment of 2026-12-25, item 10: before, with the blocks of eight threads
+        // held, with a stack charged, and after all of them are released.
+        let (code, stderr) = scenario("the_count_once_idle_scenario");
+        assert_eq!(code, Some(0), "{stderr}");
+        assert!(
+            stderr.contains(&format!("{STEP} true true true true true")),
+            "{stderr}"
+        );
+    }
+
     #[test]
     #[ignore = "run by `the_mechanism_allocates_nothing`, in a process of its own"]
     fn the_mechanism_allocates_nothing_scenario() {
@@ -5140,7 +5610,7 @@ mod tests {
                 install(state, 0);
             }
             let after = crate::held();
-            assert_eq!(enter(0), 0);
+            assert_eq!(enter_here(), 0);
             leave();
             assert_eq!(budget(0), 0);
             assert_eq!(poll(), 0);
@@ -5180,12 +5650,12 @@ mod tests {
             let task = std::thread::spawn(move || {
                 enter_task(&template, "2".to_owned(), entry);
                 // On the fast path: no flag set.
-                let clear = (poll(), budget(0), enter(0));
+                let clear = (poll(), budget(0), enter_here());
                 leave();
                 ready.send(()).unwrap();
                 wait_set.recv().unwrap();
                 // The flag was set by `main`'s thread meanwhile: the very next checks see it.
-                let stopped = (poll(), budget(0), enter(0));
+                let stopped = (poll(), budget(0), enter_here());
                 // An operation in progress shields the flag set before it, until it ends.
                 operation_begin();
                 let shielded = poll();
@@ -5225,7 +5695,7 @@ mod tests {
             let checks = |n: u32| {
                 let before = slow();
                 for _ in 0..n {
-                    enter(0);
+                    enter_here();
                     leave();
                     budget(0);
                     poll();
@@ -5235,11 +5705,11 @@ mod tests {
             let small = checks(1_000);
             let large = checks(100_000);
             for _ in 0..10 {
-                enter(0);
+                enter_here();
             }
             let shallow = checks(1_000);
             for _ in 0..990 {
-                enter(0);
+                enter_here();
             }
             let deep = checks(1_000);
             eprintln!("{STEP} {small} {large} {shallow} {deep}");

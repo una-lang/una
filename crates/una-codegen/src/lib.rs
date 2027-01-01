@@ -51,6 +51,11 @@
 #![deny(missing_docs)]
 
 mod abi;
+#[cfg(not(feature = "check-point-probe"))]
+mod check_point;
+/// The inline tests of a check point, which a test of `una-rt` compiles and runs.
+#[cfg(feature = "check-point-probe")]
+pub mod check_point;
 mod describe;
 mod lower;
 mod owned;
@@ -540,9 +545,10 @@ const RUNTIME: &[(&str, usize, bool)] = &[
     ("una_rt_text_equal", 2, true),
     ("una_rt_text_compare", 2, true),
     ("una_rt_text_len", 1, true),
-    ("una_rt_enter", 1, true),
+    ("una_rt_enter", 2, true),
     ("una_rt_leave", 0, false),
-    ("una_rt_enter_raised", 1, true),
+    (una_core::check_point::RECORD, 0, true),
+    ("una_rt_enter_raised", 2, true),
     ("una_rt_leave_raised", 0, false),
     ("una_rt_console_print", 1, true),
     ("una_rt_retain", 1, false),

@@ -5,6 +5,7 @@
 #![deny(missing_docs)]
 
 pub mod bigint;
+pub mod check_point;
 pub mod complex;
 pub mod decimal;
 pub mod dense;

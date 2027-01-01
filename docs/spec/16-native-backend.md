@@ -77,7 +77,7 @@ The representation is not observable; these rules fix what the runtime library `
      - (v0.2.) A lambda owns every parameter, and so does the lambda that a function used as a value stands for, whose call of the function moves its arguments into the function's owned parameters and releases the others. So a call through a function value moves or retains each argument as a call of a function does. `fold` moves its state into the step, and `map`, `filter`, `first_where` and `fold` retain each item they give it. A call through a function value whose target only borrows costs one retain at the caller, when the argument is still needed there, and one release in the lambda.
      - The parameters of a handler's operations are borrowed.
    - **Not observable:** in-place updates change no output, failure, abort or trace.
-8. **Trusted base.** `una-rt` is in the Trusted zone (charter §3). Its only `unsafe` code of the repository is `ffi.rs` (ADR 0058), and its heap budget (§3, ADR 0061) depends on the `cap` allocator crate, whose `unsafe` code is outside that boundary and is trusted with it (ADR 0061 amendment of 2026-10-06).
+8. **Trusted base.** `una-rt` is in the Trusted zone (charter §3). Its only `unsafe` code of the repository is `ffi.rs` (ADR 0058), and its heap budget (§3, ADR 0061) depends on the `cap` allocator crate, whose `unsafe` code is outside that boundary and is trusted with it (ADR 0061 amendment of 2026-10-06), and on the wrapper of `cap` in `ffi.rs`, which keeps the count of the memory in use (ADR 0102 amendment of 2026-12-25).
 
 ## 5. Equivalence testing
 
