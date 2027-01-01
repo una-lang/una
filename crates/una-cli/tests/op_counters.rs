@@ -2813,6 +2813,131 @@ fn join_values_allocate_nothing_per_execution_3359() {
     }
 }
 
+/// A lambda in a scope with three capabilities, called once per iteration by `CALL`.
+const LAMBDA_CAPABILITIES: &str = "module main
+
+capability Log
+  op write(line: Text) -> Unit
+
+handler silent() for Log
+  op write(line) = unit
+
+apply(x: Int, f: fn(Int) -> Unit) -> Unit
+  uses of f
+=
+  f(x)
+
+repeat(times: Int) -> Int
+  uses @console: Console[print]
+  uses @log: Log[write]
+  uses @other: Log[write]
+=
+  const next = fn(x: Int) -> x + 1
+  var calls = 0
+  for i in 0..<times
+    CALL
+  calls
+
+pub main() -> Unit
+  uses @console: Console[print]
+=
+  const n = repeat(SIZE) with @log = silent(), @other = silent()
+  @console.print(\"{n}\")
+";
+
+/// A handler that takes a capability, one of whose operations, `next`, does not read it and
+/// runs once per iteration.
+const OPERATION_CAPABILITIES: &str = "module main
+
+capability Meter
+  op next(n: Int) -> Int
+  op show(n: Int) -> Unit
+
+handler metered() for Meter
+  uses @console: Console[print]
+  op next(n) = n + 1
+  op show(n) = @console.print(\"{n}\")
+
+repeat(times: Int) -> Unit
+  uses @meter: Meter[next, show]
+=
+  var calls = 0
+  for i in 0..<times
+    calls = @meter.next(calls)
+  @meter.show(calls)
+
+pub main() -> Unit
+  uses @console: Console[print]
+=
+  repeat(SIZE) with @meter = metered()
+";
+
+/// The entry of a lambda and of a handler's operation loads the capabilities its body reads,
+/// not each one that the closure or the instance holds (E-Lam, `spec/11 §4`): at 10, 100 and
+/// 1,000 calls, a body that reads none makes no `una_rt_field` call of its own, and one that
+/// reads one of three makes one per call. So a call costs O(1) in the capabilities in scope that
+/// its body does not read. The objects allocated by the body that reads none do not grow either,
+/// and the output is checked at each size.
+#[test]
+fn a_call_loads_only_the_capabilities_its_body_reads() {
+    let kernels = [
+        (
+            "lambda_reads_none",
+            LAMBDA_CAPABILITIES.replace("CALL", "calls = next(calls)"),
+            0,
+        ),
+        (
+            "lambda_reads_one",
+            LAMBDA_CAPABILITIES.replace(
+                "CALL",
+                "calls = next(calls)\n    apply(i, f: fn(x) -> @log.write(\"x\"))",
+            ),
+            1,
+        ),
+        ("operation_reads_none", OPERATION_CAPABILITIES.to_owned(), 0),
+    ];
+    for (name, source, per_call) in kernels {
+        let kernel = Kernel {
+            name,
+            source: Source::Shape(String::leak(source)),
+            sizes: [0, 0],
+            output: ["", ""],
+            counts: [&[], &[]],
+        };
+        let mut counts = Vec::new();
+        for size in [10_usize, 100, 1_000] {
+            let (output, report) = run(&kernel, size);
+            assert_eq!(output, format!("{size}\n"), "{name} at {size}");
+            if !cfg!(debug_assertions) {
+                assert!(
+                    report.is_empty(),
+                    "a release runtime reported counts: {report:?}"
+                );
+                continue;
+            }
+            counts.push((
+                size as i64,
+                called(&report, "una_rt_field"),
+                count(&report, "objects allocated"),
+            ));
+        }
+        for pair in counts.windows(2) {
+            let [(fewer, loads, objects), (more, more_loads, more_objects)] = [pair[0], pair[1]];
+            assert_eq!(
+                more_loads - loads,
+                per_call * (more - fewer),
+                "{name}: the calls of una_rt_field are not {per_call} per call: {counts:?}"
+            );
+            if name == "lambda_reads_none" {
+                assert_eq!(
+                    more_objects, objects,
+                    "{name}: the objects allocated grow with the calls: {counts:?}"
+                );
+            }
+        }
+    }
+}
+
 /// ADR 0107 rule 6, amendment of 2026-12-20 on joins, "On a failure" (#3470, from the review
 /// of #3359): a valued `when` in a function with `edit` parameters, whose `High` arm fails
 /// after it updated `tally` while `local`, a list of the function's scope that the arms read and

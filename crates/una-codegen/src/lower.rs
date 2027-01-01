@@ -1031,7 +1031,18 @@ pub(crate) fn function<'p>(
             let value = lowerer.field(this, index)?;
             env.insert(name.clone(), (value, ty.clone()));
         }
+        // The closure or the instance holds every capability of its environment (E-Lam,
+        // `spec/11 §4`), and the entry loads those the body reads: all of them when it makes a
+        // lambda or a task, which keeps them in turn. One left out here that the body did read
+        // is an internal error where it is read, never another instance.
+        let read = una_core::capabilities_read(body.body, &lowerer.emitter.capabilities);
         for (index, name) in caps.iter().enumerate() {
+            if read
+                .as_ref()
+                .is_some_and(|read| !read.contains(name.as_str()))
+            {
+                continue;
+            }
             let value = lowerer.field(this, values.len() + index)?;
             env.insert(cap_key(name), (value, unknown()));
         }

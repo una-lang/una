@@ -1,0 +1,8 @@
+ita closure_capabilities
+  version 0.1.0
+  edition 0.5
+
+run
+  entry closures
+  grants
+    console

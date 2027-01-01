@@ -1,0 +1,3 @@
+- **A call of a lambda or of a handler's operation, and the start of a task, load only the capabilities the body reads** (#3561, `spec/11 §4`). In native code the entry loaded every capability that the closure or the handler's instance holds. A call of a policy counts as a read of the capabilities that its `via` function takes, so the body loads them and passes them on (`spec/07 §5`). The closure or the instance still holds all of them (E-Lam), and a body that makes a lambda or a task loads them all, to pass them on. Results, failures, traces and checks are unchanged.
+editions: none
+kind: none

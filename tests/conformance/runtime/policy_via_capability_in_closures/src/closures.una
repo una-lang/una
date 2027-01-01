@@ -1,0 +1,68 @@
+-- test: a policy's `uses` are those of its `via` function, so a lambda, a handler's operation and a task whose body reads a capability only through a policy call pass it to the `via` function, with a second capability in scope that none of them reads, in both engines (also spec/11 §4, E-Lam and E-OpHandler)
+-- spec: spec/07 §5
+-- grant: console
+-- expect: run-output "band released"
+-- expect: run-output "band released"
+-- expect: run-output "lambda: [Minor, Adult]"
+-- expect: run-output "band released"
+-- expect: run-output "operation: Adult"
+-- expect: run-output "band released"
+-- expect: run-output "task: Minor 3"
+module closures
+
+import bands (Band, age_band)
+
+pub capability Log
+  op write(line: Text) -> Unit
+
+pub handler dropped() for Log
+  op write(line) = unit
+
+pub capability Gate
+  op band(age: Int) -> Band
+
+--- Holds `@console` and `@log`, and reads `@console` through the policy alone.
+pub handler released() for Gate
+  uses @console: Console[print]
+  uses @log: Log[write]
+  op band(age) = age_band(age)
+
+--- The bands of `ages`, by a lambda that reads `@console` through the policy alone.
+bands_of(ages: List[secret Int]) -> List[Band]
+  uses @console: Console[print]
+  uses @log: Log[write]
+=
+  ages.map(each: fn(age) -> age_band(age))
+
+--- The band that `@gate` gives for `age`.
+asked(age: Int) -> Band
+  uses @gate: Gate[band]
+=
+  @gate.band(age)
+
+--- A task that reads `@console` through the policy alone, beside one that reads no capability.
+beside(age: secret Int, n: Int) -> Text
+  uses @console: Console[print]
+  uses @log: Log[write]
+=
+  together
+    const band = age_band(age)
+    const next = n + 1
+  "{band} {next}"
+
+--- Every case, with `@log` installed.
+cases() -> Unit
+  uses @console: Console[print]
+  uses @log: Log[write]
+=
+  const bands = bands_of([12, 40])
+  @console.print("lambda: {bands}")
+  const band = asked(70) with @gate = released()
+  @console.print("operation: {band}")
+  const joined = beside(9, n: 2)
+  @console.print("task: {joined}")
+
+pub main() -> Unit
+  uses @console: Console[print]
+=
+  cases() with @log = dropped()
