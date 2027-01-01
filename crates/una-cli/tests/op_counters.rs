@@ -461,6 +461,7 @@ fn adr_0106_mix() {
     });
 }
 
+// Re-pinned by #3561: its `fold` reads the code of its function once, not once per element.
 #[test]
 fn adr_0106_listsum() {
     check(&Kernel {
@@ -478,11 +479,11 @@ fn adr_0106_listsum() {
                 "objects allocated: 5",
                 "retains: 1",
                 "releases: 5",
-                "runtime calls: 7026",
+                "runtime calls: 6027",
                 "runtime calls to una_rt_append_owned: 1000",
                 "runtime calls to una_rt_budget: 1000",
                 "runtime calls to una_rt_closure: 1",
-                "runtime calls to una_rt_closure_code: 1000",
+                "runtime calls to una_rt_closure_code: 1",
                 "runtime calls to una_rt_console_print: 1",
                 "runtime calls to una_rt_count: 1",
                 "runtime calls to una_rt_enter: 1001",
@@ -509,11 +510,11 @@ fn adr_0106_listsum() {
                 "objects allocated: 5",
                 "retains: 1",
                 "releases: 5",
-                "runtime calls: 70026",
+                "runtime calls: 60027",
                 "runtime calls to una_rt_append_owned: 10000",
                 "runtime calls to una_rt_budget: 10000",
                 "runtime calls to una_rt_closure: 1",
-                "runtime calls to una_rt_closure_code: 10000",
+                "runtime calls to una_rt_closure_code: 1",
                 "runtime calls to una_rt_console_print: 1",
                 "runtime calls to una_rt_count: 1",
                 "runtime calls to una_rt_enter: 10001",
@@ -2874,6 +2875,125 @@ pub main() -> Unit
   const n = repeat(SIZE) with @log = silent(), @other = silent()
   @console.print(\"{n}\")
 ";
+
+/// A built-in loop over a list, `LOOP`, of `SIZE` elements.
+const LIST_LOOP: &str = "module main
+
+looped(n: Nat) -> Int
+=
+  var xs: List[Int] = []
+  for i in 0..<n
+    xs = xs.append(item: i)
+  LOOP
+
+pub main() -> Unit
+  uses @console: Console[print]
+=
+  @console.print(\"{looped(SIZE)}\")
+";
+
+/// A built-in loop over a dense value, `LOOP`, of `SIZE` elements.
+const DENSE_LOOP: &str = "module main
+
+looped(n: Nat) -> Int
+=
+  const xs = array_filled(length: n, value: 2.0)
+  LOOP
+
+pub main() -> Unit
+  uses @console: Console[print]
+=
+  @console.print(\"{looped(SIZE)}\")
+";
+
+/// A built-in loop: its name, its program, its form, and the number the program prints at a size.
+type Form = (&'static str, &'static str, &'static str, fn(usize) -> usize);
+
+/// The eight built-in loops read the code of their function once, before the first element
+/// (#3561), and the scaling test of that read: at 1, 10, 100 and 1,000 elements a run makes one
+/// call of `una_rt_closure_code`, and at none, no call, while the function is applied once per
+/// element (`una_rt_enter`).
+#[test]
+fn a_built_in_loop_reads_the_code_of_its_function_once_3561() {
+    let half = |n: usize| n.div_ceil(2);
+    let sum = |n: usize| n * n.saturating_sub(1) / 2;
+    let same = |n: usize| n;
+    let forms: [Form; 8] = [
+        ("map", LIST_LOOP, "xs.map(each: fn(x) -> x + 1).len", same),
+        (
+            "filter",
+            LIST_LOOP,
+            "xs.filter(keep: fn(x) -> x mod 2 == 0).len",
+            half,
+        ),
+        (
+            "first_where",
+            LIST_LOOP,
+            "xs.first_where(keep: fn(x) -> x < 0).or_else(default: n)",
+            same,
+        ),
+        (
+            "fold",
+            LIST_LOOP,
+            "xs.fold(initial: 0, step: fn(sum, x) -> sum + x)",
+            sum,
+        ),
+        (
+            "dense_map",
+            DENSE_LOOP,
+            "xs.map(each: fn(x) -> x + 1.0).len",
+            same,
+        ),
+        (
+            "dense_zip_map",
+            DENSE_LOOP,
+            "xs.zip_map(with: xs, each: fn(x, y) -> x + y).len",
+            same,
+        ),
+        (
+            "dense_update",
+            DENSE_LOOP,
+            "var ys = xs\n  edit ys.update(each: fn(x) -> x + 1.0)\n  ys.len",
+            same,
+        ),
+        (
+            "dense_fold",
+            DENSE_LOOP,
+            "xs.fold(initial: 0, step: fn(seen, x) -> seen + 1)",
+            same,
+        ),
+    ];
+    for (name, shape, looped, printed) in forms {
+        let kernel = Kernel {
+            name,
+            source: Source::Shape(String::leak(shape.replace("LOOP", looped))),
+            sizes: [0, 0],
+            output: ["", ""],
+            counts: [&[], &[]],
+        };
+        for size in [0_usize, 1, 10, 100, 1_000] {
+            let (output, report) = run(&kernel, size);
+            assert_eq!(output, format!("{}\n", printed(size)), "{name} at {size}");
+            if !cfg!(debug_assertions) {
+                assert!(
+                    report.is_empty(),
+                    "a release runtime reported counts: {report:?}"
+                );
+                continue;
+            }
+            let reads = i64::from(size > 0);
+            assert_eq!(
+                called(&report, "una_rt_closure_code"),
+                reads,
+                "{name} at {size}: {report:#?}"
+            );
+            assert!(
+                called(&report, "una_rt_enter") >= i64::try_from(size).unwrap(),
+                "{name} at {size}: {report:#?}"
+            );
+        }
+    }
+}
 
 /// A handler that takes a capability, one of whose operations, `next`, does not read it and
 /// runs once per iteration.

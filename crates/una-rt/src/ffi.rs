@@ -985,6 +985,11 @@ fn compiled_lambda(value: i64, given: usize) -> Option<Code> {
 /// closure of the same arity and of another function type is called: the types of its
 /// parameters and of its result rest on the checker alone.
 ///
+/// A built-in loop calls this once, before its first element, and calls the address for each
+/// (#3561): a closure keeps its code and its arity as long as it lives. [`values::closure`]
+/// gives them, a copy for another task's heap carries both unchanged, and nothing writes either
+/// after.
+///
 /// O(1): the lookup of the closure, with its kind, arity and code compared in place.
 pub(crate) fn closure_code(value: i64, arity: i64, site: i64) -> i64 {
     match usize::try_from(arity)

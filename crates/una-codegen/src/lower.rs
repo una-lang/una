@@ -5829,6 +5829,54 @@ impl<'p> Lowerer<'_, 'p, '_> {
         }
     }
 
+    /// The address to call for the function value `callee` with `arity` arguments at `site`
+    /// (`una_rt_closure_code`).
+    ///
+    /// The runtime compares the word's kind and the lambda's arity where it looks the code up: a
+    /// word that is no function of this arity aborts with U8001, and what is called then is the
+    /// runtime's refusal, which returns the status of a stop. The code here is the same. A
+    /// closure of this arity and of another function type passes: nothing here knows its types,
+    /// which the checker answers for.
+    fn closure_code(
+        &mut self,
+        callee: Value,
+        arity: usize,
+        site: Value,
+    ) -> Result<Value, CodegenError> {
+        let arity = i64::try_from(arity).map_err(crate::internal)?;
+        let arity = self.builder.ins().iconst(types::I64, arity);
+        self.call("una_rt_closure_code", &[callee, arity, site])
+    }
+
+    /// [`Lowerer::closure_code`] of `function`, which a built-in loop over `count` elements
+    /// applies to each, read once before the first (#3561): with no element the code goes to
+    /// `exit` with `initial`, the state the loop starts with, and reads and checks nothing, as
+    /// no application would. Else it goes on in a new block, which comes before the whole loop.
+    ///
+    /// One read stands for every application, since `function` is one word, which the caller
+    /// holds for the whole call, and a closure keeps its code and its arity from its creation to
+    /// its end (`Object::Closure` of `una-rt`). O(1) per loop, where it was O(1) per element.
+    fn loop_code(
+        &mut self,
+        function: Value,
+        arity: usize,
+        site: Value,
+        count: Value,
+        exit: Block,
+        initial: Value,
+    ) -> Result<Value, CodegenError> {
+        let some = self.builder.create_block();
+        let any = self
+            .builder
+            .ins()
+            .icmp_imm_s(IntCC::SignedGreaterThan, count, 0);
+        self.builder
+            .ins()
+            .brif(any, some, &[], exit, &[initial.into()]);
+        self.builder.switch_to_block(some);
+        self.closure_code(function, arity, site)
+    }
+
     /// The owned result of the closure `callee` applied to `args`, a call that counts toward the
     /// maximum depth at `site`, and whether it failed.
     fn apply(
@@ -5837,14 +5885,19 @@ impl<'p> Lowerer<'_, 'p, '_> {
         args: &[Value],
         site: Value,
     ) -> Result<(Value, Value), CodegenError> {
-        // The runtime compares the word's kind and the lambda's arity where it looks the code up:
-        // a word that is no function of this arity aborts with U8001, and what is called then is
-        // the runtime's refusal, which returns the status of a stop. The code here is the same.
-        // A closure of this arity and of another function type passes: nothing here knows its
-        // types, which the checker answers for.
-        let arity = i64::try_from(args.len()).map_err(crate::internal)?;
-        let arity = self.builder.ins().iconst(types::I64, arity);
-        let code = self.call("una_rt_closure_code", &[callee, arity, site])?;
+        let code = self.closure_code(callee, args.len(), site)?;
+        self.apply_code(callee, code, args, site)
+    }
+
+    /// [`Lowerer::apply`] with `code`, the address that [`Lowerer::closure_code`] gave for
+    /// `callee` and as many arguments.
+    fn apply_code(
+        &mut self,
+        callee: Value,
+        code: Value,
+        args: &[Value],
+        site: Value,
+    ) -> Result<(Value, Value), CodegenError> {
         let mut signature = self.emitter.module.make_signature();
         for _ in 0..=args.len() {
             signature.params.push(AbiParam::new(types::I64));
@@ -6391,7 +6444,8 @@ impl<'p> Lowerer<'_, 'p, '_> {
     /// the loop made, and goes to `catch`, after the effects already performed.
     /// Every call of the function gives it its arguments as owned: an item is retained
     /// for it, and `fold`'s state moves into it, which returns the next state; `initial_owned`
-    /// says that the initial state moved into the loop already.
+    /// says that the initial state moved into the loop already. The function's code is read once,
+    /// before the first item ([`Lowerer::loop_code`], #3561).
     fn higher_order(
         &mut self,
         name: &str,
@@ -6430,6 +6484,8 @@ impl<'p> Lowerer<'_, 'p, '_> {
                 (out, Some(out))
             }
         };
+        let arity = if name == "fold" { 2 } else { 1 };
+        let code = self.loop_code(function, arity, site, count, exit, initial)?;
         self.builder
             .ins()
             .jump(head, &[zero.into(), initial.into()]);
@@ -6451,7 +6507,7 @@ impl<'p> Lowerer<'_, 'p, '_> {
         let next_index = self.builder.ins().iadd_imm_s(index, 1);
         match name {
             "map" => {
-                let (mapped, failed) = self.apply(function, &[item], site)?;
+                let (mapped, failed) = self.apply_code(function, code, &[item], site)?;
                 self.stop_on_failure(mapped, failed, &[(carried, Kind::List)], scope, catch);
                 self.runtime("una_rt_push", &[carried, mapped]);
                 self.release(mapped, Kind::Any);
@@ -6460,7 +6516,7 @@ impl<'p> Lowerer<'_, 'p, '_> {
                     .jump(head, &[next_index.into(), carried.into()]);
             }
             "filter" | "first_where" => {
-                let (keep, failed) = self.apply(function, &[item], site)?;
+                let (keep, failed) = self.apply_code(function, code, &[item], site)?;
                 // `filter` owns the list it builds; `first_where` carries `None`, an immediate.
                 self.stop_on_failure(keep, failed, &[(carried, Kind::Any)], scope, catch);
                 let kept = self.builder.create_block();
@@ -6483,7 +6539,7 @@ impl<'p> Lowerer<'_, 'p, '_> {
             }
             _ => {
                 // The state moves into the step, which releases it on a failure too.
-                let (step, failed) = self.apply(function, &[carried, item], site)?;
+                let (step, failed) = self.apply_code(function, code, &[carried, item], site)?;
                 self.stop_on_failure(step, failed, &[], scope, catch);
                 self.builder
                     .ins()
@@ -6561,7 +6617,8 @@ impl<'p> Lowerer<'_, 'p, '_> {
     /// the first result chooses and reserves; `update` writes each into the receiver held once
     /// (rule 31), which `moved` says the caller gave up; `fold` carries its state, which
     /// `moved` says moved in. A failure of the function stops the loop, releases what it made,
-    /// and goes to `catch`, as the prelude's loops over lists do (ADR 0062). O(size) calls.
+    /// and goes to `catch`, as the prelude's loops over lists do (ADR 0062). The function's code
+    /// is read once, before the first element ([`Lowerer::loop_code`], #3561). O(size) calls.
     fn dense_loop(
         &mut self,
         method: &str,
@@ -6608,6 +6665,12 @@ impl<'p> Lowerer<'_, 'p, '_> {
         let exit = self.join();
         self.builder.append_block_param(head, types::I64);
         self.builder.append_block_param(head, types::I64);
+        let arity = if matches!(method, "zip_map" | "fold") {
+            2
+        } else {
+            1
+        };
+        let code = self.loop_code(function, arity, site, count, exit, initial)?;
         let zero = self.builder.ins().iconst(types::I64, 0);
         self.builder
             .ins()
@@ -6634,7 +6697,7 @@ impl<'p> Lowerer<'_, 'p, '_> {
                     let other = second()?;
                     operands.push(self.call("una_rt_dense_item", &[other, index])?);
                 }
-                let (mapped, failed) = self.apply(function, &operands, site)?;
+                let (mapped, failed) = self.apply_code(function, code, &operands, site)?;
                 self.stop_on_failure(mapped, failed, &[(carried, Kind::Dense)], scope, catch);
                 self.sited("una_rt_dense_push", site, &[carried, mapped])?;
                 self.release(mapped, Kind::Any);
@@ -6643,7 +6706,7 @@ impl<'p> Lowerer<'_, 'p, '_> {
                     .jump(head, &[next_index.into(), carried.into()]);
             }
             "update" => {
-                let (new, failed) = self.apply(function, &[item], site)?;
+                let (new, failed) = self.apply_code(function, code, &[item], site)?;
                 self.stop_on_failure(new, failed, &[(carried, Kind::Dense)], scope, catch);
                 self.runtime("una_rt_dense_write", &[carried, index, new]);
                 self.release(new, Kind::Any);
@@ -6653,7 +6716,7 @@ impl<'p> Lowerer<'_, 'p, '_> {
             }
             _ => {
                 // The state moves into the step, which releases it on a failure too.
-                let (step, failed) = self.apply(function, &[carried, item], site)?;
+                let (step, failed) = self.apply_code(function, code, &[carried, item], site)?;
                 self.stop_on_failure(step, failed, &[], scope, catch);
                 self.builder
                     .ins()
@@ -14997,6 +15060,57 @@ mod tests {
                 ),
             ),
         ])
+    }
+
+    /// Each of the eight built-in loops reads the code of its function once, outside the loop
+    /// (#3561), and calls it in the loop: `map`, `filter`, `first_where` and `fold` of a list,
+    /// and `map`, `zip_map`, `update` and `fold` of a dense value.
+    #[test]
+    fn a_built_in_loop_reads_the_code_of_its_function_outside_the_loop_3561() {
+        for (name, operands) in [
+            ("map", vec!["xs", "f"]),
+            ("filter", vec!["xs", "f"]),
+            ("first_where", vec!["xs", "f"]),
+            ("fold", vec!["xs", "v", "f"]),
+            ("dense_array_map", vec!["xs", "f"]),
+            ("dense_array_zip_map", vec!["xs", "v", "f"]),
+            ("dense_array_update", vec!["xs", "f"]),
+            ("dense_array_fold", vec!["xs", "v", "f"]),
+        ] {
+            let call = Rhs::Call {
+                function: Path {
+                    module: PRELUDE_MODULE.to_owned(),
+                    name: name.to_owned(),
+                },
+                type_args: Vec::new(),
+                args: operands.into_iter().map(var).collect(),
+                arg_spans: Vec::new(),
+                span: span(),
+            };
+            let program = package_of(vec![fun_decl(
+                "looped",
+                &[("xs", unknown()), ("v", unknown()), ("f", unknown())],
+                unknown(),
+                bind("r", unknown(), call, returned(var("r"))),
+            )]);
+            let lowered = lowered(&program, "looped", false, false);
+            let reads = |calls: &[String]| {
+                let code = |call: &&String| *call == "una_rt_closure_code";
+                calls.iter().filter(code).count()
+            };
+            assert_eq!(reads(&lowered.calls), 1, "{name}: {:?}", lowered.calls);
+            assert_eq!(
+                reads(&lowered.loop_calls),
+                0,
+                "{name}: {:?}",
+                lowered.loop_calls
+            );
+            assert!(
+                lowered.loop_calls.iter().any(|call| call == "una_rt_enter"),
+                "{name}: {:?}",
+                lowered.loop_calls
+            );
+        }
     }
 
     /// ADR 0107 rules 1, 4, 6 and 7 (#3320): a `U64` crosses a direct call, a return, a loop's
