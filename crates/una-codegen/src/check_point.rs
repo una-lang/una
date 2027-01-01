@@ -20,7 +20,8 @@ pub mod probe;
 /// A check point.
 #[derive(Clone, Copy, Debug)]
 pub(crate) enum Check {
-    /// A call, from the stack position that the code also passes to `una_rt_enter`.
+    /// A call, from the stack position that the code tests, and passes to `una_rt_enter` when a
+    /// test fails (item 3).
     Enter(Value),
     /// The return from a call (`una_rt_leave`).
     Leave,
@@ -71,8 +72,14 @@ impl Check {
 
 /// Ends the current block with the tests of `check` on the record at `hot`: the code goes to
 /// `go_on` when every condition holds, with the call depth moved for a call or its return, and to
-/// `ask`, where nothing has changed, when one does not. Neither block takes a parameter. O(1)
-/// instructions.
+/// `ask`, where nothing has changed, when one does not. Neither block takes a parameter, but for
+/// the `ask` of a call, which this gives one: the stack position to pass to the runtime.
+///
+/// A path reads the stack pointer once (item 3). When a test fails that comes after the stack's,
+/// or is one of them, the parameter is the value tested; when an earlier one fails, nothing has
+/// read it yet, and the path reads it then, in a cold block. The two reads are two values that
+/// meet in the parameter, so no optimization makes the later path read again, and the path that
+/// goes on has no instruction more. O(1) instructions.
 pub(crate) fn emit(
     builder: &mut FunctionBuilder<'_>,
     hot: Value,
@@ -131,10 +138,34 @@ fn emit_conditions(
     ask: Block,
 ) {
     builder.set_cold_block(ask);
+    // For a call: the position, and the block of the paths that have not read it.
+    let unread = match check {
+        Check::Enter(position) => {
+            builder.append_block_param(ask, types::I64);
+            let unread = builder.create_block();
+            builder.set_cold_block(unread);
+            Some((position, unread))
+        }
+        Check::Leave | Check::Iteration => None,
+    };
+    let mut read = false;
     for &condition in conditions {
+        read |= matches!(condition, Condition::BelowBase | Condition::Stack);
         let holds = holds(builder, hot, check, condition);
         let next = builder.create_block();
-        builder.ins().brif(holds, next, &[], ask, &[]);
+        match unread {
+            Some((position, _)) if read => {
+                builder
+                    .ins()
+                    .brif(holds, next, &[], ask, &[position.into()]);
+            }
+            Some((_, unread)) => {
+                builder.ins().brif(holds, next, &[], unread, &[]);
+            }
+            None => {
+                builder.ins().brif(holds, next, &[], ask, &[]);
+            }
+        }
         builder.switch_to_block(next);
     }
     let step = match check {
@@ -148,6 +179,11 @@ fn emit_conditions(
         builder.ins().store(flags(), depth, hot, at::DEPTH);
     }
     builder.ins().jump(go_on, &[]);
+    if let Some((_, unread)) = unread {
+        builder.switch_to_block(unread);
+        let position = builder.ins().get_stack_pointer(types::I64);
+        builder.ins().jump(ask, &[position.into()]);
+    }
 }
 
 /// A value that is not 0 when `condition` holds. Every comparison is unsigned, on 64 bits.

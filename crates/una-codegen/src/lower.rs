@@ -6012,9 +6012,15 @@ impl<'p> Lowerer<'_, 'p, '_> {
         next: Block,
     ) -> Result<Value, CodegenError> {
         // Read once: the tests and the runtime judge the same position (item 3).
-        let position = self.builder.ins().get_stack_pointer(types::I64);
+        let mut position = self.builder.ins().get_stack_pointer(types::I64);
         if enter == "una_rt_enter" {
-            self.check_point(Check::Enter(position), next)?;
+            let ask = self.check_point(Check::Enter(position), next)?;
+            position = self
+                .builder
+                .block_params(ask)
+                .first()
+                .copied()
+                .ok_or_else(|| internal("a call's check point lost its stack position"))?;
         }
         self.call(enter, &[site, position])
     }
@@ -6043,15 +6049,15 @@ impl<'p> Lowerer<'_, 'p, '_> {
         Ok(())
     }
 
-    /// The tests of `check` in place: to `next` when all pass, and else on, in a block where
-    /// nothing has changed and the runtime is called.
-    fn check_point(&mut self, check: Check, next: Block) -> Result<(), CodegenError> {
+    /// The tests of `check` in place: to `next` when all pass, and else on, in the block it gives,
+    /// where nothing has changed and the runtime is called.
+    fn check_point(&mut self, check: Check, next: Block) -> Result<Block, CodegenError> {
         let hot = self.hot()?;
         let ask = self.builder.create_block();
         self.points.extend(self.builder.current_block());
         check_point::emit(&mut self.builder, hot, check, next, ask);
         self.builder.switch_to_block(ask);
-        Ok(())
+        Ok(ask)
     }
 
     /// The address of the thread's record of a check point: read at most once per activation, at
@@ -13936,8 +13942,9 @@ mod tests {
     /// `open` 2, the attention word 5, the depth 4, the stack 3 and 4 (its base is loaded once),
     /// the memory 5, the cancellation 4, and the new depth with the jump 5. Leaving is 8. Those 42
     /// replace the site, the call and the branch of `una_rt_enter` and the call of
-    /// `una_rt_leave`: 38 more on the path a run takes. The two calls are now in cold blocks, of 6
-    /// instructions: 44 more in all. A word entry has 2 fewer, since it shares two constants with
+    /// `una_rt_leave`: 38 more on the path a run takes. The two calls are now in cold blocks, of 5
+    /// instructions, and a third one, of 2, reads the stack position for a test that fails before
+    /// the stack's: 45 more in all. A word entry has 2 fewer, since it shares two constants with
     /// its tagging.
     #[test]
     fn the_raw_call_path_boxes_nothing_p2b() {
@@ -13979,10 +13986,10 @@ mod tests {
             counts,
             [
                 ("add", Abi::Raw, 13, 18, 0),
-                ("twice", Abi::Raw, 56, 62, 0),
-                ("pass", Abi::Raw, 57, 63, 0),
+                ("twice", Abi::Raw, 56, 63, 0),
+                ("pass", Abi::Raw, 57, 64, 0),
                 ("add", Abi::Word, 15, 20, 0),
-                ("twice", Abi::Word, 73, 79, 2),
+                ("twice", Abi::Word, 73, 80, 2),
             ],
             "(name, entry, hot instructions, instructions, boxing instructions)"
         );
@@ -15161,6 +15168,79 @@ mod tests {
                 ),
             ),
         ])
+    }
+
+    /// ADR 0102, amendment of 2026-12-25, item 3: in the optimized code of a call, every path to
+    /// `una_rt_enter` reads the stack pointer once, and passes the value it tested, when it got as
+    /// far as the test of the stack.
+    #[test]
+    fn a_call_passes_the_runtime_the_stack_position_it_tested_3520() {
+        use cranelift_codegen::dominator_tree::DominatorTree;
+        use cranelift_codegen::flowgraph::ControlFlowGraph;
+        use cranelift_codegen::ir::{BlockArg, InstructionData, Opcode};
+
+        let program = raw_calls();
+        for abi in [Abi::Raw, Abi::Word] {
+            let func = lowered_entry(&program, "twice", abi, true).func;
+            let cfg = ControlFlowGraph::with_function(&func);
+            let domtree = DominatorTree::with_function(&func, &cfg);
+            let insts: Vec<_> = func
+                .layout
+                .blocks()
+                .flat_map(|block| {
+                    func.layout
+                        .block_insts(block)
+                        .map(move |inst| (block, inst))
+                })
+                .collect();
+            let reads: Vec<_> = insts
+                .iter()
+                .filter(|&&(_, inst)| func.dfg.insts[inst].opcode() == Opcode::GetStackPointer)
+                .map(|&(block, inst)| (block, func.dfg.first_result(inst)))
+                .collect();
+            let (cold, hot): (Vec<_>, Vec<_>) = reads
+                .into_iter()
+                .partition(|&(block, _)| func.layout.is_cold(block));
+            let (&[(unread, late)], &[(testing, tested)]) = (&cold[..], &hot[..]) else {
+                panic!("{abi:?}: not one read on each side:\n{func}");
+            };
+            // No path that has read the position reaches the cold read.
+            assert!(
+                cfg.pred_iter(unread)
+                    .all(|from| !domtree.block_dominates(testing, from.block)),
+                "{abi:?}: a path reads twice:\n{func}"
+            );
+            // The one call with two arguments in a cold block is `una_rt_enter`'s.
+            let (ask, passed) = insts
+                .iter()
+                .find_map(|&(block, inst)| match func.dfg.insts[inst] {
+                    InstructionData::Call { .. } if func.layout.is_cold(block) => {
+                        let &[_, position] = func.dfg.inst_args(inst) else {
+                            return None;
+                        };
+                        Some((block, func.dfg.resolve_aliases(position)))
+                    }
+                    _ => None,
+                })
+                .unwrap();
+            assert_eq!(func.dfg.block_params(ask), [passed], "{abi:?}:\n{func}");
+            let mut from_tests = 0;
+            for &(block, inst) in &insts {
+                let calls = func.dfg.insts[inst]
+                    .branch_destination(&func.dfg.jump_tables, &func.dfg.exception_tables);
+                for call in calls {
+                    if call.block(&func.dfg.value_lists) != ask {
+                        continue;
+                    }
+                    let expected = if block == unread { late } else { tested };
+                    from_tests += usize::from(block != unread);
+                    let given: Vec<_> = call.args(&func.dfg.value_lists).collect();
+                    assert_eq!(given, [BlockArg::Value(expected)], "{abi:?}:\n{func}");
+                }
+            }
+            // The position against the base, the stack, the memory and the cancellation.
+            assert_eq!(from_tests, 4, "{abi:?}:\n{func}");
+        }
     }
 
     /// ADR 0102, amendment of 2026-12-25, items 6 and 10: in the optimized code of a loop, both
