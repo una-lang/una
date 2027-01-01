@@ -622,3 +622,10 @@ Rule 12's steps keep their content, and each stays its own pull request with the
 1. *Old:* "Before it returns a failure, the callee releases everything it owns, including an owned `edit` argument it took over, as today's lowering releases its owned values on a failure path." *New:* the same sentence, followed by "The arguments of a call that lends one (ADR 0072, amendment for #3387) are not among them: the callee has not taken any at a point where it can still fail or be canceled, and the caller still holds them."
 2. *Old:* "since an argument moves only when the caller never reads it again, including on its failure path (`spec/16 §4` rule 7)." *New:* "since an argument moves only when the caller never reads it again, including on its failure path (`spec/16 §4` rule 7), and a lent argument is taken only where no failure can follow."
 3. *Added at the end:* "An abort after the callee took an argument of a call that lends one has a failure tag of its own, on which the caller stops and reads and releases nothing."
+
+## Amendment: `F64` in direct calls (2026-12-31, #3336)
+
+- Status: Accepted by the Owner on 2027-01-01 (decision 249). The accepted text of this record above this amendment is unchanged; where the two differ, this amendment governs.
+- Rule 7, item 1: "(`int8_t` … `uint64_t`, `bool` as `uint8_t`)" reads "(`int8_t` … `uint64_t`, `bool` as `uint8_t`, and `double` for `F64`, canonical as ADR 0114 rule 6.1 requires)".
+- Rule 4, the box conversion: besides the `I64` and `U64` values outside the tagged range, every boxing of an `F64` allocates, one object of 8 bytes, as the note of 2026-10-16 states.
+- Rule 4, cost: a value that a direct call passes raw, and that both the caller and the callee need as a word, is boxed in each of them. That is one allocation more than passing one word, for an `F64` and for an `I64` or `U64` outside the tagged range. Results, failures, their order and traces do not change.
