@@ -1037,11 +1037,18 @@ impl<'p> Emitter<'p> {
             .flat_map(|m| &m.decls)
             .find_map(|decl| match decl {
                 Decl::Fun(fun) if fun.name == path.name => Some(lower::RawSig {
-                    params: fun.params.iter().map(|(_, ty)| lower::raw_ty(ty)).collect(),
-                    result: lower::raw_ty(&fun.result),
+                    params: fun
+                        .params
+                        .iter()
+                        .map(|(_, ty)| lower::crossing_ty(ty))
+                        .collect(),
+                    result: lower::crossing_ty(&fun.result),
                 }),
                 Decl::Pred { name, params, .. } if *name == path.name => Some(lower::RawSig {
-                    params: params.iter().map(|(_, ty)| lower::raw_ty(ty)).collect(),
+                    params: params
+                        .iter()
+                        .map(|(_, ty)| lower::crossing_ty(ty))
+                        .collect(),
                     result: Some(lower::RawTy::Bool),
                 }),
                 _ => None,

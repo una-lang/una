@@ -27,7 +27,8 @@
 //!   allocates nothing per byte, its hash being the loop's state as its raw 64 bits; and a
 //!   64-bit mixer whose values cross a call, a return, a loop and a join raw;
 //! - a damped oscillator on two `F64`s (ADR 0107 rules 1 and 4 and its note of 2026-10-16,
-//!   #3336), whose intermediate values are computed raw and never boxed;
+//!   #3336), whose loop state and intermediate values are raw and never boxed, and the
+//!   logistic map, whose one raw item is boxed once, after the loop;
 //! - the minimal shapes of #3161 (`at` then `or_else` over a `List[Int]`), #3162 (`==` on
 //!   `Option[U8]`) and an append to a list in a record field across calls (#3026, #3065);
 //! - kernels 2 to 4 of the ADR 0107 amendment of 2026-12-20, item 12: `at` then `or_else` over a
@@ -229,7 +230,7 @@ const BALANCES: &[(&str, i64)] = &[
     ("at_into_generic", 1),
     ("field_append", 1),
     ("field_append_handled", 2),
-    ("f64_step", 4),
+    ("f64_step", 2),
     ("fib", 1),
     ("first_of_int", 1),
     ("hash_u32", 1),
@@ -3979,20 +3980,18 @@ pub main() -> Unit
   @console.print(stepped(SIZE))
 ";
 
-/// ADR 0107 rules 1 and 4 and its note of 2026-10-16 (#3336), the counted measure of ADR 0132
-/// rule 17: [`F64_STEP`] computes its `F64`s raw. Each step made six `una_rt_f64_op` calls,
-/// each allocating its result, and one more for the comparison; now the four values that only
-/// raw operations read are never boxed, the two loop items are unboxed once each
-/// (`una_rt_f64_bits`) and boxed once each (`una_rt_box_f64`), and the comparison reads the
-/// raw value beside the new `x`, with no call.
+/// ADR 0107 rules 1, 4 and 6 and its note of 2026-10-16 (#3336), the counted measure of ADR
+/// 0132 rule 17: [`F64_STEP`] computes its `F64`s raw, and its two loop items stay in float
+/// registers from their constants to the last read, so no step allocates and the one runtime
+/// call of a step is its budget.
 ///
-/// Before #3336, with the `F64` operations on the runtime's path, at 1,000 / 10,000 steps:
-/// 7,016 / 70,016 objects allocated, 24,044 / 240,044 runtime calls, 8,006 / 80,006 calls of
-/// `una_rt_f64_op` and 4,004 / 40,004 of `una_rt_f64_literal`; its balance was 8, since the
-/// runtime keeps each distinct float literal for the whole run, and four of them (`0.25`,
-/// `0.01`, `0.5` and `0.125`) are now raw constants that make no object, so the balance is 4.
+/// With the loop items as words, at 1,000 / 10,000 steps, 2,000 / 20,000 calls of
+/// `una_rt_box_f64` and 3,002 / 30,002 of `una_rt_f64_bits` carried them, and two of
+/// `una_rt_f64_literal` made their first values, which the runtime keeps for the whole run: the
+/// balance was 4, and is 2 without those two objects. Before #3336 the run made 7,016 / 70,016
+/// objects, 24,044 / 240,044 runtime calls and 8,006 / 80,006 calls of `una_rt_f64_op`.
 #[test]
-fn raw_f64_steps_box_only_the_loop_state_3336() {
+fn raw_f64_steps_allocate_nothing_3336() {
     check(&Kernel {
         name: "f64_step",
         source: Source::Shape(F64_STEP),
@@ -4000,19 +3999,16 @@ fn raw_f64_steps_box_only_the_loop_state_3336() {
         output: ["4593677796934060976 419\n", "4593677323968547395 3351\n"],
         counts: [
             &[
-                "objects allocated: 2007",
-                "retains: 2",
-                "releases: 2005",
-                "runtime calls: 8033",
-                "runtime calls to una_rt_box_f64: 2000",
+                "objects allocated: 5",
+                "retains: 0",
+                "releases: 3",
+                "runtime calls: 1025",
                 "runtime calls to una_rt_budget: 1000",
                 "runtime calls to una_rt_console_print: 1",
                 "runtime calls to una_rt_enter: 1",
                 "runtime calls to una_rt_event: 1",
                 "runtime calls to una_rt_event_arg: 1",
                 "runtime calls to una_rt_event_end: 1",
-                "runtime calls to una_rt_f64_bits: 3002",
-                "runtime calls to una_rt_f64_literal: 2",
                 "runtime calls to una_rt_host_instance: 1",
                 "runtime calls to una_rt_int_text: 2",
                 "runtime calls to una_rt_leave: 1",
@@ -4020,27 +4016,23 @@ fn raw_f64_steps_box_only_the_loop_state_3336() {
                 "runtime calls to una_rt_operation_begin: 1",
                 "runtime calls to una_rt_operation_end: 1",
                 "runtime calls to una_rt_poll: 1",
-                "runtime calls to una_rt_release: 2005",
-                "runtime calls to una_rt_retain: 2",
+                "runtime calls to una_rt_release: 3",
                 "runtime calls to una_rt_start: 1",
                 "runtime calls to una_rt_stopped: 4",
                 "runtime calls to una_rt_text_append_owned: 2",
                 "runtime calls to una_rt_text_literal: 2",
             ],
             &[
-                "objects allocated: 20007",
-                "retains: 2",
-                "releases: 20005",
-                "runtime calls: 80033",
-                "runtime calls to una_rt_box_f64: 20000",
+                "objects allocated: 5",
+                "retains: 0",
+                "releases: 3",
+                "runtime calls: 10025",
                 "runtime calls to una_rt_budget: 10000",
                 "runtime calls to una_rt_console_print: 1",
                 "runtime calls to una_rt_enter: 1",
                 "runtime calls to una_rt_event: 1",
                 "runtime calls to una_rt_event_arg: 1",
                 "runtime calls to una_rt_event_end: 1",
-                "runtime calls to una_rt_f64_bits: 30002",
-                "runtime calls to una_rt_f64_literal: 2",
                 "runtime calls to una_rt_host_instance: 1",
                 "runtime calls to una_rt_int_text: 2",
                 "runtime calls to una_rt_leave: 1",
@@ -4048,8 +4040,7 @@ fn raw_f64_steps_box_only_the_loop_state_3336() {
                 "runtime calls to una_rt_operation_begin: 1",
                 "runtime calls to una_rt_operation_end: 1",
                 "runtime calls to una_rt_poll: 1",
-                "runtime calls to una_rt_release: 20005",
-                "runtime calls to una_rt_retain: 2",
+                "runtime calls to una_rt_release: 3",
                 "runtime calls to una_rt_start: 1",
                 "runtime calls to una_rt_stopped: 4",
                 "runtime calls to una_rt_text_append_owned: 2",
@@ -4057,4 +4048,74 @@ fn raw_f64_steps_box_only_the_loop_state_3336() {
             ],
         ],
     });
+}
+
+/// The logistic map (#3336): one `F64` carried through a loop, returned to `main` and printed.
+const F64_LOOP: &str = "module main
+
+--- The logistic map from 0.5, `n` times.
+iterated(n: Int) -> F64
+  requires n >= 0
+=
+  var x = 0.5
+  for i in 0..<n
+    x = 3.7 * x * (1.0 - x)
+  x
+
+pub main() -> Unit
+  uses @console: Console[print]
+=
+  const r = iterated(SIZE)
+  @console.print(\"{r}\")
+";
+
+/// ADR 0107 rule 6 (#3336), and the scaling test of a raw `F64` in a loop's state (una
+/// CLAUDE.md, Performance): in [`F64_LOOP`] every read of `x` in the loop computes on it, so the
+/// state is raw from its constant to the exit. The one word use, the text of the result, makes
+/// one boxing (`una_rt_box_f64`) at every size, where a state of words made one at each
+/// iteration; the text itself is one `una_rt_f64_op`. An iteration's one runtime call is its budget.
+#[test]
+fn a_raw_f64_loop_boxes_its_result_once_3336() {
+    let kernel = Kernel {
+        name: "f64_loop",
+        source: Source::Shape(F64_LOOP),
+        sizes: [0, 0],
+        output: ["", ""],
+        counts: [&[], &[]],
+    };
+    let mut fixed = Vec::new();
+    for (size, printed) in [
+        (1_000_usize, "0.7509227861730349"),
+        (10_000, "0.9036931305609694"),
+        (100_000, "0.9203768694495417"),
+    ] {
+        let (output, report) = run(&kernel, size);
+        assert_eq!(output, format!("{printed}\n"), "at {size}");
+        if !cfg!(debug_assertions) {
+            assert!(
+                report.is_empty(),
+                "a release runtime reported counts: {report:?}"
+            );
+            continue;
+        }
+        let iterations = i64::try_from(size).unwrap();
+        // The boxing of the result, and its text.
+        for entry in ["una_rt_box_f64", "una_rt_f64_op"] {
+            assert_eq!(called(&report, entry), 1, "{entry} at {size}: {report:#?}");
+        }
+        for entry in ["una_rt_f64_bits", "una_rt_f64_literal"] {
+            assert_eq!(called(&report, entry), 0, "{entry} at {size}: {report:#?}");
+        }
+        assert_eq!(called(&report, "una_rt_budget"), iterations, "{report:#?}");
+        fixed.push((
+            count(&report, "objects allocated"),
+            count(&report, "retains"),
+            count(&report, "releases"),
+            count(&report, "runtime calls") - iterations,
+        ));
+    }
+    assert!(
+        fixed.windows(2).all(|pair| pair[0] == pair[1]),
+        "(objects, retains, releases, other runtime calls) by size: {fixed:?}"
+    );
 }
