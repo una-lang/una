@@ -976,9 +976,18 @@ fn tagged_int(value: &BigInt) -> Option<i64> {
     }
 }
 
+#[cfg(test)]
+thread_local! {
+    /// The calls of [`int_word`] on this thread, which shows the tests the results that came
+    /// through a big integer.
+    static BIG_RESULTS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
 /// The word of an integer: tagged when it fits, else a new handle. The normalizing constructor
 /// of EL-2a (ADR 0112 §2): the only maker of an `Object::Int`.
 pub fn int_word(value: &BigInt) -> i64 {
+    #[cfg(test)]
+    BIG_RESULTS.with(|count| count.set(count.get() + 1));
     match tagged_int(value) {
         Some(word) => word,
         None => alloc(Object::Int(value.clone())),
@@ -4440,9 +4449,18 @@ pub fn fixed(op: i64, int: i64, a: i64, b: i64) -> i64 {
     }
 }
 
-/// The length of a list, as an `Int` word.
+/// The `Int` word of a length, made without a big integer: no list or map has as many entries as
+/// a tagged word can count, and one that did would take the path of [`int_word`]. O(1) (#3609).
+fn len_word(len: usize) -> i64 {
+    match i64::try_from(len) {
+        Ok(len) if len <= SMALL_MAX => (len << 1) | 1,
+        _ => int_word(&BigInt::from(len)),
+    }
+}
+
+/// The length of a list, as an `Int` word: O(1).
 pub fn list_len(xs: i64) -> i64 {
-    int_word(&BigInt::from(count(xs)))
+    len_word(with(xs, |object| object.cells().len()).unwrap_or(0))
 }
 
 // ----- maps (`spec/21`) -----
@@ -4540,8 +4558,7 @@ fn map_copy(map: i64) -> i64 {
 
 /// `m.len`: O(1).
 pub fn map_len(map: i64) -> i64 {
-    let len = with_map(map, BTreeMap::len).unwrap_or(0);
-    int_word(&BigInt::from(len))
+    len_word(with_map(map, BTreeMap::len).unwrap_or(0))
 }
 
 /// `m.has(key: k)`: 1 or 0, O(log n).
@@ -7105,6 +7122,36 @@ mod tests {
             );
             assert_eq!(map_len(map), n(i64::from(k)));
             release(map);
+        }
+    }
+
+    /// #3609: the length of a list and of a map comes without a big integer, and a length no
+    /// tagged word holds would still come through one.
+    #[test]
+    fn a_length_is_made_without_a_big_integer_3609() {
+        let (xs, map) = (list(), map_empty());
+        for len in 0..4_i64 {
+            let expected = n(len);
+            let before = BIG_RESULTS.with(std::cell::Cell::get);
+            assert_eq!(list_len(xs), expected);
+            assert_eq!(map_len(map), expected);
+            assert_eq!(BIG_RESULTS.with(std::cell::Cell::get), before, "{len}");
+            push(xs, n(7));
+            map_insert(map, n(len), n(7));
+        }
+        // An object with no cells has length 0, as before.
+        let text = text_word("not a list".to_owned());
+        assert_eq!(list_len(text), n(0));
+        let greatest = usize::try_from(SMALL_MAX).unwrap();
+        for len in [greatest - 1, greatest, greatest + 1, usize::MAX] {
+            let (word, expected) = (len_word(len), int_word(&BigInt::from(len)));
+            assert_eq!(int_value(word), BigInt::from(len));
+            assert_eq!(word & 1, expected & 1, "{len}");
+            release(word);
+            release(expected);
+        }
+        for word in [xs, map, text] {
+            release(word);
         }
     }
 
