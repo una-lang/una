@@ -224,6 +224,8 @@ fn check_balance(name: &str, source: &str, code: i32, output: &str, counts: &[&s
     // #3444 moved the counts once: an interpolation of three parts or more makes its text in
     // one call, from a list of its parts, with no intermediate text (fewer objects, a list and
     // a push per part more); the balance of objects, retains and releases is unchanged.
+    // #3378 moved them once more: a loop's state moves to the next iteration, so 54 values pass
+    // on without a retain and a release; the balance is again unchanged.
     assert!(
         report == counts,
         "{name}: the counts are not the pinned ones, which the failure paths before #3345 \
@@ -382,9 +384,9 @@ fn failure_paths_release_each_owned_value_once_3345() {
         &[
             "lists, maps and texts copied: 8",
             "objects allocated: 293",
-            "retains: 243",
-            "releases: 525",
-            "runtime calls: 1793",
+            "retains: 189",
+            "releases: 471",
+            "runtime calls: 1685",
             "runtime calls to una_rt_append_owned: 47",
             "runtime calls to una_rt_budget: 45",
             "runtime calls to una_rt_closure: 8",
@@ -411,8 +413,8 @@ fn failure_paths_release_each_owned_value_once_3345() {
             "runtime calls to una_rt_operation_end: 5",
             "runtime calls to una_rt_poll: 5",
             "runtime calls to una_rt_push: 223",
-            "runtime calls to una_rt_release: 368",
-            "runtime calls to una_rt_retain: 90",
+            "runtime calls to una_rt_release: 314",
+            "runtime calls to una_rt_retain: 36",
             "runtime calls to una_rt_start: 1",
             "runtime calls to una_rt_stopped: 88",
             "runtime calls to una_rt_tag: 31",
