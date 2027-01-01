@@ -24,8 +24,8 @@
 //!   call no `una_rt_int_div` nor `una_rt_int_mod`;
 //! - since #3320 (ADR 0107 rules 1 and 4), `I64` and `U64` raw: k1, k5, k6, k6c and k7 call no
 //!   `una_rt_fixed`, their `I64` and `U64` methods being inline, and k2 (FNV-1a over 64 bits)
-//!   allocates half as much, a hash past the tagged range being boxed once per byte as the
-//!   loop's state, not by each of its two methods;
+//!   allocates nothing per byte, its hash being the loop's state as its raw 64 bits; and a
+//!   64-bit mixer whose values cross a call, a return, a loop and a join raw;
 //! - a damped oscillator on two `F64`s (ADR 0107 rules 1 and 4 and its note of 2026-10-16,
 //!   #3336), whose intermediate values are computed raw and never boxed;
 //! - the minimal shapes of #3161 (`at` then `or_else` over a `List[Int]`), #3162 (`==` on
@@ -235,7 +235,7 @@ const BALANCES: &[(&str, i64)] = &[
     ("hash_u32", 1),
     ("join_failing_arm", 7),
     ("k1", 1),
-    ("k2", 2),
+    ("k2", 1),
     ("k3", 2),
     ("k5", 4),
     ("k6", 1),
@@ -611,11 +611,11 @@ fn adr_0107_k1() {
 }
 
 // Re-pinned by #3320: no `una_rt_fixed` call, and the `U64` hash, past the tagged range about
-// three times in four, boxed (`una_rt_box_u64`) once per byte as the loop's state, where it was
-// allocated by each of its two methods: allocations halve. Since #3378 no iteration retains a
-// word. The two retains, at every size, stand outside the loops, each with its release: the
-// literal that `h` starts from, which the runtime keeps and the second loop takes a reference to,
-// and the text of `h`, which `"{h}"`, an interpolation of one part, answers as its result.
+// three times in four, is the loop's state as its raw 64 bits, from a raw constant: it is
+// never boxed nor unboxed in the loop, and its start is no object of the runtime. It is boxed
+// once (`una_rt_box_u64`), for its text, when its last value lies past the tagged range, as at
+// the first size and not at the second. The one retain, at every size, is that of the text of
+// `h`, which `"{h}"`, an interpolation of one part, answers as its result.
 #[test]
 fn adr_0107_k2() {
     check(&Kernel {
@@ -630,12 +630,12 @@ fn adr_0107_k2() {
         output: ["14179590954923099957\n", "810539083506514661\n"],
         counts: [
             &[
-                "objects allocated: 753",
-                "retains: 2",
-                "releases: 753",
-                "runtime calls: 7017",
+                "objects allocated: 5",
+                "retains: 1",
+                "releases: 5",
+                "runtime calls: 4024",
                 "runtime calls to una_rt_append_owned: 1000",
-                "runtime calls to una_rt_box_u64: 748",
+                "runtime calls to una_rt_box_u64: 1",
                 "runtime calls to una_rt_budget: 2000",
                 "runtime calls to una_rt_console_print: 1",
                 "runtime calls to una_rt_count: 1",
@@ -644,28 +644,24 @@ fn adr_0107_k2() {
                 "runtime calls to una_rt_event_end: 1",
                 "runtime calls to una_rt_field: 1000",
                 "runtime calls to una_rt_host_instance: 1",
-                "runtime calls to una_rt_int_bits: 748",
-                "runtime calls to una_rt_int_fits: 748",
-                "runtime calls to una_rt_int_literal: 1",
                 "runtime calls to una_rt_int_text: 1",
                 "runtime calls to una_rt_list: 1",
                 "runtime calls to una_rt_op_code: 1",
                 "runtime calls to una_rt_operation_begin: 1",
                 "runtime calls to una_rt_operation_end: 1",
                 "runtime calls to una_rt_poll: 1",
-                "runtime calls to una_rt_release: 753",
-                "runtime calls to una_rt_retain: 2",
+                "runtime calls to una_rt_release: 5",
+                "runtime calls to una_rt_retain: 1",
                 "runtime calls to una_rt_start: 1",
                 "runtime calls to una_rt_stopped: 3",
                 "runtime calls to una_rt_text_literal: 1",
             ],
             &[
-                "objects allocated: 7525",
-                "retains: 2",
-                "releases: 7525",
-                "runtime calls: 70107",
+                "objects allocated: 4",
+                "retains: 1",
+                "releases: 4",
+                "runtime calls: 40022",
                 "runtime calls to una_rt_append_owned: 10000",
-                "runtime calls to una_rt_box_u64: 7520",
                 "runtime calls to una_rt_budget: 20000",
                 "runtime calls to una_rt_console_print: 1",
                 "runtime calls to una_rt_count: 1",
@@ -674,17 +670,14 @@ fn adr_0107_k2() {
                 "runtime calls to una_rt_event_end: 1",
                 "runtime calls to una_rt_field: 10000",
                 "runtime calls to una_rt_host_instance: 1",
-                "runtime calls to una_rt_int_bits: 7521",
-                "runtime calls to una_rt_int_fits: 7521",
-                "runtime calls to una_rt_int_literal: 1",
                 "runtime calls to una_rt_int_text: 1",
                 "runtime calls to una_rt_list: 1",
                 "runtime calls to una_rt_op_code: 1",
                 "runtime calls to una_rt_operation_begin: 1",
                 "runtime calls to una_rt_operation_end: 1",
                 "runtime calls to una_rt_poll: 1",
-                "runtime calls to una_rt_release: 7525",
-                "runtime calls to una_rt_retain: 2",
+                "runtime calls to una_rt_release: 4",
+                "runtime calls to una_rt_retain: 1",
                 "runtime calls to una_rt_start: 1",
                 "runtime calls to una_rt_stopped: 3",
                 "runtime calls to una_rt_text_literal: 1",
@@ -3748,6 +3741,92 @@ fn raw_division_calls_no_runtime_function_3352() {
             ],
         ],
     });
+}
+
+/// A 64-bit mixer (#3320): each iteration steps a `U64` counter, folds its two halves of the
+/// range through an `if`, and passes the loop's state to `mix` and its result back.
+const RAW_CALLS_U64: &str = "module main
+
+--- One step of a 64-bit mixer.
+mix(h: U64, k: U64) -> U64 = h.bit_xor(mask: k).wrapping_mul(by: 1099511628211)
+
+--- The mixer after `n` steps.
+mixed(n: Int) -> U64
+  requires n >= 0
+=
+  var h: U64 = 14695981039346656037
+  var step: U64 = 1
+  for i in 0..<n
+    step = step.wrapping_add(by: 11400714819323198485)
+    const k: U64 = if step > 9223372036854775808 then step else step.bit_xor(mask: 18446744073709551615)
+    h = mix(h, k: k)
+  h
+
+pub main() -> Unit
+  uses @console: Console[print]
+=
+  @console.print(\"{mixed(SIZE)}\")
+";
+
+/// ADR 0107 rules 1, 4, 6 and 7 (#3320), and the scaling test of raw 64-bit crossings (una
+/// CLAUDE.md, Performance): in [`RAW_CALLS_U64`] the `U64` loop state, the value of the `if`,
+/// and the arguments and the result of `mix`, most of them past the tagged range, are never
+/// boxed nor unboxed. At 1,000, 10,000 and 100,000 iterations the run makes as many objects,
+/// retains and releases, but for the one box of the printed result when it lies past the
+/// tagged range, and an iteration's runtime calls are its budget and the enter and the leave of
+/// its call.
+#[test]
+fn raw_64_bit_values_cross_calls_loops_and_joins_with_no_allocation_3320() {
+    let kernel = Kernel {
+        name: "raw_calls_u64",
+        source: Source::Shape(RAW_CALLS_U64),
+        sizes: [0, 0],
+        output: ["", ""],
+        counts: [&[], &[]],
+    };
+    let mut fixed = Vec::new();
+    for (size, mixed) in [
+        (1_000_usize, 7_547_595_393_634_851_973_u64),
+        (10_000, 10_549_872_383_264_953_373),
+        (100_000, 10_641_256_434_529_016_138),
+    ] {
+        let (output, report) = run(&kernel, size);
+        assert_eq!(output, format!("{mixed}\n"), "at {size}");
+        if !cfg!(debug_assertions) {
+            assert!(
+                report.is_empty(),
+                "a release runtime reported counts: {report:?}"
+            );
+            continue;
+        }
+        let iterations = i64::try_from(size).unwrap();
+        // The one box of the result, which its text reads: an object, its call and its release.
+        let boxed = i64::from(mixed >= 1 << 62);
+        assert_eq!(called(&report, "una_rt_box_u64"), boxed, "{report:#?}");
+        for entry in [
+            "una_rt_int_bits",
+            "una_rt_int_fits",
+            "una_rt_int_literal",
+            "una_rt_fixed",
+        ] {
+            assert_eq!(called(&report, entry), 0, "{entry} at {size}: {report:#?}");
+        }
+        assert_eq!(called(&report, "una_rt_budget"), iterations, "{report:#?}");
+        // `mix` once per iteration, and `mixed` once.
+        for entry in ["una_rt_enter", "una_rt_leave"] {
+            assert_eq!(called(&report, entry), iterations + 1, "{report:#?}");
+        }
+        fixed.push((
+            count(&report, "objects allocated") - boxed,
+            count(&report, "retains"),
+            count(&report, "releases") - boxed,
+            count(&report, "runtime calls") - 3 * iterations - 2 * boxed,
+        ));
+    }
+    assert!(
+        fixed.windows(2).all(|pair| pair[0] == pair[1]),
+        "(objects, retains, releases, other runtime calls) by size: {fixed:?}"
+    );
 }
 
 /// A damped oscillator stepped `n` times on two `F64`s, the loop's state, with the

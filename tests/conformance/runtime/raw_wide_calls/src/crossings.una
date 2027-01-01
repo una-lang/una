@@ -1,0 +1,417 @@
+-- test: direct calls, returns, loop state and joins pass `I64` and `U64` values raw outside `exact` code (ADR 0107 rules 1, 4, 6 and 7, #3320) and keep the interpreter's results on both sides of the tagged range, at -2^62, 2^62 and the edges of each type: recursion, a raw result chained into the next raw argument, functions used as values, generic and constrained generic callees, an `edit` parameter, failures whose payload is a raw parameter and failures that leave raw and boxed values alive, a closure and tasks that capture a raw parameter and a raw result, two raw items that change places, a raw item beside a list and one that a word use reads, `skip` and `stop`, `for until`, `for ever` with and without `on stop` and failing, an `if` that updates raw items, `if` and `when` values from raw values, literals and nested branches, a conversion between the two types whose source, a parameter or a raw local, is read again in both directions (#3611), a raw parameter that word uses read, a reflect predicate and `checked` computing past `U64`, raw results whose tail is a handled call, a call under `within`, a `first of` block or a matched `attempt`, and a `skip` out of a `tasks` block, in both engines
+-- spec: spec/16 §4, §5; spec/18 §7
+-- grant: console
+-- expect: run-output "gcd: 6148914691236517205 4611686018427387904 18446744073709551615 0"
+-- expect: run-output "climb: 1 13835058055282163712 18446744073709551615"
+-- expect: run-output "chain: [9223372036854775805, -4611686018427387908, -4611686018427387907, -4611686018427387906, -4, -3, 4611686018427387900, 4611686018427387901, 9223372036854775804]"
+-- expect: run-output "values: [9223372036854775807, -4611686018427387906, -4611686018427387905, -4611686018427387904, -2, -1, 4611686018427387902, 4611686018427387903, 9223372036854775806]"
+-- expect: run-output "each: -4611686018427387904"
+-- expect: run-output "generic: 18446744073709551615 9223372036854775808 18446744073709551615 4611686018427387904"
+-- expect: run-output "edit: 4611686018427387904 1 4611686018427387903"
+-- expect: run-output "failures: below -9223372036854775808 ok 9223372036854775807 below -4611686018427387905 ok 4611686018427387904"
+-- expect: run-output "guarded: ok 9223372036854775808 over 9223372036854775809 ok 0 ok 0"
+-- expect: run-output "captured: 13835058055282163712 13835058055282163713 13835058055282163712 4611686018427387902 4611686018427387903 4611686018427387902"
+-- expect: run-output "fib: 2880067194370816120 12200160415121876738 1293530146158671551 17323038258947941269"
+-- expect: run-output "mixed: [12638153115695167455, 590684067820433389, 15658191375538532279] 13835058055282163712"
+-- expect: run-output "exits: 9223372036854775807 9223372036854775808 4611686018427387903"
+-- expect: run-output "branches: 0 -4611686018427387903 4611686018427388999"
+-- expect: run-output "until: 18446744073709551615 4611686018427387936 1 4611686018427387904"
+-- expect: run-output "ever: 6 9223372036854775808 stopped 9223372036854775808"
+-- expect: run-output "ever plain: 16366721827543756165"
+-- expect: run-output "ever failed: 4611686018427387904 refused"
+-- expect: run-output "ever result: false"
+-- expect: run-output "joins: 9223372036854775806 9223372036854775811 4611686018427387909 13835058055282163712 9223372036854775808 1 4611686018427387907 3 1"
+-- expect: run-output "when: 13835058055282163711 18446744073709551615"
+-- expect: run-output "turned: 1 1 18446744073709551615"
+-- expect: run-output "local sources: 1 1 15 -7 -9 4611686018427387895 9223372036854775798 0"
+-- expect: run-output "spread: [18446744073709551615, 0, 18446744073709551615] [4611686018427387903, 4611686018427387904, 4611686018427387903] [1, 2, 1]"
+-- expect: run-output "exact: true false 1 0"
+-- expect: run-output "tails: 6 9223372036854775817 9223372036854775809 9223372036854775817 9223372036854775807 4611686018427387905 9223372036854775817"
+-- expect: run-output "tasks: 13835058055282163712 1"
+module crossings
+
+import std.time (second)
+
+pub kind Edge = Below(value: I64) | Over(value: U64) | Refused
+
+pub kind Tone = Low | Mid | High(level: U64)
+
+--- The greatest common divisor of `a` and `b`, by recursion on raw parameters.
+gcd(a: U64, b: U64) -> U64 = if b == 0 then a else if a >= b then gcd(a - b, b: b) else gcd(b, b: a)
+
+--- `acc` plus `n` times 2^62, wrapping, by recursion `n` deep.
+climb(n: U16, acc: U64) -> U64 = if n == 0 then acc else climb(n - 1,
+  acc: acc.wrapping_add(by: 4611686018427387904)
+)
+
+--- `x - 1`, wrapping.
+back(x: I64) -> I64 = x.wrapping_sub(by: 1)
+
+--- The raw result of each call is the raw argument of the next.
+back_three(x: I64) -> I64 = back(back(back(x)))
+
+--- A raw argument from a list's item, a raw result into a loop's state.
+folded(xs: List[I64]) -> I64
+=
+  var acc: I64 = 0
+  for x in xs
+    acc = acc.bit_xor(mask: back(x))
+  acc
+
+--- `x` through generic code.
+id[T](x: T) -> T = x
+
+--- `x` when `first`, else `y`, through generic code.
+pick[T](x: T, y: T, first: Bool) -> T = if first then x else y
+
+--- The greater of `a` and `b`, through the type descriptor of `T`.
+larger[T: Ord](a: T, b: T) -> T = if a < b then b else a
+
+--- `x` grown by `by`, kept in `x`: an `edit` parameter beside a raw one.
+bump(edit x: U64, by: U64) -> Unit
+=
+  x = x.wrapping_add(by: by)
+  unit
+
+--- Fails with the raw parameter `x` as its payload when it is negative.
+checked_below(x: I64) -> I64
+  fails Edge
+=
+  if x < 0 then fail Below(value: x) else x
+
+--- Fails with the raw parameter `x` as its payload past 2^63.
+checked_over(x: U64) -> U64
+  fails Edge
+=
+  if x > 9223372036854775808 then fail Over(value: x) else x
+
+--- A failure that leaves with raw values, a boxed parameter and a list alive.
+guarded(x: U64) -> U64
+  fails Edge
+=
+  const kept: List[U64] = [x, x.bit_not()]
+  const r = x.wrapping_add(by: 1)
+  const passed = checked_over(r)
+    if error pass
+  passed.bit_xor(mask: kept.at(index: 1).or_else(default: 0))
+
+--- The variant and payload of a failure.
+shown(e: Edge) -> Text
+=
+  when e
+    is Below(value) -> "below {value}"
+    is Over(value) -> "over {value}"
+    is Refused -> "refused"
+
+shown_i64(r: Result[I64, Edge]) -> Text
+=
+  when r
+    is Ok(v) -> "ok {v}"
+    is Err(e) -> shown(e)
+
+shown_u64(r: Result[U64, Edge]) -> Text
+=
+  when r
+    is Ok(v) -> "ok {v}"
+    is Err(e) -> shown(e)
+
+--- `x + 2^62`, wrapping.
+lift(x: U64) -> U64 = x.wrapping_add(by: 4611686018427387904)
+
+--- A closure and two tasks that capture a raw parameter and a raw result.
+captured(x: U64) -> Text
+=
+  const y = lift(x)
+  const add = fn(k: U64) -> k.wrapping_add(by: x).wrapping_add(by: y)
+  together
+    const a = add(1)
+    const b = x.wrapping_add(by: y)
+  "{add(0)} {a} {b}"
+
+--- Two raw items that change places at every iteration.
+fib(n: Int) -> U64
+=
+  var a: U64 = 0
+  var b: U64 = 1
+  for i in 0..<n
+    const before = a
+    a = b
+    b = before.wrapping_add(by: b)
+  a
+
+--- An item that a word use reads, beside a list and a raw item.
+mixed(n: Int) -> Text
+=
+  var h: U64 = 14695981039346656037
+  var xs: List[U64] = []
+  var count: U64 = 0
+  for i in 0..<n
+    h = h.wrapping_mul(by: 1099511628211)
+    xs = xs.append(item: h)
+    count = lift(count)
+  "{xs} {count}"
+
+--- `skip` and `stop` that carry raw items.
+exits(xs: List[I64]) -> Text
+=
+  var kept: I64 = 0
+  var seen: U64 = 0
+  var sum: I64 = 0
+  for x in xs
+    seen = lift(seen)
+    if x == 0
+      skip
+    if x == 7
+      stop
+    kept = x
+    sum = sum.wrapping_add(by: x)
+  "{kept} {seen} {sum}"
+
+--- An `if` that updates raw items at the end of the body.
+branches(xs: List[I64]) -> Text
+=
+  var hi: I64 = 0
+  var lo: I64 = 0
+  var mark: U64 = 4611686018427387904
+  for x in xs
+    mark = mark.wrapping_add(by: 1)
+    if x > 0
+      hi = hi.bit_xor(mask: x)
+    else
+      lo = lo.bit_xor(mask: x)
+      mark = mark.wrapping_mul(by: 3)
+  "{hi} {lo} {mark}"
+
+--- `for until` whose condition reads a raw item.
+until(limit: U64) -> Text
+=
+  var sum: U64 = 1
+  var rounds: U64 = 4611686018427387904
+  var left: Nat = 100
+  for until sum >= limit or left == 0 decreases left
+    sum = sum.wrapping_mul(by: 4).bit_or(mask: 3)
+    rounds = rounds.wrapping_add(by: 1)
+    left = left - 1
+  "{sum} {rounds}"
+
+--- `for ever` with `on stop`, which reads its 64-bit items.
+forever() -> Text
+  diverges
+=
+  var k: U64 = 0
+  var sum: U64 = 0
+  var note = ""
+  for ever
+    stop when k == 6
+    k = k.wrapping_add(by: 1)
+    sum = lift(sum)
+  on stop
+    note = "stopped {sum}"
+  "{k} {sum} {note}"
+
+--- `for ever` without `on stop`: the raw result of a raw item.
+plain() -> U64
+  diverges
+=
+  var h: U64 = 1
+  for ever
+    stop when h > 9223372036854775808
+    h = h.wrapping_mul(by: 5)
+  h
+
+--- `for ever` whose body fails: `on stop` has the state from before the loop.
+ever_failing() -> Text
+  uses @console: Console[print]
+  fails Edge
+  diverges
+=
+  var k: U64 = 4611686018427387904
+  var note = "none"
+  for ever
+    const next = checked_over(lift(k))
+      if error pass
+    k = next
+  on stop
+    note = "refused"
+    @console.print("ever failed: {k} {note}")
+  "{k} {note}"
+
+--- The values of `if`s: raw values, parameters, literals and nested branches.
+joins(x: U64, flag: Bool) -> Text
+=
+  const r = x.wrapping_add(by: 1)
+  const picked: U64 = if flag then r else x
+  const literal: U64 = if flag then 18446744073709551615 else 4611686018427387904
+  const deep: U64 = if picked > 9223372036854775808 then (if flag then picked.wrapping_mul(by: 3) else 0) else picked
+  const word: U64 = if flag then 4611686018427387909 else 1
+  "{picked.bit_xor(mask: literal)} {deep} {word}"
+
+--- A `when` whose value is raw, in a loop's body, before more of the body.
+tones(ts: List[Tone]) -> Text
+=
+  var sum: U64 = 0
+  var top: U64 = 0
+  for t in ts
+    const v: U64 = when t
+      is High(level) -> level
+      is Mid -> 4611686018427387904
+      is Low -> 0
+    sum = sum.wrapping_add(by: v)
+    top = if v > top then v else top
+  "{sum} {top}"
+
+--- A conversion to `I64` whose source is read again, both raw.
+turned(x: U64) -> U64
+  requires x <= 9223372036854775807
+=
+  const y = x.to_i64()
+  const z = x.wrapping_add(by: 1)
+  const q = y.wrapping_sub(by: 1)
+  if q < 0 then z else z.bit_xor(mask: x)
+
+--- A conversion to `I64` whose source, a raw local, is read again.
+local_to_i64(x: U64) -> U64
+=
+  const a = x.bit_and(mask: 255)
+  const y = a.to_i64()
+  const z = a.wrapping_add(by: 1)
+  const q = y.wrapping_sub(by: 1)
+  if q < 0 then z else z.bit_xor(mask: a)
+
+--- A conversion to `U64` whose source, a raw local, is read again.
+local_to_u64(x: I64) -> I64
+=
+  const a = x.wrapping_add(by: 1)
+  if a < 0
+    0
+  else
+    const y = a.to_u64()
+    const z = a.wrapping_sub(by: 9)
+    const q = y.wrapping_add(by: 1)
+    if q > 4611686018427387904 then z else z.bit_xor(mask: a)
+
+--- A raw parameter that word uses read twice, and a raw one once.
+spread(x: U64) -> List[U64] = [x, x.wrapping_add(by: 1), x]
+
+--- Exact code computes past `U64`.
+predicate reflect doubled(x: U64) -> Bool = x * 2 > 18446744073709551615
+
+--- `checked` over a raw parameter: its predicate is exact.
+gate(x: U64) -> U64
+  fails Edge
+=
+  checked(x, it * 2 > 18446744073709551615) else fail Refused
+
+--- 1 for a value, 0 for a failure.
+counted(r: Result[U64, Edge]) -> Int
+=
+  when r
+    is Ok(v) -> 1
+    is Err(e) -> 0
+
+--- `x + 1`, wrapping, failing past 2^63.
+risky(x: U64) -> U64
+  fails Edge
+=
+  if x > 9223372036854775808 then fail Refused else x.wrapping_add(by: 1)
+
+--- A raw result whose tail is a handled call, with a list alive across it.
+handled(x: U64) -> U64
+=
+  const xs: List[U64] = [x, 9223372036854775817]
+  risky(x)
+    if error use xs.at(index: 1).or_else(default: 0)
+
+--- A raw result whose tail is a call under `within`, with a list alive across it.
+timed(x: U64) -> U64
+=
+  const xs: List[U64] = [x, 9223372036854775817]
+  risky(x) within 10 * second
+    if error use xs.at(index: 1).or_else(default: 0)
+
+--- A raw result whose tail is a `first of` block of tasks.
+raced(x: I64) -> I64
+=
+  first of
+    back(x)
+    back(x)
+
+--- A raw result whose tail is the value of an `attempt`, matched.
+attempted(x: U64) -> U64
+=
+  const xs: List[U64] = [9223372036854775817]
+  const r = attempt risky(x)
+  when r
+    is Ok(v) -> v
+    is Err(e) -> xs.at(index: 0).or_else(default: 0)
+
+--- Does nothing.
+noop() -> Unit = unit
+
+--- A `skip` out of a `tasks` block, carrying raw items.
+skipping(n: Int) -> Text
+=
+  var ran: U64 = 0
+  var skipped: U64 = 0
+  for i in 0..<n
+    ran = lift(ran)
+    tasks
+      start noop()
+      if i == 1
+        skipped = skipped.wrapping_add(by: 1)
+        skip
+    skipped = skipped.wrapping_add(by: 9223372036854775808)
+  "{ran} {skipped}"
+
+pub main() -> Unit
+  uses @console: Console[print]
+  diverges
+=
+  @console.print("gcd: {gcd(18446744073709551615, b: 6148914691236517205)} {gcd(13835058055282163712, b: 4611686018427387904)} {gcd(0, b: 18446744073709551615)} {gcd(0, b: 0)}")
+  @console.print("climb: {climb(200, acc: 1)} {climb(3, acc: 0)} {climb(0, acc: 18446744073709551615)}")
+  const edges: List[I64] = [-9223372036854775808, -4611686018427387905, -4611686018427387904,
+    -4611686018427387903, -1, 0, 4611686018427387903, 4611686018427387904, 9223372036854775807
+  ]
+  @console.print("chain: {edges.map(each: back_three)}")
+  @console.print("values: {edges.map(each: back)}")
+  @console.print("each: {folded(edges)}")
+  const top: U64 = 18446744073709551615
+  const half: U64 = 9223372036854775808
+  @console.print("generic: {id(top)} {pick(top, y: half, first: false)} {larger(half, b: top)} {id(lift(0))}")
+  var n: U64 = 4611686018427387903
+  bump(edit n, by: 1)
+  var m: U64 = 18446744073709551615
+  bump(edit m, by: 2)
+  var k = lift(0)
+  bump(edit k, by: top)
+  @console.print("edit: {n} {m} {k}")
+  const f1 = attempt checked_below(-9223372036854775808)
+  const f2 = attempt checked_below(9223372036854775807)
+  const f3 = attempt checked_below(-4611686018427387905)
+  const f4 = attempt checked_below(4611686018427387904)
+  @console.print("failures: {shown_i64(f1)} {shown_i64(f2)} {shown_i64(f3)} {shown_i64(f4)}")
+  const g1 = attempt guarded(4611686018427387903)
+  const g2 = attempt guarded(half)
+  const g3 = attempt guarded(top)
+  const g4 = attempt guarded(9223372036854775807)
+  @console.print("guarded: {shown_u64(g1)} {shown_u64(g2)} {shown_u64(g3)} {shown_u64(g4)}")
+  @console.print("captured: {captured(4611686018427387904)} {captured(top)}")
+  @console.print("fib: {fib(90)} {fib(93)} {fib(94)} {fib(200)}")
+  @console.print("mixed: {mixed(3)}")
+  @console.print("exits: {exits([4611686018427387904, 0, -9223372036854775808, 0, 9223372036854775807, 7, 5])}")
+  @console.print("branches: {branches(edges)}")
+  @console.print("until: {until(half)} {until(1)}")
+  @console.print("ever: {forever()}")
+  @console.print("ever plain: {plain()}")
+  const failed = attempt ever_failing()
+  @console.print("ever result: {failed.is_ok()}")
+  @console.print("joins: {joins(half, flag: true)} {joins(half, flag: false)} {joins(3, flag: false)}")
+  @console.print("when: {tones([High(level: top), Mid, Low, High(level: half)])}")
+  @console.print("turned: {turned(0)} {turned(4611686018427387904)} {turned(9223372036854775807)}")
+  @console.print("local sources: {local_to_i64(0)} {local_to_i64(4611686018427387904)} {local_to_i64(7)} {local_to_u64(0)} {local_to_u64(7)} {local_to_u64(4611686018427387903)} {local_to_u64(9223372036854775806)} {local_to_u64(9223372036854775807)}")
+  @console.print("spread: {spread(top)} {spread(4611686018427387903)} {spread(1)}")
+  const admitted = attempt gate(top)
+  const rejected = attempt gate(1)
+  @console.print("exact: {doubled(top)} {doubled(1)} {counted(admitted)} {counted(rejected)}")
+  @console.print("tails: {handled(5)} {handled(top)} {timed(half)} {timed(top)} {raced(-9223372036854775808)} {attempted(4611686018427387904)} {attempted(top)}")
+  @console.print("tasks: {skipping(3)}")

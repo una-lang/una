@@ -637,11 +637,12 @@ pub(crate) struct Body<'p> {
 }
 
 /// The raw type of a parameter or result of a package function at a direct call (ADR 0107
-/// rules 1, 4 and 7, P2b of #3319): a fixed-width type of 32 bits or fewer, or `Bool`, decided
-/// from the callee's declared type alone (rule 1), never from a caller's substituted one.
+/// rules 1, 4 and 7, P2b of #3319): a fixed-width type (`I64` and `U64` since #3320), or
+/// `Bool`, decided from the callee's declared type alone (rule 1), never from a caller's
+/// substituted one.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum RawTy {
-    /// A fixed-width type of 32 bits or fewer ([`raw_type`]).
+    /// A fixed-width type.
     Int(una_core::IntType),
     /// `Bool`, whose word is already its raw 0 or 1: a word that crosses into a raw `Bool`
     /// position is tested to be 0 or 1 (rule 4, "`Bool` (0 or 1 only)", ruling Q8).
@@ -650,30 +651,38 @@ pub(crate) enum RawTy {
 
 impl RawTy {
     /// The machine type a raw value of this type is passed and returned in (rule 7 item 1,
-    /// ruling Q1 of #3319): `I8`, `I16` or `I32` for an integer type of that width, and `I8`
-    /// for `Bool`. Inside a body a raw value is a 64-bit value, as in P1: the caller narrows it
-    /// at the call, and the callee widens it at its entry.
+    /// ruling Q1 of #3319): `I8`, `I16`, `I32` or `I64` for an integer type of that width, and
+    /// `I8` for `Bool`. Inside a body a raw value is a 64-bit value, as in P1: the caller
+    /// narrows it at the call, and the callee widens it at its entry; an `I64` or a `U64` is
+    /// passed as it is.
     pub(crate) fn machine(self) -> types::Type {
         match self {
             RawTy::Int(int) => match int.bits() {
                 8 => types::I8,
                 16 => types::I16,
-                _ => types::I32,
+                32 => types::I32,
+                _ => types::I64,
             },
             RawTy::Bool => types::I8,
         }
     }
+
+    /// Whether the machine type is that of a word, so that the verifier of the code cannot tell
+    /// a raw value of this type from a word: `I64` and `U64` (#3320). [`raw_crossing`] checks
+    /// these positions of each call and return instead.
+    fn as_wide_as_a_word(self) -> bool {
+        matches!(self, RawTy::Int(int) if wide(int))
+    }
 }
 
 /// The raw type of a declared parameter or result type `ty` ([`RawTy`]): `None` for every
-/// type but a fixed-width type of 32 bits or fewer, refined or not, and `Bool`.
+/// type but a fixed-width type, refined or not, and `Bool`.
 pub(crate) fn raw_ty(ty: &Type) -> Option<RawTy> {
     match ty {
         Type::Base {
             base: Base::Bool, ..
         } => Some(RawTy::Bool),
-        // `I64` and `U64` stay words at calls (#3320): their boxing may allocate.
-        _ => raw_int(ty).filter(|int| raw_type(*int)).map(RawTy::Int),
+        _ => raw_int(ty).map(RawTy::Int),
     }
 }
 
@@ -763,15 +772,22 @@ struct Lowerer<'e, 'p, 'b> {
     /// past the tagged range ([`Lowerer::box_wide`], #3320): the only calls [`raw_crossing`]
     /// lets a raw value reach, since the runtime reads it as the integer it is.
     boxings: BTreeSet<Inst>,
+    /// The calls of a raw entry with a parameter of `I64` or `U64` (#3320), each with the
+    /// positions of those arguments in the call: [`raw_crossing`] checks that a raw value stands
+    /// at exactly these positions. Looked up, never iterated.
+    raw_calls: BTreeMap<Inst, BTreeSet<usize>>,
     /// The binders whose raw `I64` or `U64` value is never boxed, since no read of theirs is
-    /// a word use ([`wordless_binders`], #3320); empty outside trusted code.
+    /// a word use ([`wordless_binders`], #3320): of a `let`, a raw parameter, an item of a
+    /// loop's state, in its body and after the loop, and a value of a join; empty outside
+    /// trusted code.
     wordless: BTreeSet<String>,
     /// Whether the right-hand side being lowered is bound to a binder of [`Lowerer::wordless`]:
     /// [`Lowerer::boxed`] takes it, and then makes no word.
     wordless_next: bool,
     /// The raw values that their binders hold in the [`Env`] in place of a word (#3320): each
-    /// is its own key in the [`Lowerer::raw`] map. [`Lowerer::atom`] refuses them, and
-    /// [`raw_crossing`] holds them, like every raw value, off calls, branches and returns.
+    /// is its own key in the [`Lowerer::raw`] map ([`Lowerer::bare`]). [`Lowerer::atom`] refuses
+    /// them, and [`raw_crossing`] holds them, like every raw value, off each word position of a
+    /// call, a branch and a return.
     wordless_values: EntitySet<Value>,
     /// The raw `F64` values lowered so far (ADR 0107 rules 1 and 4 and its note of 2026-10-16,
     /// #3336), by the word of their boxing: an operation of [`raw_float_op`], outside `exact`
@@ -837,6 +853,9 @@ struct Lowerer<'e, 'p, 'b> {
 struct JoinItems {
     /// The kinds of the items, in the order of the Core tuple `(value, names...)`.
     kinds: Vec<Kind>,
+    /// For each item, its raw type when it travels raw (#3320, [`Lowerer::raw_value_item`]);
+    /// `None` for a word. As long as `kinds`.
+    raws: Vec<Option<una_core::IntType>>,
     /// Whether a branch jumps to the block.
     reached: bool,
 }
@@ -912,10 +931,11 @@ struct Unboxed {
 }
 
 /// The final state of a loop at its exit block, before the loop's value is made of it (ADR
-/// 0107 rule 6, #1497): one word per item, each with one reference that the code after the
-/// loop owns.
+/// 0107 rule 6, #1497): one value per item, each word with one reference that the code after
+/// the loop owns.
 struct Finals {
-    /// The items' words.
+    /// The items' words; for an `I64` or a `U64` item that travels raw, its raw value with no
+    /// word ([`Lowerer::bare`], #3320), which [`Lowerer::worded`] boxes where a word is read.
     values: Vec<Value>,
     /// Their kinds, from the loop's state.
     kinds: Vec<Kind>,
@@ -974,7 +994,7 @@ pub(crate) fn function<'p>(
         (BTreeSet::new(), BTreeSet::new())
     } else {
         (
-            wordless_binders(body.body, &reads),
+            wordless_binders(body, &reads, &mut |path| direct_sig(emitter, path)),
             wordless_floats(body.body, &reads),
         )
     };
@@ -1001,6 +1021,7 @@ pub(crate) fn function<'p>(
         raw_joins: BTreeMap::new(),
         join_raw: None,
         boxings: BTreeSet::new(),
+        raw_calls: BTreeMap::new(),
         wordless,
         wordless_next: false,
         wordless_values: EntitySet::new(),
@@ -1055,18 +1076,21 @@ pub(crate) fn function<'p>(
             .ok_or_else(|| internal("a body lost a parameter"))?;
         // ADR 0107 rules 1, 4 and 7 (P2b of #3319): a raw parameter arrives in its machine
         // type, which the caller narrowed, and is widened here to the 64-bit raw value of P1,
-        // with its canonical word in the raw map: an integer is never a handle, so no scope
-        // owns it (the raw entry's ownership masks it, `Emitter::function_entry`). A raw
-        // `Bool`, already 0 or 1, is its word.
+        // with its canonical word in the raw map. The caller gives no reference with it (the
+        // raw entry's ownership masks it, `Emitter::function_entry`). The word of a type of 32
+        // bits or fewer is never a handle, so no scope owns it; that of an `I64` or a `U64`
+        // (#3320), made here only when the body reads a word, may be a promoted `Int`, which
+        // this body made and its scope owns. A raw `Bool`, already 0 or 1, is its word.
         match body.raw_params.get(index).copied().flatten() {
             Some(RawTy::Int(int)) => {
-                let wide = if int.signed() {
-                    lowerer.builder.ins().sextend(types::I64, value)
-                } else {
-                    lowerer.builder.ins().uextend(types::I64, value)
-                };
-                let word = lowerer.boxed(wide, int);
+                let value = lowerer.widened(value, int);
+                lowerer.wordless_next = lowerer.wordless.contains(name);
+                let word = lowerer.boxed(value, int);
+                lowerer.wordless_next = false;
                 env.insert(name.clone(), (word, ty.clone()));
+                if !lowerer.never_a_handle(word) {
+                    scope.push((word, Kind::Int));
+                }
             }
             Some(RawTy::Bool) => {
                 let word = lowerer.builder.ins().uextend(types::I64, value);
@@ -1137,11 +1161,14 @@ pub(crate) fn function<'p>(
             }
             // ADR 0107 rule 7 items 1 and 4 (P2b of #3319): the raw result in its machine
             // type, after the tag 0, with a payload of 0 that is never read. A word that is
-            // not the boxing of a raw value is unboxed with its check (rule 9): an integer is
-            // a small integer of the range, never a handle, so nothing is left to release.
+            // not the boxing of a raw value is unboxed with its check (rule 9): an integer of
+            // 32 bits or fewer is a small integer of the range, never a handle, so nothing is
+            // left to release. The word of an `I64` or a `U64` (#3320), owned here, may be a
+            // promoted `Int`: it is released once its bits are read.
             Some(raw) => {
-                let value = lowerer.unboxed_word(result, raw);
-                let narrow = lowerer.builder.ins().ireduce(raw.machine(), value);
+                let value = lowerer.unboxed_word(result, raw)?;
+                lowerer.release_unboxed(result, raw);
+                let narrow = lowerer.narrowed(value, raw);
                 let zero = lowerer.builder.ins().iconst(types::I64, 0);
                 lowerer.give_back(zero, Some(&[narrow]), zero)?;
             }
@@ -1176,6 +1203,8 @@ pub(crate) fn function<'p>(
         &lowerer.raw_values,
         &lowerer.raw_params,
         &lowerer.boxings,
+        &lowerer.raw_calls,
+        body.raw_result.is_some_and(RawTy::as_wide_as_a_word),
     ) {
         return Err(internal(format!(
             "the value {value} crosses between a raw and a word position at `{}`",
@@ -1189,7 +1218,10 @@ pub(crate) fn function<'p>(
 /// The first instruction of `func` that passes a value of `raw` where only words go, or a
 /// word where only raw values go, with that value (ADR 0107 rule 4: a raw value is boxed at
 /// every word position; P2a of #3319, #3351):
-/// - a call's argument and a returned value are words;
+/// - a call's argument is raw exactly at the positions that `raw_calls` gives for the call,
+///   the `I64` and `U64` parameters of a raw entry (rule 7 item 1, #3320), and a word elsewhere;
+/// - a returned value is raw exactly when it is the result, after the tag, of a raw entry
+///   whose result is an `I64` or a `U64` (`raw_result`, rule 7 items 1 and 4, #3320);
 /// - a branch's condition is a word;
 /// - a block argument of a branch or a jump is raw exactly when the parameter it is passed to
 ///   is in `raw_params`, the raw items of a loop's state and the raw joins (rules 1 and 6,
@@ -1198,12 +1230,16 @@ pub(crate) fn function<'p>(
 ///
 /// Raw values are read only by the instructions that compute on them, box them or test them;
 /// the calls of `boxings`, which box an `I64` or a `U64` past the tagged range (#3320), are the
-/// one exception. O(n log b) in the instructions of `func` and the b boxings.
+/// one exception. A raw value of 32 bits or fewer crosses a call or a return in its machine
+/// type, another value, which the verifier of the code holds to its position. O(n log b) in
+/// the instructions of `func` and the b boxings and raw calls.
 fn raw_crossing(
     func: &Function,
     raw: &EntitySet<Value>,
     raw_params: &EntitySet<Value>,
     boxings: &BTreeSet<Inst>,
+    raw_calls: &BTreeMap<Inst, BTreeSet<usize>>,
+    raw_result: bool,
 ) -> Option<(Inst, Value)> {
     func.layout.blocks().find_map(|block| {
         func.layout.block_insts(block).find_map(|inst| {
@@ -1234,10 +1270,19 @@ fn raw_crossing(
             if !(opcode.is_call() || opcode.is_return()) {
                 return None;
             }
+            let positions = raw_calls.get(&inst);
             func.dfg
                 .inst_values(inst)
-                .find(|value| raw.contains(*value))
-                .map(|value| (inst, value))
+                .enumerate()
+                .find(|(index, value)| {
+                    let to_raw = if opcode.is_return() {
+                        raw_result && *index == 1
+                    } else {
+                        positions.is_some_and(|positions| positions.contains(index))
+                    };
+                    raw.contains(*value) != to_raw
+                })
+                .map(|(_, value)| (inst, value))
         })
     })
 }
@@ -1357,6 +1402,21 @@ impl<'p> Lowerer<'_, 'p, '_> {
                 Expr::Quiet { body, timing, .. } => {
                     return self.quiet(body, *timing, env, scope, catch);
                 }
+                // The value of a binder that no word use reads (#3320), an `I64` or a `U64`,
+                // through a raw join or alone: the raw value of the atom, read before the
+                // words of the scope are released. It holds no reference, so nothing is moved
+                // or retained for it.
+                Expr::Atom { atom, .. }
+                    if let Some(int) = join_raw
+                        && wide(int) =>
+                {
+                    let value = self.raw_operand(atom, int, env)?;
+                    let value = self.bare(value, int);
+                    for &(owned, kind) in scope.iter().rev() {
+                        self.release(owned, kind);
+                    }
+                    return Ok(Some(value));
+                }
                 Expr::Atom { atom, .. } => {
                     // A raw value of the type that a raw join takes (#3353) goes to the join
                     // raw ([`Lowerer::branch_in`]): no word use, so its word is not tested.
@@ -1448,6 +1508,13 @@ impl<'p> Lowerer<'_, 'p, '_> {
                         for ((item, item_ty), &value) in names.iter().zip(&finals.values) {
                             let item_ty = range::unrefined(item_ty);
                             let item_kind = kind(&item_ty)?;
+                            // An `I64` or a `U64` that left the loop raw is boxed here when a
+                            // word use reads its name, else never (#3320).
+                            let value = if self.wordless.contains(item) {
+                                value
+                            } else {
+                                self.worded(value)
+                            };
                             // A raw item's canonical word is never counted (#3353); a wide
                             // word may be a handle, and is counted (#3320).
                             if !self.never_a_handle(value) {
@@ -1521,7 +1588,10 @@ impl<'p> Lowerer<'_, 'p, '_> {
                         for ((item, item_ty), &value) in names.iter().zip(&items) {
                             let item_ty = range::unrefined(item_ty);
                             let item_kind = kind(&item_ty)?;
-                            scope.push((value, item_kind));
+                            // A raw `I64` or `U64` holds no reference (#3320).
+                            if !self.never_a_handle(value) {
+                                scope.push((value, item_kind));
+                            }
                             env.insert(item.clone(), (value, item_ty));
                         }
                         expr = rest;
@@ -1546,7 +1616,7 @@ impl<'p> Lowerer<'_, 'p, '_> {
                             let nested = catch.nested(scope);
                             // ADR 0107 rules 1 and 4 (#3353): an `if` or a `when` of a raw
                             // type joins its value raw.
-                            self.join_raw = self.raw_item(ty);
+                            self.join_raw = self.raw_item(name, ty);
                             match self.expr(inner, &mut env.clone(), &mut owned, &nested)? {
                                 Some(value) => value,
                                 None => return Ok(None),
@@ -1782,7 +1852,8 @@ impl<'p> Lowerer<'_, 'p, '_> {
             let value = match raw {
                 // ADR 0107 rule 6, "in its representation of rule 1" (#3353): a raw item
                 // goes as its raw value, with no boxing, and nothing is retained for it. A
-                // word, unboxed with its check, is a small integer, which holds no reference.
+                // word is unboxed with its check before the scope, which may own it (#3320),
+                // releases it.
                 Some(int) => self.raw_operand(atom, int, env)?,
                 None => {
                     let (value, _) = self.atom(atom, env)?;
@@ -1849,7 +1920,8 @@ impl<'p> Lowerer<'_, 'p, '_> {
     /// range, else the unboxing of its word with its check ([`Lowerer::unboxed_word`]), is
     /// returned narrowed to its machine type after the tag 0, and the body's words are
     /// released, as [`Lowerer::lower_return`] does. A raw value is an integer or a `Bool`, so
-    /// nothing is retained for it. O(1) besides the releases.
+    /// nothing is retained for it; the word of an `I64` or a `U64` (#3320), which the scope may
+    /// own, is read before its release. O(1) besides the releases.
     fn lower_raw_return(
         &mut self,
         atom: &Atom,
@@ -1874,14 +1946,14 @@ impl<'p> Lowerer<'_, 'p, '_> {
                 let (word, _) = *env
                     .get(name.as_str())
                     .ok_or_else(|| internal(format!("`{name}` is not bound")))?;
-                self.unboxed_word(word, raw)
+                self.unboxed_word(word, raw)?
             }
             (None, _, _) => {
                 let (word, _) = self.atom(atom, env)?;
-                self.unboxed_word(word, raw)
+                self.unboxed_word(word, raw)?
             }
         };
-        let narrow = self.builder.ins().ireduce(raw.machine(), value);
+        let narrow = self.narrowed(value, raw);
         for &(owned, kind) in scope.iter().rev() {
             self.release(owned, kind);
         }
@@ -1911,7 +1983,16 @@ impl<'p> Lowerer<'_, 'p, '_> {
                 let result = match items {
                     Some(&[item]) => item,
                     Some(_) => return Err(internal("a raw result of more than one value")),
-                    None => self.builder.ins().iconst(raw.machine(), 0),
+                    None => {
+                        let zero = self.builder.ins().iconst(raw.machine(), 0);
+                        // So that each return of the entry has a raw value there
+                        // ([`raw_crossing`], #3320).
+                        if raw.as_wide_as_a_word() {
+                            self.raw_value(zero)
+                        } else {
+                            zero
+                        }
+                    }
                 };
                 self.builder.ins().return_(&[tag, result, payload]);
                 return Ok(());
@@ -2051,18 +2132,35 @@ impl<'p> Lowerer<'_, 'p, '_> {
         join
     }
 
-    /// The raw type that an item of type `ty`, of a loop's state or of a join, travels in:
-    /// a fixed-width type of 32 bits or fewer, refined or not ([`raw_int`], [`raw_type`]), in
-    /// trusted code only ([`Lowerer::trusted`]); `None` for a word (ADR 0107 rules 1 and 6,
-    /// #3353). `Bool` is a word of 0 or 1 already, which is its raw value, and is never counted.
-    fn raw_item(&self, ty: &Type) -> Option<una_core::IntType> {
-        // An `I64` or a `U64` item stays a word (#3320): its raw value may lie past the tagged
-        // range, which the unboxing of a branch's word and the item's word here do not handle.
+    /// The raw type that an item of type `ty` bound to `name`, of a loop's state or of a join,
+    /// travels in: a fixed-width type, refined or not ([`raw_int`]), in trusted code only
+    /// ([`Lowerer::trusted`]); `None` for a word (ADR 0107 rules 1 and 6, #3353). `Bool` is a
+    /// word of 0 or 1 already, which is its raw value, and is never counted.
+    ///
+    /// An `I64` or a `U64` item (#3320) travels raw when no word use reads `name`
+    /// ([`wordless_binders`]). With a word use it stays a word, which its maker boxed once: a
+    /// raw item would be boxed at every iteration, also when the iteration keeps its value.
+    fn raw_item(&self, name: &str, ty: &Type) -> Option<una_core::IntType> {
         if self.trusted() {
-            raw_int(ty).filter(|int| raw_type(*int))
+            raw_int(ty).filter(|int| raw_type(*int) || self.wordless.contains(name))
         } else {
             None
         }
+    }
+
+    /// The raw types of the items of a loop's `state` ([`Lowerer::raw_item`]), as many.
+    fn raw_items(&self, state: &[(Name, Type)]) -> Vec<Option<una_core::IntType>> {
+        state
+            .iter()
+            .map(|(name, ty)| self.raw_item(name, ty))
+            .collect()
+    }
+
+    /// The raw type of the value that a join of several values binds to `name` (ADR 0107 rule
+    /// 6, amendment of 2026-12-20 on joins, #3359): that of an `I64` or a `U64` that no word use
+    /// reads, whose word may allocate (#3320); `None` for every other value, a word.
+    fn raw_value_item(&self, name: &str, ty: &Type) -> Option<una_core::IntType> {
+        self.raw_item(name, ty).filter(|int| wide(*int))
     }
 
     /// Appends to `block` the parameter of one item of type `raw` ([`Lowerer::raw_item`]): for
@@ -2123,7 +2221,7 @@ impl<'p> Lowerer<'_, 'p, '_> {
 
     /// The words of a loop's final state at its exit block `exit`, of the raw types `raws`
     /// ([`Lowerer::item_word`]): a word item's parameter, owned, and a raw item's canonical
-    /// word, which nothing owns (#3353).
+    /// word, which nothing owns (#3353), or, for an `I64` or a `U64`, its raw value (#3320).
     fn item_words(&mut self, exit: Block, raws: &[Option<una_core::IntType>]) -> Vec<Value> {
         let params = self.builder.block_params(exit).to_vec();
         params
@@ -2155,11 +2253,23 @@ impl<'p> Lowerer<'_, 'p, '_> {
     /// The word a binding of an item holds, from `value`, the item's parameter: for a raw
     /// item, the canonical word of the raw value ([`Lowerer::boxed`]), which the mid-end removes
     /// when no word use reads it, so a raw use reads the raw value with no unboxing; for a
-    /// word item, `value` itself (#3353).
+    /// word item, `value` itself (#3353). An `I64` or a `U64` travels raw only to a binder that
+    /// no word use reads ([`Lowerer::raw_item`]), which holds the raw value itself (#3320).
     fn item_word(&mut self, value: Value, raw: Option<una_core::IntType>) -> Value {
         match raw {
+            Some(int) if wide(int) => self.bare(value, int),
             Some(int) => self.boxed(value, int),
             None => value,
+        }
+    }
+
+    /// The word of `value`, an item of a loop's final state: of a raw `I64` or `U64` with no
+    /// word ([`Lowerer::bare`]), its canonical boxing, which the caller owns as any `Int` word
+    /// (#3320); any other value is its word. O(1), and one allocation past the tagged range only.
+    fn worded(&mut self, value: Value) -> Value {
+        match self.raw.get(&value).copied() {
+            Some(raw) if self.wordless_values.contains(value) => self.boxed(raw.value, raw.int),
+            _ => value,
         }
     }
 
@@ -2200,10 +2310,16 @@ impl<'p> Lowerer<'_, 'p, '_> {
         match self.expr(branch, env, &mut scope.clone(), catch)? {
             Some(value) => {
                 // A raw join takes the branch's raw value (#3353): the one the lowering holds
-                // for the word, else the unboxing of the word with its check, which proves it
-                // a small integer, so the word's reference, if any, is nothing to release.
+                // for the word, else the unboxing of the word with its check. That proves the
+                // word of a type of 32 bits or fewer a small integer, with no reference to
+                // release; the word of an `I64` or a `U64` (#3320), which the branch owns when
+                // it ends in no atom, is released once its bits are read.
                 let value = match self.raw_joins.get(&join).copied() {
-                    Some(int) => self.unboxed_word(value, RawTy::Int(int)),
+                    Some(int) => {
+                        let raw = self.unboxed_word(value, RawTy::Int(int))?;
+                        self.release_unboxed(value, RawTy::Int(int));
+                        raw
+                    }
                     None => value,
                 };
                 self.builder.ins().jump(join, &[value.into()]);
@@ -2214,7 +2330,8 @@ impl<'p> Lowerer<'_, 'p, '_> {
     }
 
     /// Continues at `join`, whose parameter is the construct's value, when a branch reaches it:
-    /// for a raw join, the canonical word of its raw value (#3353), which no scope owns.
+    /// for a raw join, the canonical word of its raw value (#3353), or, for an `I64` or a
+    /// `U64`, the raw value itself (#3320): neither has an owner.
     fn joined(&mut self, join: Block, reached: bool) -> Result<Option<Value>, CodegenError> {
         self.builder.switch_to_block(join);
         if !reached {
@@ -2230,8 +2347,9 @@ impl<'p> Lowerer<'_, 'p, '_> {
     /// The values of the `if` or `when` `inner`, the tuple that elaboration binds and `names`
     /// unpacks (ADR 0107 rule 6, amendment of 2026-12-20 on joins, #3359): each branch passes
     /// them to one join block as its parameters, one per item, with no tuple, and the
-    /// parameters are the values, each with one reference that the caller's scope owns; `None`
-    /// when no branch reaches the join. Every branch's tail is the tuple `let t = (items) in t`,
+    /// parameters are the values, each word with one reference that the caller's scope owns, and
+    /// an `I64` or a `U64` that no word use reads raw, with none (#3320); `None` when no branch
+    /// reaches the join. Every branch's tail is the tuple `let t = (items) in t`,
     /// which jumps with the items ([`Lowerer::lower_join`]), or ends its path otherwise (a
     /// `fail`, an exit, `unreachable`); a branch that reaches the end of `inner` with a tuple
     /// object is a lowering bug (#3470). Linear in the size of `inner`, as the tuple's lowering.
@@ -2247,14 +2365,17 @@ impl<'p> Lowerer<'_, 'p, '_> {
             .iter()
             .map(|(_, item_ty)| kind(&range::unrefined(item_ty)))
             .collect::<Result<Vec<_>, _>>()?;
+        let raws: Vec<_> = names
+            .iter()
+            .map(|(name, ty)| self.raw_value_item(name, ty))
+            .collect();
         let join = self.builder.create_block();
-        for _ in &kinds {
-            self.builder.append_block_param(join, types::I64);
-        }
+        self.item_params(join, &raws);
         self.joins.insert(
             join,
             JoinItems {
-                kinds: kinds.clone(),
+                kinds,
+                raws: raws.clone(),
                 reached: false,
             },
         );
@@ -2286,12 +2407,13 @@ impl<'p> Lowerer<'_, 'p, '_> {
             self.builder.ins().trap(TRAP);
             return Ok(None);
         }
-        Ok(Some(self.builder.block_params(join).to_vec()))
+        Ok(Some(self.item_words(join, &raws)))
     }
 
     /// The tail of a branch of an `if` or a `when` whose values travel to `join`, the tuple's
     /// `items` (ADR 0107 rule 6, amendment of 2026-12-20 on joins, #3359): each item, owned,
-    /// goes to `join` as its parameter, retained as a tuple's field was, and the branch's words
+    /// goes to `join` as its parameter, retained as a tuple's field was, or as its raw value
+    /// (#3320, [`Lowerer::raw_value_item`]), with no reference, and the branch's words
     /// are released, as the tail `t` of the tuple releases them, so the reference counts are
     /// the tuple's, less its allocation and its release. Every item is retained before any
     /// word is released, so an item borrowed from a word of the scope (a `case` field, a
@@ -2304,12 +2426,12 @@ impl<'p> Lowerer<'_, 'p, '_> {
         env: &Env,
         scope: &Scope,
     ) -> Result<(), CodegenError> {
-        let kinds = self
+        let (kinds, raws) = self
             .joins
             .get(&join)
-            .map(|join_items| join_items.kinds.clone())
+            .map(|join_items| (join_items.kinds.clone(), join_items.raws.clone()))
             .ok_or_else(|| internal("a branch's tail reaches no join"))?;
-        if items.len() != kinds.len() {
+        if items.len() != kinds.len() || raws.len() != kinds.len() {
             return Err(internal(format!(
                 "a branch carries {} values to a join of {}",
                 items.len(),
@@ -2317,9 +2439,15 @@ impl<'p> Lowerer<'_, 'p, '_> {
             )));
         }
         let mut values: Vec<cranelift_codegen::ir::BlockArg> = Vec::new();
-        for (atom, &item_kind) in items.iter().zip(&kinds) {
-            let (value, _) = self.atom(atom, env)?;
-            self.retain(value, item_kind);
+        for ((atom, &item_kind), &raw) in items.iter().zip(&kinds).zip(&raws) {
+            let value = match raw {
+                Some(int) => self.raw_operand(atom, int, env)?,
+                None => {
+                    let (value, _) = self.atom(atom, env)?;
+                    self.retain(value, item_kind);
+                    value
+                }
+            };
             values.push(value.into());
         }
         for &(owned, owned_kind) in scope.iter().rev() {
@@ -2414,7 +2542,13 @@ impl<'p> Lowerer<'_, 'p, '_> {
         }
         let types: Vec<Type> = state.iter().map(|(_, ty)| range::unrefined(ty)).collect();
         let kinds: Vec<Kind> = types.iter().map(kind).collect::<Result<_, _>>()?;
-        let raws: Vec<_> = types.iter().map(|ty| self.raw_item(ty)).collect();
+        // With `on stop`, which reads the state as words, before the loop and after it, an
+        // `I64` or a `U64` item stays a word (#3320, [`Flows::walk`]).
+        let raws: Vec<_> = self
+            .raw_items(state)
+            .into_iter()
+            .map(|raw| raw.filter(|int| raw_type(*int) || on_stop.is_none()))
+            .collect();
         let mut initial: Vec<cranelift_codegen::ir::BlockArg> = Vec::new();
         let mut saved: Vec<Value> = Vec::new();
         for ((atom, &kind), &raw) in init.iter().zip(&kinds).zip(&raws) {
@@ -2588,9 +2722,15 @@ impl<'p> Lowerer<'_, 'p, '_> {
     }
 
     /// The tuple of the final state `finals`, which takes over their references: the loop's
-    /// value where it is needed whole (`spec/17 §4`).
+    /// value where it is needed whole (`spec/17 §4`). A tuple holds words, so an item that left
+    /// the loop raw is boxed first ([`Lowerer::worded`], #3320).
     fn state_tuple(&mut self, finals: &Finals) -> Result<Value, CodegenError> {
-        self.tuple_of(&finals.values, &finals.kinds)
+        let words: Vec<Value> = finals
+            .values
+            .iter()
+            .map(|&value| self.worded(value))
+            .collect();
+        self.tuple_of(&words, &finals.kinds)
     }
 
     /// The tuple of the owned words `values` of kinds `kinds`, which takes over their
@@ -2650,8 +2790,8 @@ impl<'p> Lowerer<'_, 'p, '_> {
 
     /// The end of a loop's body whose tail was not lowered as a jump: `tuple`, owned, holds the
     /// new state, whose items, retained, go to `following`, and the tuple is released. A raw
-    /// item (`raws`, #3353) goes as the unboxing of its field with its check, which proves the
-    /// field a small integer, so nothing is retained for it.
+    /// item (`raws`, #3353) goes as the unboxing of its field with its check, read before the
+    /// tuple, which owns the field, is released, so nothing is retained for it.
     fn unpack_state(
         &mut self,
         tuple: Value,
@@ -2666,7 +2806,7 @@ impl<'p> Lowerer<'_, 'p, '_> {
         for (index, (&kind, &raw)) in kinds.iter().zip(raws).enumerate() {
             let value = self.field(tuple, index)?;
             let value = match raw {
-                Some(int) => self.unboxed_word(value, RawTy::Int(int)),
+                Some(int) => self.unboxed_word(value, RawTy::Int(int))?,
                 None => {
                     self.retain(value, kind);
                     value
@@ -2746,7 +2886,7 @@ impl<'p> Lowerer<'_, 'p, '_> {
         let kinds: Vec<Kind> = types.iter().map(kind).collect::<Result<_, _>>()?;
         // The loop owns its initial state: a binding at its last use moves in, any other word
         // is retained (#30).
-        let raws: Vec<_> = types.iter().map(|ty| self.raw_item(ty)).collect();
+        let raws = self.raw_items(state);
         let mut initial: Vec<cranelift_codegen::ir::BlockArg> = Vec::new();
         for ((atom, &kind), &raw) in init.iter().zip(&kinds).zip(&raws) {
             let item = self.initial_item(atom, kind, raw, env, scope, catch, body)?;
@@ -2908,7 +3048,7 @@ impl<'p> Lowerer<'_, 'p, '_> {
         let kinds: Vec<Kind> = types.iter().map(kind).collect::<Result<_, _>>()?;
         // The loop owns its initial state: a binding at its last use moves in, any other word
         // is retained (#30).
-        let raws: Vec<_> = types.iter().map(|ty| self.raw_item(ty)).collect();
+        let raws = self.raw_items(state);
         let mut initial = Vec::new();
         for ((atom, &kind), &raw) in init.iter().zip(&kinds).zip(&raws) {
             initial.push(self.initial_item(atom, kind, raw, env, scope, catch, body)?);
@@ -3875,7 +4015,8 @@ impl<'p> Lowerer<'_, 'p, '_> {
     ///
     /// At a raw-ABI call (`raw`, P2b of #3319) a raw position is never owned: its value is an
     /// integer or a `Bool`, never a handle, and the raw entry masks it as well
-    /// (`Emitter::function_entry`), so neither side counts it.
+    /// (`Emitter::function_entry`), so neither side counts it. The word that an `I64` or a
+    /// `U64` argument was unboxed from (#3320) stays with the caller's scope, which releases it.
     #[allow(clippy::too_many_arguments)]
     fn give(
         &mut self,
@@ -4040,6 +4181,25 @@ impl<'p> Lowerer<'_, 'p, '_> {
             &args,
             &mut self.sret,
         )?;
+        // The verifier of the code cannot tell a raw `I64` or `U64` from a word, so the call
+        // is recorded with their positions for [`raw_crossing`] (#3320): the parameters in
+        // order, after the address of the result slot, if there is one.
+        if let Some(raw) = raw {
+            let first = usize::from(entry.shape() == Shape::Sret);
+            let positions: BTreeSet<usize> = raw
+                .params
+                .iter()
+                .enumerate()
+                .filter(|(_, ty)| ty.is_some_and(RawTy::as_wide_as_a_word))
+                .map(|(index, _)| first + index)
+                .collect();
+            if !positions.is_empty() {
+                let call = self
+                    .last_call()
+                    .ok_or_else(|| internal("a call of a raw entry is not in its block"))?;
+                self.raw_calls.insert(call, positions);
+            }
+        }
         if policy {
             self.runtime("una_rt_policy_leave", &[]);
         }
@@ -4091,19 +4251,32 @@ impl<'p> Lowerer<'_, 'p, '_> {
     /// entry, which pass words (ruling Q2), for a function of the prelude or of
     /// `std.collections`, and for a function with no raw position.
     fn raw_call(&mut self, function: &Path) -> Option<RawSig> {
-        if !self.trusted()
-            || function.module == PRELUDE_MODULE
-            || function.module == una_core::COLLECTIONS_MODULE
-        {
+        if !self.trusted() {
             return None;
         }
-        self.emitter.raw_sig(function)
+        direct_sig(self.emitter, function)
+    }
+
+    /// The last call of the block being lowered: the one that `abi::Entry::call` has just made,
+    /// which only the loads of its results follow. O(results).
+    fn last_call(&self) -> Option<Inst> {
+        let func = &self.builder.func;
+        let mut at = func.layout.last_inst(self.builder.current_block()?);
+        while let Some(inst) = at {
+            if func.dfg.insts[inst].opcode().is_call() {
+                return Some(inst);
+            }
+            at = func.layout.prev_inst(inst);
+        }
+        None
     }
 
     /// The words of a call's `args` for [`Lowerer::give`], which compares them and hands the
     /// owned ones over: at a raw position of `raw`, the binding's word read with no word use,
-    /// since the argument is passed raw and never boxed (ADR 0107 rule 4, P2b of #3319); at
-    /// any other, its word ([`Lowerer::atom`]).
+    /// since the argument is passed raw and never boxed (ADR 0107 rule 4, P2b of #3319), or
+    /// the raw constant of an `I64` or a `U64` literal (#3320), whose word may be an object of
+    /// the runtime; at any other, its word ([`Lowerer::atom`]). A raw value among them is only
+    /// compared, never counted nor passed in a word position.
     fn call_words(
         &mut self,
         args: &[Atom],
@@ -4112,12 +4285,15 @@ impl<'p> Lowerer<'_, 'p, '_> {
     ) -> Result<Vec<Value>, CodegenError> {
         let mut words = Vec::with_capacity(args.len());
         for (index, arg) in args.iter().enumerate() {
-            let at_raw = raw.and_then(|raw| raw.param(index)).is_some();
-            let word = match arg {
-                Atom::Var(name) if at_raw => {
+            let at_raw = raw.and_then(|raw| raw.param(index));
+            let word = match (arg, at_raw) {
+                (Atom::Var(name), Some(_)) => {
                     env.get(name.as_str())
                         .ok_or_else(|| internal(format!("`{name}` is not bound")))?
                         .0
+                }
+                (Atom::Int(_), Some(RawTy::Int(int))) if wide(int) => {
+                    self.raw_operand(arg, int, env)?
                 }
                 _ => self.atom(arg, env)?.0,
             };
@@ -4555,6 +4731,16 @@ impl<'p> Lowerer<'_, 'p, '_> {
                     self.runtime("una_rt_push", &[tuple, value]);
                 }
                 Ok(tuple)
+            }
+            // `let b: I64 = a`, where no word use reads `b` (#3320): the raw value of `a`, a
+            // constant for a literal, which shares no reference with it.
+            Rhs::Atom(atom)
+                if self.wordless_next
+                    && let Some(int) = raw_int(ty)
+                    && wide(int) =>
+            {
+                let value = self.raw_operand(atom, int, env)?;
+                Ok(self.bare(value, int))
             }
             Rhs::Atom(atom) => {
                 let (value, kind) = self.atom(atom, env)?;
@@ -5864,8 +6050,26 @@ impl<'p> Lowerer<'_, 'p, '_> {
     }
 
     /// Whether `word` is the word of a raw value of a type of 32 bits or fewer
-    /// ([`Lowerer::raw`], [`raw_type`]): a small integer, never a handle. The word of an `I64`
-    /// or a `U64` is not one of them (#3320). O(log n).
+    /// ([`Lowerer::raw`], [`raw_type`]): a small integer, never a handle, or a raw value that
+    /// its binder holds with no word ([`Lowerer::bare`]). The word of an `I64` or a `U64` is not
+    /// one of them (#3320). O(log n).
+    ///
+    /// This one test decides what is counted. A raw `I64` or `U64` may be any 64 bits, so a
+    /// place that took one for a word could follow it as a handle. The places that retain,
+    /// release, unwind, store or pass a value on, and how each knows which it holds:
+    /// - a retain or a release: [`Lowerer::counting`] and [`Lowerer::pass_on`], by this test;
+    /// - a scope, whose words each exit and each failure path releases: a raw parameter, a
+    ///   `let`, a loop's final state and a join's values enter it by this test;
+    /// - a loop's state: [`Exit::raws`] says which items are raw, and [`Lowerer::owned_items`]
+    ///   gives the scope of the body the others only;
+    /// - the value of an `if` or a `when`: [`Lowerer::raw_joins`], and for several values
+    ///   [`JoinItems::raws`];
+    /// - a call and a return: the callee's [`RawSig`], the one record of both sides;
+    /// - a store, in an object, a closure, a handler's cell, a task, a trace or a failure: the
+    ///   value comes from [`Lowerer::atom`], which refuses a raw value, or, for a loop's final
+    ///   state, from [`Lowerer::worded`].
+    ///
+    /// [`raw_crossing`] then checks every call, jump and return of the code.
     fn never_a_handle(&self, word: Value) -> bool {
         self.raw.get(&word).is_some_and(|raw| raw_type(raw.int))
             || self.wordless_values.contains(word)
@@ -7067,13 +7271,11 @@ impl<'p> Lowerer<'_, 'p, '_> {
     /// promoted `Int` for a value past the tagged range: such a word may be a handle, so the
     /// scope owns it as any `Int` word, and its word uses are not tested.
     fn boxed(&mut self, value: Value, int: una_core::IntType) -> Value {
-        let value = self.raw_value(value);
         // A binder that no word use reads holds the raw value itself, with no word (#3320).
         if wide(int) && std::mem::take(&mut self.wordless_next) {
-            self.raw.insert(value, Raw { value, int });
-            self.wordless_values.insert(value);
-            return value;
+            return self.bare(value, int);
         }
+        let value = self.raw_value(value);
         let word = if wide(int) {
             self.box_wide(value, int)
         } else {
@@ -7082,6 +7284,52 @@ impl<'p> Lowerer<'_, 'p, '_> {
         };
         self.raw.insert(word, Raw { value, int });
         word
+    }
+
+    /// `value`, a raw value of `I64` or `U64`, as what a binder of [`Lowerer::wordless`] holds
+    /// (#3320): the raw value itself, its own key in the [`Lowerer::raw`] map, with no word and
+    /// no reference. A value of the code has one type there, so a conversion between the two
+    /// types, which keeps the bits, gives the new binder a value of its own. O(log n).
+    fn bare(&mut self, value: Value, int: una_core::IntType) -> Value {
+        let value = match self.raw.get(&value) {
+            Some(known) if known.int != int => self.builder.ins().iadd_imm_s(value, 0),
+            _ => value,
+        };
+        let value = self.raw_value(value);
+        self.raw.insert(value, Raw { value, int });
+        self.wordless_values.insert(value);
+        value
+    }
+
+    /// Releases `word`, owned, once its raw value of type `raw` is read: the word of an `I64`
+    /// or a `U64`, which may be a promoted `Int` (#3320). That of any other raw type is a small
+    /// integer or a `Bool`, and a raw value is no word: neither holds a reference.
+    fn release_unboxed(&mut self, word: Value, raw: RawTy) {
+        if raw.as_wide_as_a_word() {
+            self.release(word, Kind::Int);
+        }
+    }
+
+    /// `value`, a raw value of `int` in its machine type, in the 64 bits it has in a body (ADR
+    /// 0107 rule 7 item 1, P2b of #3319): sign- or zero-extended, or as it is (#3320). O(1).
+    fn widened(&mut self, value: Value, int: una_core::IntType) -> Value {
+        if wide(int) {
+            value
+        } else if int.signed() {
+            self.builder.ins().sextend(types::I64, value)
+        } else {
+            self.builder.ins().uextend(types::I64, value)
+        }
+    }
+
+    /// `value`, a raw value of `raw` in the 64 bits it has in a body, in its machine type
+    /// ([`RawTy::machine`]), the converse of [`Lowerer::widened`]. O(1).
+    fn narrowed(&mut self, value: Value, raw: RawTy) -> Value {
+        if raw.as_wide_as_a_word() {
+            value
+        } else {
+            self.builder.ins().ireduce(raw.machine(), value)
+        }
     }
 
     /// The canonical word of `value`, a raw value of `I64` or `U64` (ADR 0107 rule 4, "Boxing
@@ -7711,15 +7959,19 @@ impl<'p> Lowerer<'_, 'p, '_> {
     /// The raw value of the word `word` of raw type `raw` (ADR 0107 rule 4, P2b of #3319),
     /// where a word crosses into a raw position: for an integer, the raw value the
     /// [`Lowerer::raw`] map ties to it, else the unboxing of the word with its check, a small
-    /// integer of the range (rule 9, ruling D-A1, in every build until #1980), then its untag;
-    /// for a `Bool`, the word itself, tested to be 0 or 1 unless it is known to be
-    /// ([`Lowerer::bools`], ruling Q8). A failed test is the internal fault of generated code:
-    /// the word is never truncated. O(1).
-    fn unboxed_word(&mut self, word: Value, raw: RawTy) -> Value {
-        match raw {
+    /// integer of the range (rule 9, ruling D-A1, in every build until #1980), then its untag,
+    /// or, for an `I64` or a `U64`, [`Lowerer::unbox_wide`], which reads a promoted `Int` and
+    /// leaves its reference where it is (#3320); for a `Bool`, the word itself, tested to be 0
+    /// or 1 unless it is known to be ([`Lowerer::bools`], ruling Q8). A failed test is the
+    /// internal fault of generated code: the word is never truncated. O(1).
+    fn unboxed_word(&mut self, word: Value, raw: RawTy) -> Result<Value, CodegenError> {
+        Ok(match raw {
             RawTy::Int(int) => {
                 if let Some(found) = self.raw.get(&word).filter(|found| found.int == int) {
-                    return found.value;
+                    return Ok(found.value);
+                }
+                if wide(int) {
+                    return self.unbox_wide(word, int);
                 }
                 let inside = self.small_in(word, int.least(), int.greatest());
                 self.builder.ins().trapz(inside, TRAP);
@@ -7736,7 +7988,7 @@ impl<'p> Lowerer<'_, 'p, '_> {
                 }
                 word
             }
-        }
+        })
     }
 
     /// The argument passed at the raw position `raw` of a call (ADR 0107 rule 7 item 1, P2b of
@@ -7754,27 +8006,24 @@ impl<'p> Lowerer<'_, 'p, '_> {
             RawTy::Int(int) => match self.raw_of(atom, env, int) {
                 Some(found) => found.value,
                 None if matches!(atom, Atom::Int(_)) => self.raw_operand(atom, int, env)?,
-                None => self.unboxed_word(word, raw),
+                None => self.unboxed_word(word, raw)?,
             },
-            RawTy::Bool => self.unboxed_word(word, raw),
+            RawTy::Bool => self.unboxed_word(word, raw)?,
         };
-        Ok(self.builder.ins().ireduce(raw.machine(), value))
+        Ok(self.narrowed(value, raw))
     }
 
     /// The word of a raw call result `value`, in the machine type of `raw` (ADR 0107 rule 7,
     /// P2b of #3319), read only after the call's tag is checked: an integer is widened to its
     /// 64-bit raw value, whose canonical word the [`Lowerer::raw`] map ties to it, so a later
     /// raw use reads the raw value and a word use tests the boxing; a `Bool` is widened to its
-    /// word, 0 or 1. O(1).
+    /// word, 0 or 1. An `I64` or a `U64` is boxed only for a binder that a word use reads, and
+    /// the caller's scope owns that word (#3320). O(1).
     fn raw_result_word(&mut self, value: Value, raw: RawTy) -> Value {
         match raw {
             RawTy::Int(int) => {
-                let wide = if int.signed() {
-                    self.builder.ins().sextend(types::I64, value)
-                } else {
-                    self.builder.ins().uextend(types::I64, value)
-                };
-                self.boxed(wide, int)
+                let value = self.widened(value, int);
+                self.boxed(value, int)
             }
             RawTy::Bool => {
                 let word = self.builder.ins().uextend(types::I64, value);
@@ -8205,118 +8454,409 @@ fn unboxable_at_results(body: &Expr) -> BTreeSet<String> {
     unboxed
 }
 
-/// The binders of `body` whose raw `I64` or `U64` value needs no word (#3320, ADR 0107 rule 4,
-/// lazy boxing): each is bound by `let` to a primitive that the lowering computes raw (a
-/// method, `+`, `-`, `*`, unary `-`, `/`, `mod` or a conversion to its own type), and every read
-/// of its name, by `reads` (`una_core::read_counts`, which counts the reads in the lambdas,
-/// predicates and tasks too), is a raw operand in code that runs in place: of a method of its
-/// type (not a shift's amount), of `+`, `-`, `*`, unary `-`, `/` or `mod` bound to its type, of
-/// a comparison with a name of this set of its type or a literal of the type, or of a
-/// conversion. Such a value never reaches a uniform position, so it is never boxed, and a value
-/// past the tagged range allocates nothing.
+/// The raw positions of a direct call of the package function or predicate `function` from
+/// trusted code ([`Lowerer::raw_call`]): `None` for a function of the prelude or of
+/// `std.collections`, and for a function with no raw position.
+fn direct_sig(emitter: &mut Emitter<'_>, function: &Path) -> Option<RawSig> {
+    if function.module == PRELUDE_MODULE || function.module == una_core::COLLECTIONS_MODULE {
+        return None;
+    }
+    emitter.raw_sig(function)
+}
+
+/// The binders of `body`, a body of trusted code, whose raw `I64` or `U64` value needs no word
+/// (#3320, ADR 0107 rule 4, lazy boxing): each is a raw parameter, a `let` of a primitive that
+/// the lowering computes raw (a method, `+`, `-`, `*`, unary `-`, `/`, `mod` or a conversion to
+/// its own type), of a direct call with a raw result (`sig`, [`direct_sig`]), of an atom or of
+/// a nested expression, an item of a loop's state, in its body or after the loop, or a value of
+/// a join; and every read of its name, by `reads` (`una_core::read_counts`, which counts the
+/// reads in the lambdas, predicates and tasks too), is, in code that runs in place, either
+/// - a raw operand: of a method of its type (not a shift's amount), of `+`, `-`, `*`, unary
+///   `-`, `/` or `mod` bound to its type, of a comparison with a name of its type or a literal
+///   of the type, or of a conversion; an argument at a raw position of a direct call; or the
+///   raw result of the body; or
+/// - a flow into another binder of this set of its type: an alias, the value of an `if` or a
+///   `when`, one of the values of a join, or an item of a loop's state, before the loop, at the
+///   end of its body, or at a `skip` or a `stop`.
+///
+/// Such a value never reaches a uniform position, so it is never boxed, and a value past the
+/// tagged range allocates nothing. The set is the greatest one: a flow is a word read only when
+/// its target is not in it.
 ///
 /// Conservative by construction: a read the walk does not find, inside a capture or any
 /// construct it does not enter, is a word read, so the binder keeps its boxing; a read it finds
 /// is lowered raw whichever binding of the name it reads, since the lowering's choice follows
-/// the types, which the walk reads from the same bindings. O(|body| log n).
-fn wordless_binders(body: &Expr, reads: &BTreeMap<String, usize>) -> BTreeSet<String> {
-    let mut types: BTreeMap<String, Option<una_core::IntType>> = BTreeMap::new();
-    candidates_of(body, &mut types);
-    let mut raw_reads: BTreeMap<String, usize> = BTreeMap::new();
-    raw_reads_of(body, &types, &mut raw_reads);
-    types
-        .into_iter()
-        .filter(|(name, int)| {
-            int.is_some()
-                && reads.get(name).copied().unwrap_or(0)
-                    == raw_reads.get(name).copied().unwrap_or(0)
-        })
-        .map(|(name, _)| name)
-        .collect()
+/// the types, which the walk reads from the same bindings. A binder of the set may still hold a
+/// word, as when a conversion gives one, and its raw reads then unbox it. The walk takes the
+/// tails that [`Lowerer::expr`] takes, through the same lookups ([`tail_state`],
+/// [`loop_value`], [`join_value`]); were the two to disagree, [`Lowerer::atom`] refuses the
+/// raw value, an internal error and never a wrong word. O(|body| log n): one walk, then a
+/// worklist that each name enters at most once.
+fn wordless_binders(
+    body: &Body<'_>,
+    reads: &BTreeMap<String, usize>,
+    sig: &mut dyn FnMut(&Path) -> Option<RawSig>,
+) -> BTreeSet<String> {
+    let mut flows = Flows {
+        reads,
+        sig,
+        types: BTreeMap::new(),
+        kept: BTreeSet::new(),
+        raw_reads: BTreeMap::new(),
+        edges: BTreeMap::new(),
+    };
+    for (index, (name, ty)) in body.params.iter().enumerate() {
+        let raw = body.raw_params.get(index).copied().flatten();
+        flows.bind(name, ty, raw.is_some_and(RawTy::as_wide_as_a_word));
+    }
+    let end = match body.raw_result {
+        Some(RawTy::Int(int)) if wide(int) => End::Result(int),
+        _ => End::Word,
+    };
+    flows.walk(body.body, end, &[]);
+    flows.wordless()
 }
 
-/// The type of a `let` of `body` that [`wordless_binders`] may keep wordless, by its name, in
-/// code that runs in place; `None` for a name bound so more than once with two types.
-fn candidates_of(expr: &Expr, types: &mut BTreeMap<String, Option<una_core::IntType>>) {
-    in_place(expr, &mut |name, ty, rhs| {
+/// Where the value of an expression goes, for [`Flows::walk`].
+#[derive(Clone, Copy)]
+enum End<'e> {
+    /// To a word position, or to a value that is no `I64` or `U64`.
+    Word,
+    /// To the binder of this name, as [`Lowerer::join_raw`] carries it.
+    Name(&'e str),
+    /// A tuple whose items are the values of a join ([`Tail::Join`]), bound to these names.
+    Join(&'e [(Name, Type)]),
+    /// A tuple whose items are the next state of a loop ([`Tail::Loop`]), of these items.
+    State(&'e [(Name, Type)]),
+    /// Out of the function, as its raw result of this type ([`Tail::Raw`]).
+    Result(una_core::IntType),
+}
+
+/// The walk of [`wordless_binders`]: the `I64` and `U64` binders of a body, and their reads
+/// that need no word. Binders precede their reads in the walk, so one walk finds both.
+struct Flows<'b, 's> {
+    /// The reads of each name in the whole body (`una_core::read_counts`).
+    reads: &'b BTreeMap<String, usize>,
+    /// The raw positions of a direct call ([`direct_sig`]).
+    sig: &'s mut dyn FnMut(&Path) -> Option<RawSig>,
+    /// The `I64` or `U64` type of each name; `None` for a name bound with both.
+    types: BTreeMap<String, Option<una_core::IntType>>,
+    /// The names that some binding gives a word, whatever their reads.
+    kept: BTreeSet<String>,
+    /// The raw reads of each name, its flows included.
+    raw_reads: BTreeMap<String, usize>,
+    /// For each binder, the names that flow into it, one entry per read.
+    edges: BTreeMap<String, Vec<String>>,
+}
+
+impl Flows<'_, '_> {
+    /// Records the binding of `name` with the type `ty`, when it is `I64` or `U64`; with `raw`,
+    /// the binding can hold a raw value with no word.
+    fn bind(&mut self, name: &str, ty: &Type, raw: bool) {
         let Some(int) = raw_int(ty).filter(|int| wide(*int)) else {
             return;
         };
+        self.types
+            .entry(name.to_owned())
+            .and_modify(|known| {
+                if *known != Some(int) {
+                    *known = None;
+                }
+            })
+            .or_insert(Some(int));
+        if !raw {
+            self.kept.insert(name.to_owned());
+        }
+    }
+
+    /// The `I64` or `U64` type of the binding that `atom` reads.
+    fn typed(&self, atom: &Atom) -> Option<una_core::IntType> {
+        match atom {
+            Atom::Var(name) => self.types.get(name).copied().flatten(),
+            _ => None,
+        }
+    }
+
+    /// Records `atom`, when it reads a binding of type `int`, as a raw read.
+    fn raw_read(&mut self, atom: &Atom, int: una_core::IntType) {
+        if let Atom::Var(name) = atom
+            && self.typed(atom) == Some(int)
+        {
+            *self.raw_reads.entry(name.clone()).or_default() += 1;
+        }
+    }
+
+    /// Records the read of `atom` whose value the binder `target`, of type `ty`, takes.
+    fn flow(&mut self, atom: &Atom, target: &str, ty: &Type) {
+        if let Atom::Var(name) = atom
+            && let Some(int) = raw_int(ty).filter(|int| wide(*int))
+            && self.typed(atom) == Some(int)
+        {
+            self.raw_read(atom, int);
+            self.edges
+                .entry(target.to_owned())
+                .or_default()
+                .push(name.clone());
+        }
+    }
+
+    /// Records the flows of `atoms` into `targets`, in order.
+    fn flow_all(&mut self, atoms: &[Atom], targets: &[(Name, Type)]) {
+        for (atom, (name, ty)) in atoms.iter().zip(targets) {
+            self.flow(atom, name, ty);
+        }
+    }
+
+    /// Walks `expr`, whose value goes to `end`, in code that runs in place, as [`in_place`]
+    /// does, and a `for until`'s condition, which [`Lowerer::lower_until_items`] lowers in
+    /// place too. `state` is the state of the innermost loop, which a `skip` or a `stop` gives;
+    /// empty outside a loop, and for a loop with `on stop`, whose `I64` and `U64` items stay
+    /// words.
+    fn walk<'e>(&mut self, expr: &'e Expr, end: End<'e>, state: &'e [(Name, Type)]) {
+        let mut expr = expr;
+        let mut end = end;
+        loop {
+            if let End::Join(names) | End::State(names) = end
+                && let Some(items) = tail_state(expr, names.len())
+            {
+                self.flow_all(items, names);
+                return;
+            }
+            match expr {
+                Expr::Atom { atom, .. } => {
+                    match end {
+                        End::Name(name) => {
+                            if let Some(int) = self.types.get(name).copied().flatten() {
+                                self.flow(atom, name, &base(Base::Fixed(int)));
+                            }
+                        }
+                        End::Result(int) => self.raw_read(atom, int),
+                        End::Word | End::Join(_) | End::State(_) => {}
+                    }
+                    return;
+                }
+                Expr::Let {
+                    name,
+                    ty,
+                    value,
+                    body,
+                    ..
+                } => {
+                    match value.as_ref() {
+                        Bound::Rhs(rhs) => self.rhs(name, ty, rhs),
+                        Bound::Expr(inner) => {
+                            if let Some((names, rest)) = loop_value(name, inner, body, self.reads) {
+                                self.walk(inner, End::Word, state);
+                                for (item, item_ty) in names {
+                                    self.bind(item, item_ty, true);
+                                }
+                                expr = rest;
+                                continue;
+                            }
+                            if let Some((names, rest)) =
+                                join_value(name, ty, inner, body, self.reads)
+                            {
+                                for (item, item_ty) in names {
+                                    self.bind(item, item_ty, true);
+                                }
+                                self.walk(inner, End::Join(names), state);
+                                expr = rest;
+                                continue;
+                            }
+                            self.bind(name, ty, true);
+                            self.walk(inner, End::Name(name), state);
+                        }
+                    }
+                    expr = body;
+                }
+                Expr::LetTuple { names, body, .. } => {
+                    for (item, item_ty) in names {
+                        self.bind(item, item_ty, false);
+                    }
+                    expr = body;
+                }
+                Expr::Loop {
+                    source,
+                    var,
+                    state: items,
+                    init,
+                    body,
+                    on_stop,
+                    ..
+                } => {
+                    let raw = on_stop.is_none();
+                    for (item, item_ty) in items {
+                        self.bind(item, item_ty, raw);
+                    }
+                    self.bind(&var.0, &var.1, false);
+                    let items: &[(Name, Type)] = if raw { items } else { &[] };
+                    self.flow_all(init, items);
+                    if let LoopSource::Until { cond, .. } = source.as_ref() {
+                        self.walk(cond, End::Word, &[]);
+                    }
+                    self.walk(body, End::State(items), items);
+                    return;
+                }
+                Expr::Exit { state: items, .. } => {
+                    self.flow_all(items, state);
+                    return;
+                }
+                Expr::If {
+                    then, otherwise, ..
+                } => {
+                    self.walk(then, end, state);
+                    expr = otherwise;
+                }
+                Expr::Case {
+                    arms, otherwise, ..
+                } => {
+                    for arm in arms {
+                        self.walk(&arm.body, end, state);
+                    }
+                    let Some(otherwise) = otherwise else {
+                        return;
+                    };
+                    expr = otherwise;
+                }
+                Expr::Handle { body, handler, .. } => {
+                    self.walk(body, End::Word, state);
+                    end = End::Word;
+                    expr = handler;
+                }
+                Expr::Attempt { body, .. }
+                | Expr::Within { body, .. }
+                | Expr::Quiet { body, .. } => {
+                    end = End::Word;
+                    expr = body;
+                }
+                Expr::With { body, .. } => {
+                    // The tail of a loop's body does not go on through `with`.
+                    if matches!(end, End::State(_)) {
+                        end = End::Word;
+                    }
+                    expr = body;
+                }
+                _ => return,
+            }
+        }
+    }
+
+    /// Records the reads of `rhs` that need no word, and its binding to `name`, of type `ty`.
+    fn rhs(&mut self, name: &str, ty: &Type, rhs: &Rhs) {
+        let int = raw_int(ty).filter(|int| wide(*int));
         let raw = match rhs {
-            Rhs::Prim { prim, .. } => match prim {
-                Prim::Fixed(_, of) => *of == int,
-                Prim::Add | Prim::Sub | Prim::Mul | Prim::Neg | Prim::Div | Prim::Mod => true,
-                Prim::Convert(Some(target)) => *target == int,
-                _ => false,
-            },
+            Rhs::Prim { prim, args, .. } => {
+                self.operands(*prim, args, ty);
+                match prim {
+                    Prim::Fixed(_, of) => Some(*of) == int,
+                    Prim::Add | Prim::Sub | Prim::Mul | Prim::Neg | Prim::Div | Prim::Mod => true,
+                    Prim::Convert(Some(target)) => Some(*target) == int,
+                    _ => false,
+                }
+            }
+            Rhs::Call { function, args, .. } => self.call(function, args, int),
+            Rhs::Declassify { via, arg, .. } => self.call(via, std::slice::from_ref(arg), int),
+            Rhs::Atom(atom) => {
+                self.flow(atom, name, ty);
+                match (atom, int) {
+                    (Atom::Int(digits), Some(int)) => raw_literal(digits, int).is_some(),
+                    _ => true,
+                }
+            }
             _ => false,
         };
-        if raw {
-            types
-                .entry(name.to_owned())
-                .and_modify(|known| {
-                    if *known != Some(int) {
-                        *known = None;
-                    }
-                })
-                .or_insert(Some(int));
-        }
-    });
-}
+        self.bind(name, ty, raw);
+    }
 
-/// The reads of the names of `types` that are raw operands in code that runs in place, by name
-/// ([`wordless_binders`]).
-fn raw_reads_of(
-    expr: &Expr,
-    types: &BTreeMap<String, Option<una_core::IntType>>,
-    out: &mut BTreeMap<String, usize>,
-) {
-    let typed = |atom: &Atom| match atom {
-        Atom::Var(name) => types.get(name).copied().flatten(),
-        _ => None,
-    };
-    in_place(expr, &mut |_, ty, rhs| {
-        let Rhs::Prim { prim, args, .. } = rhs else {
-            return;
+    /// Records the raw arguments of a direct call of `function`; whether its result is raw, of
+    /// type `int`.
+    fn call(&mut self, function: &Path, args: &[Atom], int: Option<una_core::IntType>) -> bool {
+        let Some(sig) = (self.sig)(function) else {
+            return false;
         };
-        let mut raw: Vec<&Atom> = Vec::new();
-        match (prim, args.as_slice()) {
+        for (index, arg) in args.iter().enumerate() {
+            if let Some(RawTy::Int(param)) = sig.param(index) {
+                self.raw_read(arg, param);
+            }
+        }
+        matches!((sig.result, int), (Some(RawTy::Int(result)), Some(int)) if result == int)
+    }
+
+    /// Records the operands of `prim`, whose result has type `ty`, that it reads raw.
+    fn operands(&mut self, prim: Prim, args: &[Atom], ty: &Type) {
+        match (prim, args) {
             (Prim::Fixed(op, int), [receiver, rest @ ..]) => {
-                if typed(receiver) == Some(*int) {
-                    raw.push(receiver);
-                }
+                self.raw_read(receiver, int);
                 if let Some(second) = rest.first()
                     && !op.shift()
-                    && typed(second) == Some(*int)
                 {
-                    raw.push(second);
+                    self.raw_read(second, int);
                 }
             }
             (Prim::Add | Prim::Sub | Prim::Mul | Prim::Neg | Prim::Div | Prim::Mod, _) => {
                 if let Some(int) = raw_int(ty) {
-                    raw.extend(args.iter().filter(|atom| typed(atom) == Some(int)));
-                }
-            }
-            (Prim::Eq | Prim::Ne | Prim::Lt | Prim::Le | Prim::Gt | Prim::Ge, [a, b]) => {
-                if let Some(int) = typed(a).or_else(|| typed(b)) {
-                    let other = |atom: &Atom| match atom {
-                        Atom::Int(digits) => raw_literal(digits, int).is_some(),
-                        _ => typed(atom) == Some(int),
-                    };
-                    if other(a) && other(b) {
-                        raw.extend([a, b].into_iter().filter(|atom| typed(atom).is_some()));
+                    for atom in args {
+                        self.raw_read(atom, int);
                     }
                 }
             }
-            (Prim::Convert(_), [a]) if typed(a).is_some() => raw.push(a),
+            (Prim::Eq | Prim::Ne | Prim::Lt | Prim::Le | Prim::Gt | Prim::Ge, [a, b]) => {
+                if let Some(int) = self.typed(a).or_else(|| self.typed(b)) {
+                    let fits = |atom: &Atom| match atom {
+                        Atom::Int(digits) => raw_literal(digits, int).is_some(),
+                        _ => self.typed(atom) == Some(int),
+                    };
+                    if fits(a) && fits(b) {
+                        self.raw_read(a, int);
+                        self.raw_read(b, int);
+                    }
+                }
+            }
+            (Prim::Convert(_), [a]) => {
+                if let Some(int) = self.typed(a) {
+                    self.raw_read(a, int);
+                }
+            }
             _ => {}
         }
-        for atom in raw {
-            if let Atom::Var(name) = atom {
-                *out.entry(name.clone()).or_default() += 1;
+    }
+
+    /// The set of [`wordless_binders`]: the binders whose every read is raw, less, until nothing
+    /// changes, those that flow into a binder outside it.
+    fn wordless(self) -> BTreeSet<String> {
+        let Flows {
+            reads,
+            types,
+            kept,
+            raw_reads,
+            edges,
+            ..
+        } = self;
+        let count = |of: &BTreeMap<String, usize>, name: &str| of.get(name).copied().unwrap_or(0);
+        let mut wordless: BTreeSet<String> = types
+            .into_iter()
+            .filter(|(name, int)| {
+                int.is_some()
+                    && !kept.contains(name)
+                    && count(reads, name) == count(&raw_reads, name)
+            })
+            .map(|(name, _)| name)
+            .collect();
+        let mut boxed: Vec<&str> = edges
+            .keys()
+            .map(String::as_str)
+            .filter(|name| !wordless.contains(*name))
+            .collect();
+        while let Some(name) = boxed.pop() {
+            for source in edges.get(name).into_iter().flatten() {
+                count_work(1);
+                if wordless.remove(source) {
+                    boxed.push(source);
+                }
             }
         }
-    });
+        wordless
+    }
 }
 
 /// Which canonicalizations of ADR 0114 rule 6.1 the raw `F64` lowering inserts (#3336).
@@ -9251,9 +9791,8 @@ fn exact_in_tagged(prim: Prim, int: una_core::IntType) -> bool {
 
 /// Whether every value of `int` fits a tagged word, so that its boxing never allocates
 /// (`spec/18 §7`): a type of 32 bits or fewer, `I8` to `I32` and `U8` to `U32`. These are the
-/// types whose word made beside a raw value is never a handle, and the only integer types a
-/// direct call passes raw (P2b of #3319). `I64` and `U64` are raw inside a body too (#3320),
-/// but their boxing may allocate ([`Lowerer::box_wide`]), so they stay words at calls.
+/// types whose word made beside a raw value is never a handle. `I64` and `U64` are raw too
+/// (#3320), but their boxing may allocate ([`Lowerer::box_wide`]), so their word is counted.
 fn raw_type(int: una_core::IntType) -> bool {
     int.bits() <= 32
 }
@@ -13035,7 +13574,8 @@ mod tests {
                 builder.seal_all_blocks();
                 builder.finalize(isa.frontend_config());
             }
-            raw_crossing(&func, &raw, &raw_params, &BTreeSet::new())
+            let (boxings, raw_calls) = (BTreeSet::new(), BTreeMap::new());
+            raw_crossing(&func, &raw, &raw_params, &boxings, &raw_calls, false)
                 .map(|(inst, _)| func.dfg.insts[inst].opcode().to_string())
         };
         assert_eq!(crossing(0).as_deref(), Some("call_indirect"));
@@ -14248,11 +14788,306 @@ mod tests {
         assert_eq!(raw_literal("9223372036854775808", IntType::I64), None);
         assert_eq!(raw_literal("-129", IntType::I8), None);
         assert_eq!(raw_literal("127", IntType::I8), Some(127));
-        // Every fixed-width type is raw in a body; only those of 32 bits or fewer at calls.
+        // Every fixed-width type is raw in a body and at a direct call, in its own width.
         for int in IntType::ALL {
             assert_eq!(raw_int(&fixed(int)), Some(int));
-            assert_eq!(raw_ty(&fixed(int)).is_some(), raw_type(int), "{int:?}");
+            let raw = raw_ty(&fixed(int)).unwrap();
+            assert_eq!(raw, RawTy::Int(int));
+            assert_eq!(raw.machine().bits(), int.bits(), "{int:?}");
+            assert_eq!(raw.as_wide_as_a_word(), !raw_type(int), "{int:?}");
         }
+    }
+
+    /// [`raw_crossing`] at the `I64` and `U64` positions of calls and returns (#3320), which
+    /// the verifier of the code cannot tell from words: a raw value stands at the positions
+    /// recorded for a call, and at the result of a raw entry, and a word everywhere else.
+    #[test]
+    fn a_raw_64_bit_argument_or_result_is_checked_by_its_position_3320() {
+        use cranelift_codegen::ir::{Function, Signature, UserFuncName};
+        use cranelift_frontend::FunctionBuilderContext;
+
+        // A call of `(raw, word)` when `recorded`, whose arguments are raw as `args` says, then
+        // a return of `[tag, result, payload]`, whose values are raw as `results` says.
+        let crossing = |recorded: bool, args: [bool; 2], raw_result: bool, results: [bool; 3]| {
+            let isa = crate::isa().unwrap();
+            let mut signature = Signature::new(cranelift_codegen::isa::CallConv::Tail);
+            signature.returns = vec![AbiParam::new(types::I64); 3];
+            let mut func = Function::with_name_signature(UserFuncName::user(0, 0), signature);
+            let mut context = FunctionBuilderContext::new();
+            let mut raw = EntitySet::new();
+            let mut raw_calls = BTreeMap::new();
+            {
+                let mut builder = FunctionBuilder::new(&mut func, &mut context);
+                let entry = builder.create_block();
+                builder.switch_to_block(entry);
+                let mut value = |builder: &mut FunctionBuilder<'_>, is_raw: bool| {
+                    let value = builder.ins().iconst(types::I64, 3);
+                    if is_raw {
+                        raw.insert(value);
+                    }
+                    value
+                };
+                let mut callee = Signature::new(isa.default_call_conv());
+                callee.params = vec![AbiParam::new(types::I64); 2];
+                let callee = builder.import_signature(callee);
+                let address = builder.ins().iconst(types::I64, 0);
+                let passed = args.map(|is_raw| value(&mut builder, is_raw));
+                let call = builder.ins().call_indirect(callee, address, &passed);
+                if recorded {
+                    // The address of an indirect call is its first value.
+                    raw_calls.insert(call, BTreeSet::from([1]));
+                }
+                let returned = results.map(|is_raw| value(&mut builder, is_raw));
+                builder.ins().return_(&returned);
+                builder.seal_all_blocks();
+                builder.finalize(isa.frontend_config());
+            }
+            let (params, boxings) = (EntitySet::new(), BTreeSet::new());
+            raw_crossing(&func, &raw, &params, &boxings, &raw_calls, raw_result)
+                .map(|(inst, _)| func.dfg.insts[inst].opcode().to_string())
+        };
+        let (words, result) = ([false; 3], [false, true, false]);
+        let call = Some("call_indirect".to_owned());
+        let back = Some("return".to_owned());
+        assert_eq!(crossing(true, [true, false], true, result), None);
+        assert_eq!(crossing(false, [false, false], false, words), None);
+        // A word at a raw position, a raw value at a word position, and at no raw call.
+        assert_eq!(crossing(true, [false, false], true, result), call);
+        assert_eq!(crossing(true, [true, true], true, result), call);
+        assert_eq!(crossing(false, [true, false], true, result), call);
+        // A word as a raw result, a raw value as a word result, as a tag and as a payload.
+        assert_eq!(crossing(true, [true, false], true, words), back);
+        assert_eq!(crossing(true, [true, false], false, result), back);
+        assert_eq!(
+            crossing(true, [true, false], true, [true, true, false]),
+            back
+        );
+        assert_eq!(
+            crossing(true, [true, false], true, [false, true, true]),
+            back
+        );
+    }
+
+    /// [`list_loop`] of one state item, whose final value is bound to `last`: elaboration gives
+    /// each binder its own name, and [`wordless_binders`] reads a name as one binder.
+    fn final_loop(state: &[(&str, Type)], init: Vec<Atom>, body: Expr, rest: Expr) -> Expr {
+        let mut looped = list_loop(state, init, body, rest);
+        if let Expr::Let { body, .. } = &mut looped
+            && let Expr::LetTuple { names, .. } = body.as_mut()
+            && let [(name, _)] = names.as_mut_slice()
+        {
+            *name = "last".to_owned();
+        }
+        looped
+    }
+
+    /// The program of the tests of raw `I64` and `U64` crossings (#3320), on `U64`:
+    /// - `mix(h, k)`: a method of its parameters;
+    /// - `twice(x)`: two calls of `mix`, one with a literal past the tagged range;
+    /// - `hash(xs: List[Int])`: a loop whose state `h` goes through `mix`;
+    /// - `choose(c: Bool, xs: List[Int])`: a loop whose next state is the value of an `if`;
+    /// - `kept(x) -> List[U64]`: `x` in a list, a word use, and in a method.
+    fn wide_calls() -> una_core::Program {
+        let u64_ = || fixed(IntType::U64);
+        let list = |item: Type| {
+            base(Base::Named {
+                module: PRELUDE_MODULE.to_owned(),
+                name: "List".to_owned(),
+                args: vec![item],
+            })
+        };
+        let big = || Atom::Int("14695981039346656037".to_owned());
+        package_of(vec![
+            fun_decl(
+                "mix",
+                &[("h", u64_()), ("k", u64_())],
+                u64_(),
+                bind(
+                    "r",
+                    u64_(),
+                    prim_rhs(
+                        Prim::Fixed(una_core::FixedOp::WrappingMul, IntType::U64),
+                        vec![var("h"), var("k")],
+                    ),
+                    returned(var("r")),
+                ),
+            ),
+            fun_decl(
+                "twice",
+                &[("x", u64_())],
+                u64_(),
+                bind(
+                    "y",
+                    u64_(),
+                    call_in_m("mix", vec![var("x"), big()]),
+                    bind(
+                        "z",
+                        u64_(),
+                        call_in_m("mix", vec![var("y"), var("x")]),
+                        returned(var("z")),
+                    ),
+                ),
+            ),
+            fun_decl(
+                "hash",
+                &[("xs", list(base(Base::Int)))],
+                u64_(),
+                bind(
+                    "first",
+                    u64_(),
+                    Rhs::Atom(big()),
+                    final_loop(
+                        &[("h", u64_())],
+                        vec![var("first")],
+                        bind(
+                            "h1",
+                            u64_(),
+                            call_in_m("mix", vec![var("h"), big()]),
+                            state_tuple_tail(vec![var("h1")]),
+                        ),
+                        returned(var("last")),
+                    ),
+                ),
+            ),
+            fun_decl(
+                "choose",
+                &[("c", base(Base::Bool)), ("xs", list(base(Base::Int)))],
+                u64_(),
+                final_loop(
+                    &[("h", u64_())],
+                    vec![big()],
+                    bind(
+                        "h1",
+                        u64_(),
+                        wrapped(IntType::U64, "h", "1"),
+                        Expr::Let {
+                            name: "j".to_owned(),
+                            ty: u64_(),
+                            value: Box::new(Bound::Expr(Expr::If {
+                                cond: var("c"),
+                                then: Box::new(returned(var("h1"))),
+                                otherwise: Box::new(returned(var("h"))),
+                            })),
+                            body: Box::new(state_tuple_tail(vec![var("j")])),
+                            span: span(),
+                            written: false,
+                        },
+                    ),
+                    returned(var("last")),
+                ),
+            ),
+            fun_decl(
+                "kept",
+                &[("x", u64_())],
+                list(u64_()),
+                bind(
+                    "y",
+                    u64_(),
+                    wrapped(IntType::U64, "x", "1"),
+                    bind(
+                        "l",
+                        list(u64_()),
+                        Rhs::List(vec![var("x"), var("y")]),
+                        returned(var("l")),
+                    ),
+                ),
+            ),
+        ])
+    }
+
+    /// ADR 0107 rules 1, 4, 6 and 7 (#3320): a `U64` crosses a direct call, a return, a loop's
+    /// state and a join in an `I64` register, with no word between: no boxing, no unboxing, no
+    /// literal object, no retain and no release. In the word entry of the same loop, whose
+    /// caller reads a word, the one boxing stands after the loop.
+    #[test]
+    fn a_raw_64_bit_value_crosses_calls_loops_and_joins_with_no_word_3320() {
+        let program = wide_calls();
+        let words = [
+            "una_rt_box_u64",
+            "una_rt_int_bits",
+            "una_rt_int_fits",
+            "una_rt_int_literal",
+            "una_rt_release",
+            "una_rt_retain",
+        ];
+        for name in ["mix", "twice", "hash", "choose"] {
+            let lowered = lowered_entry(&program, name, Abi::Raw, false);
+            assert!(
+                !lowered
+                    .calls
+                    .iter()
+                    .any(|call| words.contains(&call.as_str())),
+                "{name}: {:?}",
+                lowered.calls
+            );
+            let returns: Vec<_> = lowered
+                .func
+                .signature
+                .returns
+                .iter()
+                .map(|slot| slot.value_type)
+                .collect();
+            assert_eq!(returns, [types::I64; 3], "{name}: [tag, result, payload]");
+        }
+        for name in ["hash", "choose"] {
+            let lowered = lowered_entry(&program, name, Abi::Word, false);
+            let boxes = |calls: &[String]| {
+                calls
+                    .iter()
+                    .filter(|call| words.contains(&call.as_str()))
+                    .cloned()
+                    .collect::<Vec<_>>()
+            };
+            assert_eq!(boxes(&lowered.calls), ["una_rt_box_u64"], "{name}");
+            assert!(boxes(&lowered.loop_calls).is_empty(), "{name}");
+        }
+    }
+
+    /// A raw `U64` parameter that a word use reads too (#3320) is boxed once, at the entry, and
+    /// the body, which made that word, releases it on its way out; a result is boxed once.
+    #[test]
+    fn a_raw_64_bit_parameter_with_a_word_use_is_boxed_once_and_owned_3320() {
+        let lowered = lowered_entry(&wide_calls(), "kept", Abi::Raw, false);
+        let calls = |name: &str| lowered.calls.iter().filter(|call| *call == name).count();
+        assert_eq!(calls("una_rt_box_u64"), 2, "{:?}", lowered.calls);
+        assert_eq!(calls("una_rt_int_bits"), 0, "{:?}", lowered.calls);
+        assert!(calls("una_rt_release") >= 2, "{:?}", lowered.calls);
+    }
+
+    /// The scaling test of #3320 (una CLAUDE.md, Performance): a parameter that flows through
+    /// `n` aliases into a list, a word use. Each alias leaves the set of [`wordless_binders`]
+    /// in turn, once, so the analysis and the code are linear in `n`.
+    #[test]
+    fn aliases_of_a_raw_64_bit_value_lower_linearly_3320() {
+        let u64_ = || fixed(IntType::U64);
+        let chain = |n: usize| {
+            let mut body = bind(
+                "l",
+                unknown(),
+                Rhs::List(vec![var(&format!("r{n}"))]),
+                returned(Atom::Int("1".to_owned())),
+            );
+            for i in (1..=n).rev() {
+                let alias = Rhs::Atom(var(&format!("r{}", i - 1)));
+                body = bind(&format!("r{i}"), u64_(), alias, body);
+            }
+            package_of(vec![fun_decl(
+                "chain",
+                &[("r0", u64_())],
+                base(Base::Int),
+                body,
+            )])
+        };
+        let lower = |n| {
+            let program = chain(n);
+            WORK.with(|work| work.set(0));
+            let lowered = lowered_entry(&program, "chain", Abi::Raw, false);
+            (WORK.with(std::cell::Cell::get), size(&lowered.func))
+        };
+        let (small, large) = (lower(100), lower(1000));
+        assert!(small.0 >= 100, "{small:?}");
+        assert!(large.0 <= 10 * small.0 + 10, "{small:?} {large:?}");
+        assert!(large.1 < 11 * small.1, "{small:?} {large:?}");
     }
 
     /// The functions of the `I64` and `U64` shape tests (#3320): a raw value `r` made by a
