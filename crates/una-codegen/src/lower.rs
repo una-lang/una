@@ -14872,10 +14872,14 @@ mod tests {
     /// each binder its own name, and [`wordless_binders`] reads a name as one binder.
     fn final_loop(state: &[(&str, Type)], init: Vec<Atom>, body: Expr, rest: Expr) -> Expr {
         let mut looped = list_loop(state, init, body, rest);
-        if let Expr::Let { body, .. } = &mut looped
-            && let Expr::LetTuple { names, .. } = body.as_mut()
+        if let Expr::Let {
+            name: tuple, body, ..
+        } = &mut looped
+            && let Expr::LetTuple { names, value, .. } = body.as_mut()
             && let [(name, _)] = names.as_mut_slice()
         {
+            *tuple = "finals".to_owned();
+            *value = var("finals");
             *name = "last".to_owned();
         }
         looped
