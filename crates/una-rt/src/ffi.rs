@@ -22,13 +22,15 @@ macro_rules! counted {
     };
 }
 
-/// The allocator of a debug build (ADR 0113, I3): the release build's [`cap::Cap`], wrapped to
-/// keep the most bytes the process ever held, its high-water mark, and the bytes each thread
-/// allocated, so that the tests check the bound of the copies by counters rather than by
-/// sampling. A release build uses `Cap<System>` itself, unchanged (`lib.rs`).
-#[cfg(debug_assertions)]
-pub(crate) struct Peak {
+/// The executable's allocator: [`cap::Cap`], which counts the bytes held and enforces the hard
+/// ceiling, wrapped to keep the word that compiled code compares with the run's ceiling (ADR 0102,
+/// amendment of 2026-12-25, item 4). In a debug build it also keeps the most bytes the process
+/// ever held, its high-water mark, and the bytes each thread allocated (ADR 0113, I3), so that the
+/// tests check the bound of the copies by counters rather than by sampling.
+pub(crate) struct Counted {
     inner: cap::Cap<std::alloc::System>,
+    count: &'static crate::charge::Count,
+    #[cfg(debug_assertions)]
     peak: std::sync::atomic::AtomicUsize,
 }
 
@@ -40,12 +42,16 @@ thread_local! {
     static THREAD_ALLOCATED: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
 }
 
-#[cfg(debug_assertions)]
-impl Peak {
-    /// The wrapper of `inner`, with no peak yet.
-    pub(crate) const fn new(inner: cap::Cap<std::alloc::System>) -> Peak {
-        Peak {
+impl Counted {
+    /// The wrapper of `inner` that keeps `count`, with no peak yet.
+    pub(crate) const fn new(
+        inner: cap::Cap<std::alloc::System>,
+        count: &'static crate::charge::Count,
+    ) -> Counted {
+        Counted {
             inner,
+            count,
+            #[cfg(debug_assertions)]
             peak: std::sync::atomic::AtomicUsize::new(0),
         }
     }
@@ -56,9 +62,30 @@ impl Peak {
     }
 
     /// The most bytes the process held at any point so far, in a debug build.
+    #[cfg(debug_assertions)]
     pub(crate) fn peak(&self) -> usize {
         // A monotone maximum: `Relaxed` suffices, since no other memory is published through it.
         self.peak.load(std::sync::atomic::Ordering::Relaxed)
+    }
+
+    /// The end of a call that asked the inner allocator for `size` bytes, counted before it: when
+    /// it was refused, they are taken back; else the cross-check counts them. O(1), and the exact
+    /// reading of the cross-check at most once per SHARE bytes.
+    fn asked(&self, size: usize, refused: bool) {
+        if refused {
+            self.count.sub(crate::charge::allocated(size));
+        } else {
+            self.count.moved(size, runtime::in_use_now);
+            #[cfg(debug_assertions)]
+            self.note(size);
+        }
+    }
+
+    /// The end of a call that gave `size` bytes back to the inner allocator. O(1), as
+    /// [`Counted::asked`].
+    fn gave_back(&self, size: usize) {
+        self.count.sub(crate::charge::released(size));
+        self.count.moved(size, runtime::in_use_now);
     }
 
     /// Records an allocation of `size` bytes that the inner allocator made: the bytes held now,
@@ -67,6 +94,7 @@ impl Peak {
     /// mark is a lower bound; in a quiet phase (ADR 0113, I3) it is exact. While another thread
     /// changes the limit the bytes held are not read, since a read then can be torn (#2151),
     /// and the allocator never waits: the mark stays a lower bound.
+    #[cfg(debug_assertions)]
     fn note(&self, size: usize) {
         if let Some(held) = crate::held_now() {
             // A monotone maximum: `Relaxed` suffices, since no other memory is published
@@ -104,26 +132,23 @@ pub(crate) fn swap_thread_allocated(allocated: &mut usize) {
     *allocated = THREAD_ALLOCATED.with(|cell| cell.replace(*allocated));
 }
 
-// SAFETY: every method forwards to `Cap<System>`, a `GlobalAlloc`, with the caller's arguments
-// unchanged, so each keeps the contract the caller met for it; the wrapper only reads counters
-// after the inner call returns, and allocates nothing itself.
-#[cfg(debug_assertions)]
-unsafe impl std::alloc::GlobalAlloc for Peak {
+// SAFETY: every method forwards to the same method of `Cap<System>`, a `GlobalAlloc`, with the
+// caller's arguments unchanged, so each keeps the contract the caller met for it; around the inner
+// call the wrapper only moves counters, with wrapping arithmetic, and allocates nothing itself.
+unsafe impl std::alloc::GlobalAlloc for Counted {
     unsafe fn alloc(&self, layout: std::alloc::Layout) -> *mut u8 {
+        self.count.add(crate::charge::allocated(layout.size()));
         // SAFETY: the caller's `layout` meets `alloc`'s contract, which `Cap::alloc` has too.
         let ptr = unsafe { self.inner.alloc(layout) };
-        if !ptr.is_null() {
-            self.note(layout.size());
-        }
+        self.asked(layout.size(), ptr.is_null());
         ptr
     }
 
     unsafe fn alloc_zeroed(&self, layout: std::alloc::Layout) -> *mut u8 {
+        self.count.add(crate::charge::allocated(layout.size()));
         // SAFETY: the caller's `layout` meets `alloc_zeroed`'s contract, which `Cap`'s has too.
         let ptr = unsafe { self.inner.alloc_zeroed(layout) };
-        if !ptr.is_null() {
-            self.note(layout.size());
-        }
+        self.asked(layout.size(), ptr.is_null());
         ptr
     }
 
@@ -132,15 +157,24 @@ unsafe impl std::alloc::GlobalAlloc for Peak {
         // block this allocator returns is the inner allocator's, so `Cap::dealloc`'s contract
         // holds.
         unsafe { self.inner.dealloc(ptr, layout) }
+        self.gave_back(layout.size());
     }
 
     unsafe fn realloc(&self, ptr: *mut u8, layout: std::alloc::Layout, new_size: usize) -> *mut u8 {
+        // The difference alone is counted: what a growth adds before the inner call, what a
+        // shrink gives back after it, and only when it succeeded.
+        let growth = new_size.checked_sub(layout.size());
+        if let Some(more) = growth {
+            self.count.add(crate::charge::allocated(more));
+        }
         // SAFETY: the caller passes a block this allocator returned with `layout`, which is the
         // inner allocator's, and a `new_size` that meets `realloc`'s contract, so
         // `Cap::realloc`'s contract holds.
         let moved = unsafe { self.inner.realloc(ptr, layout, new_size) };
-        if !moved.is_null() {
-            self.note(new_size.saturating_sub(layout.size()));
+        match growth {
+            Some(more) => self.asked(more, moved.is_null()),
+            None if moved.is_null() => {}
+            None => self.gave_back(layout.size().wrapping_sub(new_size)),
         }
         moved
     }
@@ -1281,12 +1315,51 @@ mod tests {
     use std::cell::Cell;
     use std::process::Command;
 
-    use super::{Code, Returned, invoke};
+    use super::{Code, Counted, Returned, invoke};
     use crate::{host, runtime, tasks, values};
 
     thread_local! {
         /// How many times the test lambdas below ran on this thread.
         static CALLS: Cell<usize> = const { Cell::new(0) };
+    }
+
+    #[test]
+    fn each_method_of_the_wrapper_counts_what_the_inner_allocator_holds_refused_and_granted() {
+        // ADR 0102, amendment of 2026-12-25, items 4 and 10: an allocator of this test, with room
+        // for 1,000 bytes, and a count of its own.
+        use std::alloc::{GlobalAlloc, Layout, System};
+        static COUNT: crate::charge::Count = crate::charge::Count::new();
+        let allocator = Counted::new(cap::Cap::new(System, 1000), &COUNT);
+        let counted = || {
+            let word = COUNT.word().load(std::sync::atomic::Ordering::Relaxed);
+            assert_eq!(word, allocator.inner().allocated());
+            word
+        };
+        let layout = |size| Layout::from_size_align(size, 8).unwrap();
+        // SAFETY: every layout has a size above 0, every block given back or grown is one that
+        // this allocator returned, with the layout it has then, and no block is used after.
+        unsafe {
+            let first = allocator.alloc(layout(100));
+            assert_eq!((first.is_null(), counted()), (false, 100));
+            assert_eq!(
+                (allocator.alloc(layout(2000)).is_null(), counted()),
+                (true, 100)
+            );
+            let second = allocator.alloc_zeroed(layout(200));
+            assert_eq!((second.is_null(), counted()), (false, 300));
+            assert!(allocator.alloc_zeroed(layout(2000)).is_null());
+            assert_eq!(counted(), 300);
+            let first = allocator.realloc(first, layout(100), 400);
+            assert_eq!((first.is_null(), counted()), (false, 600));
+            assert!(allocator.realloc(first, layout(400), 2000).is_null());
+            assert_eq!(counted(), 600);
+            let first = allocator.realloc(first, layout(400), 50);
+            assert_eq!((first.is_null(), counted()), (false, 250));
+            allocator.dealloc(second, layout(200));
+            assert_eq!(counted(), 50);
+            allocator.dealloc(first, layout(50));
+            assert_eq!(counted(), 0);
+        }
     }
 
     #[test]

@@ -18,6 +18,7 @@ use std::alloc::System;
 
 use cap::Cap;
 
+mod charge;
 pub mod deadline;
 pub mod decimal;
 mod driver;
@@ -40,28 +41,16 @@ pub mod values;
 pub use una_http::wheel;
 
 /// The allocator of the executable, which counts the bytes it holds and fails past a ceiling,
-/// for the memory limit of runs (ADR 0061). The `cap` crate wraps the system allocator, so the
-/// runtime writes no `unsafe` for it.
-#[cfg(not(debug_assertions))]
+/// for the memory limit of runs (ADR 0061): the `cap` crate's, which wraps the system allocator,
+/// inside a wrapper that keeps the word compiled code compares with the run's ceiling (ADR 0102,
+/// amendment of 2026-12-25, item 4; [`charge`]) and, in a debug build, the high-water mark of
+/// what the process holds and each thread's allocations (ADR 0113, I3).
 #[global_allocator]
-static ALLOCATOR: Cap<System> = Cap::new(System, usize::MAX);
+static ALLOCATOR: ffi::Counted = ffi::Counted::new(Cap::new(System, usize::MAX), &charge::COUNT);
 
-/// The allocator of a debug build: the same `Cap<System>`, wrapped to keep the high-water mark
-/// of what the process holds and each thread's allocations (ADR 0113, I3).
-#[cfg(debug_assertions)]
-#[global_allocator]
-static ALLOCATOR: ffi::Peak = ffi::Peak::new(Cap::new(System, usize::MAX));
-
-/// The `Cap<System>` that counts and limits the process's heap, in either build.
+/// The `Cap<System>` that counts and limits the process's heap.
 fn cap() -> &'static Cap<System> {
-    #[cfg(debug_assertions)]
-    {
-        ALLOCATOR.inner()
-    }
-    #[cfg(not(debug_assertions))]
-    {
-        &ALLOCATOR
-    }
+    ALLOCATOR.inner()
 }
 
 /// The sequence lock that orders every change of the allocator's limit with every read of the
@@ -77,11 +66,13 @@ pub(crate) fn held() -> usize {
     LIMIT.read(|| cap().allocated())
 }
 
-/// The bytes the process holds on the heap, or `None` while a change of the limit is in
-/// progress, for the allocator itself, which never waits ([`ffi::Peak`]).
-#[cfg(debug_assertions)]
+/// The bytes the process holds on the heap, for the allocator itself, which never waits
+/// ([`ffi::Counted`]): `None` while a change of the limit is in progress, or while another thread
+/// asks for more than is left, where [`Cap::allocated`] would read again until it was refused.
 pub(crate) fn held_now() -> Option<usize> {
-    LIMIT.try_read(|| cap().allocated())
+    LIMIT
+        .try_read(|| cap().limit().checked_sub(cap().remaining()))
+        .flatten()
 }
 
 /// A sequence lock (#2151): a writer makes the sequence odd while it changes the data and even

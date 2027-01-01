@@ -61,6 +61,7 @@ thread_local! {
 /// Ends `bytes` of stack charge: once the stack that held them is cleared or unmapped.
 pub(crate) fn release_stack_charge(bytes: usize) {
     STACK_CHARGE.fetch_sub(bytes, Ordering::Relaxed);
+    crate::charge::COUNT.sub(bytes);
 }
 
 /// The step of the stack charge: [`STACK_STEP`], or the page size when it is larger, since a
@@ -70,9 +71,45 @@ fn stack_step() -> usize {
     *STEP.get_or_init(|| STACK_STEP.max(una_sys::coroutine::page_size()))
 }
 
-/// What the run holds against its memory budget: the heap, and the stacks its tasks used.
+/// The threads of a run that are one each, whatever its options: `main`'s, the process's first,
+/// the watcher of stops, the slicer, the timer, the reactor, and two to spare.
+const SINGLE_THREADS: usize = 8;
+
+/// The most threads that a run may use: its workers, its helpers, those of the two resolver pools
+/// and its serve threads, which the options bound, and the [`SINGLE_THREADS`]. O(1).
+fn threads_at_most(tasks: &una_interp::Concurrency, serve_threads: usize) -> usize {
+    [
+        tasks.workers,
+        tasks.io_threads,
+        tasks.file_threads,
+        una_http::resolve::lookup_pool_size(tasks.io_threads),
+        una_http::resolve::connect_pool_size(tasks.io_threads),
+        serve_threads,
+    ]
+    .into_iter()
+    .fold(SINGLE_THREADS, usize::saturating_add)
+}
+
+/// What the run holds against its memory budget: the heap, and the stacks its tasks used. Each
+/// reading holds the word of compiled code to the exact figure (ADR 0102, amendment of
+/// 2026-12-25, item 4).
 fn charged() -> usize {
-    heap_charged().saturating_add(STACK_CHARGE.load(Ordering::Relaxed))
+    let (held, heap) = heap_held();
+    let stack = STACK_CHARGE.load(Ordering::Relaxed);
+    crate::charge::COUNT.check(held.saturating_add(stack), || Some(in_use()));
+    heap.saturating_add(stack)
+}
+
+/// The exact figure of what [`crate::charge`] counts: the bytes held from the allocator, and the
+/// stacks' charge.
+fn in_use() -> usize {
+    crate::held().saturating_add(STACK_CHARGE.load(Ordering::Relaxed))
+}
+
+/// [`in_use`] for the allocator's wrapper, which never waits: `None` when the bytes held cannot be
+/// read at once ([`crate::held_now`]).
+pub(crate) fn in_use_now() -> Option<usize> {
+    crate::held_now().map(|held| held.saturating_add(STACK_CHARGE.load(Ordering::Relaxed)))
 }
 
 /// The most bytes [`heap_charged`] credits a debug build: a quarter of the run's budget, set
@@ -98,13 +135,19 @@ static CREDIT_LIMIT: AtomicUsize = AtomicUsize::new(0);
 /// back here, for any number of heaps changing meanwhile. A change seen in one read and not the
 /// other only charges more.
 fn heap_charged() -> usize {
+    heap_held().1
+}
+
+/// The bytes the process holds, and what [`heap_charged`] charges of them, from one reading.
+fn heap_held() -> (usize, usize) {
     if !cfg!(debug_assertions) {
-        return crate::held();
+        let held = crate::held();
+        return (held, held);
     }
     let added = values::credit_added_bytes();
     let held = crate::held();
     let removed = values::credit_removed_bytes();
-    held.saturating_sub(capped_credit(added, removed))
+    (held, held.saturating_sub(capped_credit(added, removed)))
 }
 
 /// The credit [`heap_charged`] subtracts, from the bytes credited ever and taken back.
@@ -128,8 +171,10 @@ fn charge_stack(hot: &Hot, used: usize) -> bool {
         .min(budget);
     let charged = hot.stack_charged.get();
     if target > charged {
+        crate::charge::COUNT.add(target - charged);
         STACK_CHARGE.fetch_add(target - charged, Ordering::Relaxed);
         hot.stack_charged.set(target);
+        crate::charge::COUNT.check(in_use(), || Some(in_use()));
     }
     true
 }
@@ -2819,6 +2864,7 @@ pub fn start(args: &[String], meta: &str, entry: impl FnOnce() -> i64 + Send + '
     // runs on the thread or coroutine that then runs `main`.
     let warm = threads;
     let workers = state.concurrency.workers;
+    let threads_at_most = threads_at_most(&state.concurrency, options.serve_threads);
     let main = move || {
         if floats {
             crate::ffi::write_float_environment();
@@ -2833,6 +2879,7 @@ pub fn start(args: &[String], meta: &str, entry: impl FnOnce() -> i64 + Send + '
         // The budget's baseline is measured as the budget charges (`heap_charged`), and the
         // hard ceiling's on the bytes really held.
         CREDIT_LIMIT.store(budget / 4, Ordering::Relaxed);
+        crate::charge::COUNT.start(budget, threads_at_most);
         state.baseline = heap_charged();
         let mut held_baseline = crate::held();
         install(state, 0);
@@ -5122,6 +5169,54 @@ mod tests {
             );
             assert!(stderr.contains("src/t.una"), "{name}: {stderr}");
         }
+    }
+
+    #[test]
+    #[ignore = "run by `the_count_is_what_the_process_holds_once_its_threads_are_idle`, in a process of its own"]
+    fn the_count_once_idle_scenario() {
+        start(&[], SITE_META, || {
+            let same = || crate::charge::COUNT.word().load(Ordering::Relaxed) == in_use();
+            let before = same();
+            let threads: Vec<_> = (0..8usize)
+                .map(|thread| {
+                    std::thread::spawn(move || {
+                        let mut kept: Vec<Vec<u8>> = Vec::new();
+                        for size in 1..2_000 {
+                            kept.push(vec![0; size]);
+                            if size % (thread + 2) == 0 {
+                                kept.truncate(kept.len() / 2);
+                            }
+                            if let Some(last) = kept.last_mut() {
+                                last.shrink_to(size / 2);
+                                last.reserve(3 * size);
+                            }
+                        }
+                        kept
+                    })
+                })
+                .collect();
+            let kept: Vec<_> = threads.into_iter().map(|t| t.join().unwrap()).collect();
+            let holding = same();
+            // A step of the stack charge, and its release.
+            let charged = HOT.with(|hot| charge_stack(hot, 3 * stack_step()));
+            let stack = STACK_CHARGE.load(Ordering::Relaxed) >= 3 * stack_step() && same();
+            drop(kept);
+            eprintln!("{STEP} {before} {holding} {charged} {stack} {}", same());
+            0
+        });
+    }
+
+    #[test]
+    #[cfg_attr(miri, ignore = "runs a process of its own, which Miri cannot")]
+    fn the_count_is_what_the_process_holds_once_its_threads_are_idle() {
+        // ADR 0102, amendment of 2026-12-25, item 10: before, with the blocks of eight threads
+        // held, with a stack charged, and after all of them are released.
+        let (code, stderr) = scenario("the_count_once_idle_scenario");
+        assert_eq!(code, Some(0), "{stderr}");
+        assert!(
+            stderr.contains(&format!("{STEP} true true true true true")),
+            "{stderr}"
+        );
     }
 
     #[test]

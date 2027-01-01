@@ -108,6 +108,8 @@ runtime::tests::steps_that_fit_only_one_at_a_time_are_never_accepted_together
 runtime::tests::steps_that_fit_only_one_at_a_time_scenario
 runtime::tests::the_checks_scaling_scenario
 runtime::tests::the_checks_take_the_fast_path_at_every_size_and_depth
+runtime::tests::the_count_is_what_the_process_holds_once_its_threads_are_idle
+runtime::tests::the_count_once_idle_scenario
 runtime::tests::the_depth_limit_fires_at_its_exact_call
 runtime::tests::the_depth_limit_scenario
 runtime::tests::the_mechanism_allocates_nothing
