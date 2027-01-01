@@ -4917,6 +4917,14 @@ impl<'p> Lowerer<'_, 'p, '_> {
                 // position takes its raw arguments with no boxing.
                 let raw = self.raw_call(function);
                 let values = self.call_words(args, raw.as_ref(), env)?;
+                // `min` and `max` of integers compare inline (#3313).
+                if function.module == PRELUDE_MODULE
+                    && let ("min" | "max", [a, b]) = (function.name.as_str(), values.as_slice())
+                    && let Some(chosen) =
+                        self.integer_extreme(&function.name, type_args.first(), *a, *b, env)?
+                {
+                    return Ok(chosen);
+                }
                 // The generic functions of the prelude take the descriptor of their type
                 // argument first (`spec/20 §6`, `§7`). In edition 0.1, `min`, `max` and `sum`
                 // are on `Int` and `contains` compares structurally, with no type argument.
@@ -6505,15 +6513,8 @@ impl<'p> Lowerer<'_, 'p, '_> {
                 let text = self.call("una_rt_generic_write", &sited)?;
                 return self.stopped_after(text);
             }
-            Prim::Eq | Prim::Ne => {
-                // Within the memory budget, at the comparison's site (#815).
-                let equal = self.set("una_rt_generic_equal_at", operands, span)?;
-                return Ok(if prim == Prim::Eq {
-                    equal
-                } else {
-                    self.builder.ins().bxor_imm_s(equal, 1)
-                });
-            }
+            Prim::Eq => IntCC::Equal,
+            Prim::Ne => IntCC::NotEqual,
             Prim::Lt => IntCC::SignedLessThan,
             Prim::Le => IntCC::SignedLessThanOrEqual,
             Prim::Gt => IntCC::SignedGreaterThan,
@@ -6525,9 +6526,120 @@ impl<'p> Lowerer<'_, 'p, '_> {
                 )));
             }
         };
-        let order = self.call("una_rt_generic_compare", operands)?;
-        let flag = self.builder.ins().icmp_imm_s(cc, order, 0);
-        Ok(self.flag(flag))
+        let &[desc, a, b] = operands else {
+            return Err(internal(format!("`{}` lacks an operand", prim.as_str())));
+        };
+        let slow = self.tagged_integers(desc, a, b);
+        let done = self.join();
+        let flag = self.builder.ins().icmp(cc, a, b);
+        let value = self.flag(flag);
+        self.builder.ins().jump(done, &[value.into()]);
+
+        self.builder.switch_to_block(slow);
+        let value = match prim {
+            Prim::Eq | Prim::Ne => {
+                // Within the memory budget, at the comparison's site (#815).
+                let equal = self.set("una_rt_generic_equal_at", operands, span)?;
+                if prim == Prim::Eq {
+                    equal
+                } else {
+                    self.builder.ins().bxor_imm_s(equal, 1)
+                }
+            }
+            _ => {
+                let order = self.call("una_rt_generic_compare", operands)?;
+                let flag = self.builder.ins().icmp_imm_s(cc, order, 0);
+                self.flag(flag)
+            }
+        };
+        self.builder.ins().jump(done, &[value.into()]);
+
+        self.builder.switch_to_block(done);
+        self.param(done)
+    }
+
+    /// Branches on whether the descriptor `desc` is of `Int` or of a fixed-width type and `a`
+    /// and `b` are tagged words in its range, whose order is that of their integers (#3313).
+    /// The builder is then in the block where they are; the block given, cold, takes every
+    /// other case, for the runtime, which checks the descriptor against the values.
+    /// O(1) instructions.
+    fn tagged_integers(&mut self, desc: Value, a: Value, b: Value) -> Block {
+        let tagged = self.builder.create_block();
+        let fixed = self.builder.create_block();
+        let fast = self.builder.create_block();
+        let slow = self.builder.create_block();
+        self.builder.set_cold_block(slow);
+        let both = self.builder.ins().band(a, b);
+        let both = self.builder.ins().band_imm_s(both, 1);
+        self.builder.ins().brif(both, tagged, &[], slow, &[]);
+
+        self.builder.switch_to_block(tagged);
+        let int = Descriptor::Int.word();
+        let int = self.builder.ins().icmp_imm_s(IntCC::Equal, desc, int);
+        self.builder.ins().brif(int, fast, &[], fixed, &[]);
+
+        self.builder.switch_to_block(fixed);
+        let outside = outside_fixed(&mut self.builder, desc, a, b);
+        self.builder.ins().brif(outside, slow, &[], fast, &[]);
+
+        self.builder.switch_to_block(fast);
+        slow
+    }
+
+    /// `min(a, b)` or `max(a, b)` of the prelude, by `name`, at the type argument `ty` (`Int` in
+    /// edition 0.1, which has none): an owned word, `a` when they are equal (`spec/20 §6`).
+    /// `None` on a type other than `Int`, a fixed-width type or a type parameter: the runtime
+    /// orders a `Text`, a float, a `Decimal` or a kind by its descriptor.
+    ///
+    /// O(1) for tagged words; a promoted integer costs the runtime's comparison.
+    fn integer_extreme(
+        &mut self,
+        name: &str,
+        ty: Option<&Type>,
+        a: Value,
+        b: Value,
+        env: &Env,
+    ) -> Result<Option<Value>, CodegenError> {
+        let (cc, runtime) = if name == "min" {
+            (IntCC::SignedLessThan, "una_rt_generic_min")
+        } else {
+            (IntCC::SignedGreaterThan, "una_rt_generic_max")
+        };
+        match ty {
+            None
+            | Some(Type::Base {
+                base: Base::Int | Base::Fixed(_),
+                ..
+            }) => {
+                let takes_b = self.compare_ints(cc, b, a)?;
+                let chosen = self.builder.ins().select(takes_b, b, a);
+                // As the runtime's, the result holds a reference of its own.
+                self.retain(chosen, Kind::Int);
+                Ok(Some(chosen))
+            }
+            Some(
+                ty @ Type::Base {
+                    base: Base::Param(_),
+                    ..
+                },
+            ) => {
+                let desc = self.descriptor(ty, Constraint::Ord, env)?;
+                let slow = self.tagged_integers(desc, a, b);
+                let done = self.join();
+                // Two tagged words, which hold no reference.
+                let takes_b = self.builder.ins().icmp(cc, b, a);
+                let chosen = self.builder.ins().select(takes_b, b, a);
+                self.builder.ins().jump(done, &[chosen.into()]);
+
+                self.builder.switch_to_block(slow);
+                let chosen = self.call(runtime, &[desc, a, b])?;
+                self.builder.ins().jump(done, &[chosen.into()]);
+
+                self.builder.switch_to_block(done);
+                self.param(done).map(Some)
+            }
+            Some(_) => Ok(None),
+        }
     }
 
     fn prim(
@@ -7848,6 +7960,52 @@ impl<'p> Lowerer<'_, 'p, '_> {
         self.builder.switch_to_block(done);
         self.param(done)
     }
+}
+
+/// 0 when `desc` is the descriptor of a fixed-width type and the tagged words `a` and `b` hold
+/// integers in its range, else another word. O(1), with no branch.
+///
+/// The descriptors of the fixed-width types are the odd words from that of `I8`, in the order of
+/// [`una_core::IntType::ALL`]. The word of `x` is `2x + 1`, so an unsigned type of n bits holds
+/// `x` when its word has no bit above the lowest n + 1, and a signed one when its word, with all
+/// its bits flipped if it is negative, has none above the lowest n.
+fn outside_fixed(builder: &mut FunctionBuilder<'_>, desc: Value, a: Value, b: Value) -> Value {
+    let table = builder.ins().iconst(types::I64, fixed_table());
+    let first = Descriptor::Fixed(una_core::IntType::ALL[0]).word();
+    let from_first = builder.ins().iadd_imm_s(desc, first.wrapping_neg());
+    // Descriptors are 2 apart and the table's entries 8 bits.
+    let position = builder.ins().ishl_imm_s(from_first, 2);
+    let entry = builder.ins().ushr(table, position);
+    // All ones for a signed type, else 0.
+    let signed = builder.ins().ishl_imm_s(entry, 56);
+    let signed = builder.ins().sshr_imm_s(signed, 63);
+    let mut magnitude = |word: Value| {
+        let sign = builder.ins().sshr_imm_s(word, 63);
+        let flip = builder.ins().band(sign, signed);
+        builder.ins().bxor(word, flip)
+    };
+    let (a, b) = (magnitude(a), magnitude(b));
+    let bits = builder.ins().bor(a, b);
+    // A shift reads the lowest 6 bits of its amount.
+    let above = builder.ins().ushr(bits, entry);
+    let other = builder.ins().ushr_imm_s(from_first, 4);
+    builder.ins().bor(above, other)
+}
+
+/// The table of [`outside_fixed`], a byte for each fixed-width type, the first in the lowest:
+/// how many low bits the words of its values take, 63 when they take more, and 128 when it is
+/// signed. A tagged word of `I64` flipped, or of `U64`, takes at most 63 bits.
+fn fixed_table() -> i64 {
+    let bytes = una_core::IntType::ALL.map(|int| {
+        let bits = if int.signed() {
+            int.bits()
+        } else {
+            int.bits() + 1
+        };
+        let signed = if int.signed() { 128 } else { 0 };
+        u8::try_from(bits.min(63) | signed).unwrap_or(u8::MAX)
+    });
+    i64::from_le_bytes(bytes)
 }
 
 /// Whether a primitive's operands, and its result, are proven to fit a tagged word, and the
@@ -10158,6 +10316,69 @@ mod tests {
             .optimize(isa.as_ref(), &mut ControlPlane::default())
             .unwrap();
         context.func
+    }
+
+    /// The word of [`outside_fixed`] on constant words, as the mid-end of `una build` folds it.
+    fn outside_constant(desc: i64, a: i64, b: i64) -> i64 {
+        use cranelift_codegen::ir::InstructionData;
+        let func = pair_function(Some((a, b)), true, |builder, a, b| {
+            let desc = builder.ins().iconst(types::I64, desc);
+            outside_fixed(builder, desc, a, b)
+        });
+        let entry = func.layout.entry_block().unwrap();
+        let last = func.layout.last_inst(entry).unwrap();
+        let returned = func.dfg.inst_args(last)[0];
+        let defined = func.dfg.value_def(returned).unwrap_inst();
+        match func.dfg.insts[defined] {
+            InstructionData::UnaryImm { imm, .. } => imm.bits(),
+            _ => panic!("not folded to a constant:\n{}", func.display()),
+        }
+    }
+
+    #[test]
+    fn the_inline_range_test_is_the_range_of_each_fixed_width_type_3313() {
+        // Both ends of every width and of the tagged range, and one step outside each, as either
+        // operand.
+        let mut values = vec![0, TAGGED.0, TAGGED.0 + 1, TAGGED.1 - 1, TAGGED.1];
+        for int in IntType::ALL {
+            for end in [int.least(), int.greatest()] {
+                values.extend([end - 1, end, end + 1]);
+            }
+        }
+        values.retain(|x| (TAGGED.0..=TAGGED.1).contains(x));
+        values.sort_unstable();
+        values.dedup();
+        for int in IntType::ALL {
+            let desc = Descriptor::Fixed(int).word();
+            for &x in &values {
+                let word = (2 * x + 1) as i64;
+                let fits = int.least() <= x && x <= int.greatest();
+                for (a, b) in [(word, word), (word, 1), (1, word)] {
+                    assert_eq!(outside_constant(desc, a, b) == 0, fits, "{x} in {int:?}");
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn the_inline_range_test_takes_no_other_descriptor_3313() {
+        let mut others = vec![
+            Descriptor::Int,
+            Descriptor::Text,
+            Descriptor::F64,
+            Descriptor::F32,
+        ];
+        for index in [0, 1, 2, 7, 8, 15, 16, 1_000_000] {
+            others.extend([
+                Descriptor::Sum(index),
+                Descriptor::Structural(index),
+                Descriptor::Decimal(index),
+                Descriptor::Composite(index),
+            ]);
+        }
+        for other in others {
+            assert_ne!(outside_constant(other.word(), 1, 3), 0, "{other:?}");
+        }
     }
 
     /// The word of [`unsigned_remainder_word`] on the constant words `a` and `b`, as the

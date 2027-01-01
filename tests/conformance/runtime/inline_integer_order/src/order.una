@@ -1,0 +1,129 @@
+-- test: integers compare by value where the compared words are tagged and where one or both are promoted: `<`, `<=`, `>`, `>=`, `==` and `!=` on a type parameter, and `min` and `max` on one and at a concrete type, over both ends of every fixed-width type and both sides of the tagged range, on parameters, list items and loop state; `Text`, `F64`, `Decimal`, `Bool` and a list keep the order and the equality of their type, in both engines (spec/20 §1, §6, §7, #3313)
+-- spec: spec/20 §1, §6, §7
+-- grant: console
+-- expect: run-output "I8: 110001 001101 010110 -128..127 -128..127"
+-- expect: run-output "I16: 110001 001101 010110 -32768..32767 -32768..32767"
+-- expect: run-output "I32: 110001 001101 010110 -2147483648..2147483647 -2147483648..2147483647"
+-- expect: run-output "I64: 110001 001101 010110 -9223372036854775808..9223372036854775807 -9223372036854775808..9223372036854775807"
+-- expect: run-output "I64 one promoted: 001101 110001 010110 -9223372036854775808..-3 -9223372036854775808..-3"
+-- expect: run-output "U8: 110001 001101 010110 0..255 0..255"
+-- expect: run-output "U16: 110001 001101 010110 0..65535 0..65535"
+-- expect: run-output "U32: 110001 001101 010110 0..4294967295 0..4294967295"
+-- expect: run-output "U64: 110001 001101 010110 0..18446744073709551615 0..18446744073709551615"
+-- expect: run-output "U64 both promoted: 110001 001101 010110 4611686018427387904..18446744073709551615 4611686018427387904..18446744073709551615"
+-- expect: run-output "Int: 110001 001101 010110 -4611686018427387904..4611686018427387903 -4611686018427387904..4611686018427387903"
+-- expect: run-output "Int past the top: 110001 001101 010110 4611686018427387903..4611686018427387904 4611686018427387903..4611686018427387904"
+-- expect: run-output "Int past the bottom: 001101 110001 010110 -4611686018427387905..-4611686018427387904 -4611686018427387905..-4611686018427387904"
+-- expect: run-output "Int far: 001101 110001 010110 -98079714615416886934934209737619787751599303819750539264..98079714615416886934934209737619787751599303819750539264 -98079714615416886934934209737619787751599303819750539264..98079714615416886934934209737619787751599303819750539264"
+-- expect: run-output "equal, both promoted: 010110 4611686018427387904..4611686018427387904"
+-- expect: run-output "concrete: 0..18446744073709551615 4611686018427387904..18446744073709551615"
+-- expect: run-output "concrete: -9223372036854775808..-3 -9223372036854775808..9223372036854775807"
+-- expect: run-output "concrete: 4611686018427387903..4611686018427387904 -4611686018427387905..-4611686018427387904 -98079714615416886934934209737619787751599303819750539264..98079714615416886934934209737619787751599303819750539264"
+-- expect: run-output "I8 and U8: -128 255"
+-- expect: run-output "loop: -9223372036854775808..9223372036854775807 4..9"
+-- expect: run-output "Text: 110001 001101 010110 apple..pear apple..pear apple"
+-- expect: run-output "F64: 110001 001101 010110 -0.5..2.5 -0.5..2.5 2.5"
+-- expect: run-output "Decimal: 110001 001101 010110 1.25..10.50 1.25..10.50 1.25"
+-- expect: run-output "Bool: 10 01, list: 10"
+module order
+
+--- The six comparisons of `a` with `b`, a digit each, by the order of `T`.
+six[T: Ord](a: T, b: T) -> Text
+=
+  const less = if a < b then 1 else 0
+  const at_most = if a <= b then 1 else 0
+  const more = if a > b then 1 else 0
+  const at_least = if a >= b then 1 else 0
+  "{less}{at_most}{more}{at_least}{same(a, b: b)}"
+
+--- Whether `a` equals `b` and whether it differs, a digit each.
+same[T: Eq](a: T, b: T) -> Text
+=
+  const equal = if a == b then 1 else 0
+  const differs = if a != b then 1 else 0
+  "{equal}{differs}"
+
+--- The least and the greatest of `a` and `b`, through the order of `T`.
+ends[T: Ord](a: T, b: T) -> Text = "{min(a, b: b)}..{max(a, b: b)}"
+
+--- The comparisons and the ends of `a` and `b`, in both orders.
+both[T: Ord](a: T,
+  b: T
+) -> Text = "{six(a, b: b)} {six(b, b: a)} {six(a, b: a)} {ends(a, b: b)} {ends(b, b: a)}"
+
+--- The least and the greatest of two `U64` parameters, by the prelude at a concrete type.
+u64_ends(a: U64, b: U64) -> Text = "{min(a, b: b)}..{max(a, b: b)}"
+
+--- The least and the greatest of two `I64` parameters, by the prelude at a concrete type.
+i64_ends(a: I64, b: I64) -> Text = "{min(a, b: b)}..{max(a, b: b)}"
+
+--- The least and the greatest of two `Int` parameters, by the prelude at a concrete type.
+int_ends(a: Int, b: Int) -> Text = "{min(a, b: b)}..{max(a, b: b)}"
+
+--- The least item of `xs` and the greatest, from `start`: an item of a list against the state of a
+--- loop.
+span(xs: List[I64], start: I64) -> Text
+=
+  var least = start
+  var greatest = start
+  for x in xs
+    least = min(least, b: x)
+    greatest = max(x, b: greatest)
+  "{least}..{greatest}"
+
+pub main() -> Unit
+  uses @console: Console[print]
+=
+  const i8_least: I8 = -128
+  const i8_greatest: I8 = 127
+  const i16_least: I16 = -32768
+  const i16_greatest: I16 = 32767
+  const i32_least: I32 = -2147483648
+  const i32_greatest: I32 = 2147483647
+  const i64_least: I64 = -9223372036854775808
+  const i64_greatest: I64 = 9223372036854775807
+  const u8_greatest: U8 = 255
+  const u16_greatest: U16 = 65535
+  const u32_greatest: U32 = 4294967295
+  const u64_greatest: U64 = 18446744073709551615
+  const u64_half: U64 = 4611686018427387904
+  const i64_small: I64 = -3
+  const u8_zero: U8 = 0
+  const u16_zero: U16 = 0
+  const u32_zero: U32 = 0
+  const u64_zero: U64 = 0
+  @console.print("I8: {both(i8_least, b: i8_greatest)}")
+  @console.print("I16: {both(i16_least, b: i16_greatest)}")
+  @console.print("I32: {both(i32_least, b: i32_greatest)}")
+  @console.print("I64: {both(i64_least, b: i64_greatest)}")
+  @console.print("I64 one promoted: {both(i64_small, b: i64_least)}")
+  @console.print("U8: {both(u8_zero, b: u8_greatest)}")
+  @console.print("U16: {both(u16_zero, b: u16_greatest)}")
+  @console.print("U32: {both(u32_zero, b: u32_greatest)}")
+  @console.print("U64: {both(u64_zero, b: u64_greatest)}")
+  @console.print("U64 both promoted: {both(u64_half, b: u64_greatest)}")
+  const top = 4611686018427387903
+  const past = top + 1
+  const bottom = -4611686018427387904
+  const below = bottom - 1
+  const huge = past * past * past
+  @console.print("Int: {both(bottom, b: top)}")
+  @console.print("Int past the top: {both(top, b: past)}")
+  @console.print("Int past the bottom: {both(bottom, b: below)}")
+  @console.print("Int far: {both(huge, b: -huge)}")
+  @console.print("equal, both promoted: {six(past, b: top + 1)} {int_ends(past, b: top + 1)}")
+  @console.print("concrete: {u64_ends(u64_greatest, b: u64_zero)} {u64_ends(u64_half, b: u64_greatest)}")
+  @console.print("concrete: {i64_ends(i64_least, b: i64_small)} {i64_ends(i64_greatest, b: i64_least)}")
+  @console.print("concrete: {int_ends(top, b: past)} {int_ends(below, b: bottom)} {int_ends(huge, b: -huge)}")
+  @console.print("I8 and U8: {min(i8_greatest, b: i8_least)} {max(u8_zero, b: u8_greatest)}")
+  @console.print("loop: {span([i64_small, i64_greatest, 5, i64_least], start: 7)} {span([4, 9], start: 7)}")
+  const apple = "apple"
+  const pear = "pear"
+  @console.print("Text: {both(apple, b: pear)} {min(pear, b: apple)}")
+  const low: F64 = -0.5
+  const high: F64 = 2.5
+  @console.print("F64: {both(low, b: high)} {max(low, b: high)}")
+  const cheap: Decimal[2] = 1.25
+  const dear: Decimal[2] = 10.5
+  @console.print("Decimal: {both(cheap, b: dear)} {min(dear, b: cheap)}")
+  @console.print("Bool: {same(true, b: true)} {same(true, b: false)}, list: {same([past], b: [top + 1])}")
