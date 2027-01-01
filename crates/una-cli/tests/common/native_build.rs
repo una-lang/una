@@ -77,6 +77,35 @@ pub fn hooked_runtime() -> PathBuf {
         .clone()
 }
 
+/// The runtime library built with one of the two faults of the count of the memory in use,
+/// `fault`, a feature of `una-rt` (ADR 0102, amendment of 2026-12-25, item 10): its path, for
+/// `UNA_RT_LIB`. As [`hooked_runtime`], in one target directory for both faults, which share
+/// every dependency; each library is kept under the name of its fault, since the next build
+/// writes the same path. Not for two threads at once: one test builds both.
+pub fn faulty_runtime(fault: &str) -> PathBuf {
+    let (profile_args, profile): (&[&str], &str) = if cfg!(debug_assertions) {
+        (&[], "debug")
+    } else {
+        (&["--release"], "release")
+    };
+    let target = Path::new(env!("CARGO_TARGET_TMPDIR")).join("count-faults");
+    let status = Command::new(env!("CARGO"))
+        .args(["build", "--quiet", "--locked", "-p", "una-rt"])
+        .args(profile_args)
+        .args(["--features", &format!("una-rt/{fault}"), "--target-dir"])
+        .arg(&target)
+        .current_dir(root())
+        .status()
+        .unwrap();
+    assert!(
+        status.success(),
+        "cargo build -p una-rt --features una-rt/{fault} failed"
+    );
+    let kept = target.join(format!("libuna_rt-{fault}.a"));
+    std::fs::copy(target.join(profile).join("libuna_rt.a"), &kept).unwrap();
+    kept
+}
+
 /// The markers that only the test hooks of `una-cli` and of `una-http` compile into `una`, the
 /// ones `scripts/check-release.sh` refuses in a shipped `una`: the solver's stand-in and the
 /// scripted serve engine of `--serve-script` (`spec/31 §8` rule 6) are in a binary that holds
